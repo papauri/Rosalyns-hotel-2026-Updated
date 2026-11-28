@@ -856,3 +856,19 @@
     :is(#smbModal, #smaModal) .smb-table tr[hidden] { display: none; }
     :is(#smbModal, #smaModal) .smb-table td[data-label]::before { content: attr(data-label) ": "; font-weight: 600; color: #3f4654; }
 }
+
+/* ============================================================
+   Sheet view (SHEET_VIEW_PLAN S4): the Stock Items grid at 768px and wider. The grid itself is css/sheet-grid.css;
+   here only the switch bar, the hint / note in the grid toolbar and hiding the list (toolbar, tick bar, table and
+   its pager) while the grid shows. Below 768px the engine hides the switch and the list stays as it is.
+   ============================================================ */
+.stock-ingredients-page .si-viewbar { display: flex; justify-content: flex-end; margin: 0 0 12px; }
+.stock-ingredients-page .si-viewbar[hidden],
+.stock-ingredients-page .si-grid-host[hidden] { display: none; }
+.stock-ingredients-page .si-grid-host { margin: 0 0 16px; }
+.stock-ingredients-page[data-si-grid] .stock-toolbar,
+.stock-ingredients-page[data-si-grid] #smb-bar,
+.stock-ingredients-page[data-si-grid] #siListWrap { display: none !important; }
+.stock-ingredients-page .si-grid-hint { font-size: 13px; color: #5f6b7a; }
+.stock-ingredients-page .si-grid-note { font-size: 13px; color: #8a1c1c; font-weight: 600; }
+.stock-ingredients-page .si-grid-note[hidden] { display: none; }

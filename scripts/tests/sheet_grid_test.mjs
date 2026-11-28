@@ -193,5 +193,39 @@ ok('flag: small move not flagged; non-money never', !m(8500, 9000) && !R.flag({ 
 ok('review: money shown "8,500.00 -> 9,000.00" style', R.formatValue(8500, 'money') === '8,500.00' && R.formatValue(null, 'money') === '(blank)');
 ok('review and grid format money the same', [0, 0.5, 12.3, 8500, 1234567.89, 0.0125].every(v => R.formatValue(v, 'money') === L.formatMoney(v)));
 
+// ---- the page's own editor (column option editor, Bundle B1: stock count "big + small" lines)
+{
+    const open = () => null;
+    const OWN = { key: 'counted', label: 'Counted', type: 'number', min: 0, step: 0.000001, editor: (cells) => (cells.mode === 'both' ? open : null) };
+    const NAME = { key: 'name', label: 'Item', type: 'text', readOnly: true };
+    const snap = { readOnly: false, columns: [NAME, OWN], rows: [
+        { id: 1, label: 'Gin', cells: { name: 'Gin', counted: 2, mode: 'both' }, readOnly: false },
+        { id: 2, label: 'Rum', cells: { name: 'Rum', counted: 3, mode: 'stock' }, readOnly: false }] };
+    ok('own editor: found only where editor() returns a function', L.customEditor(OWN, snap.rows[0]) === open && L.customEditor(OWN, snap.rows[1]) === null);
+    ok('own editor: no editor option = null', L.customEditor(COUNT, snap.rows[0]) === null);
+    ok('own editor: an editor() that throws = typed as usual', L.customEditor({ editor: () => { throw new Error('x'); } }, snap.rows[0]) === null);
+    const p = L.planPaste(snap, { r: 0, c: 1 }, [['5'], ['6']]);
+    ok('own editor: paste skips that cell with the reason, the next row still pastes',
+        p.apply.length === 1 && p.apply[0].id === 2 && p.apply[0].new === 6 && p.skipped.length === 1 && /own editor/.test(p.skipped[0].reason) && p.skipped[0].rowLabel === 'Gin', p);
+    const f = L.planFill({ readOnly: false, columns: [NAME, OWN], rows: [snap.rows[1], snap.rows[0]] }, { r1: 0, c1: 1, r2: 1, c2: 1 });
+    ok('own editor: fill down does not fill into it', f.apply.length === 0 && f.skipped.length === 1 && /own editor/.test(f.skipped[0].reason), f);
+    const cl = L.planClear(snap, [{ r: 0, c: 1 }, { r: 1, c: 1 }]);
+    ok('own editor: clear leaves it as it is, clears the others', cl.apply.length === 1 && cl.apply[0].id === 2 && cl.skipped.length === 1 && /own editor/.test(cl.skipped[0].reason), cl);
+    ok('own editor: read-only wins over own editor (reason)', L.planPaste({ ...snap, readOnly: true }, { r: 0, c: 1 }, [['5']]).skipped[0].reason === 'cannot be changed here');
+    ok('own editor: skipped message names the row', /Row 'Gin' Counted: '5' needs its own editor/.test(L.skippedMessage(p.skipped, 'pasted')));
+}
+
+// ---- review list: 4-decimal costs (price flag + decimals)
+{
+    const c = { kind: 'number', price: true, decimals: 4, old: '0.0125', new: '0.0130' };
+    ok('review: price:true counts as a price', R.summary([c, { kind: 'text' }]) === '2 changes, 1 price' && R.isPrice(c) && !R.isPrice({ kind: 'number' }));
+    ok('review: price:true sorts first', eq(R.sortChanges([{ kind: 'text', item: 'a' }, { ...c, item: 'b' }]).map(x => x.item), ['b', 'a']));
+    ok('review: price:true is checked like money', !R.flag(c) && R.flag({ ...c, new: '0.0200' }) && R.flag({ ...c, old: '0' }));
+    ok('review: decimals 4 shows "0.0125 -> 0.0130"', R.formatValue(c.old, c.kind, 4) === '0.0125' && R.formatValue(c.new, c.kind, 4) === '0.0130');
+    ok('review: decimals keep thousands commas', R.formatValue(12500.5, 'number', 4) === '12,500.5000' && R.formatValue(8500, 'money', 2) === '8,500.00');
+    ok('review: decimals and blank', R.formatValue('', 'number', 4) === '(blank)');
+    ok('review: no decimals = as before', R.formatValue(0.013, 'number') === '0.013');
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

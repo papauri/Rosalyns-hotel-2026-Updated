@@ -35,6 +35,306 @@ if (!function_exists('rh_stock_item_stale_cols')) {
     }
 }
 
+if (!function_exists('rh_stock_item_read_input')) {
+    /**
+     * Add / Edit / grid save (SHEET_VIEW_PLAN Bundle B1): read and check one stock item's typed fields. Throws RuntimeException
+     * with the plain reason when a field is wrong; nothing is written. $in is the posted form (or a grid row laid over the
+     * item's saved values, so fields the grid does not show keep what they are).
+     */
+    function rh_stock_item_read_input(PDO $pdo, array $in, string $action): array
+    {
+        $name = rh_clean_text($in['name'] ?? '');
+        $category = rh_clean_text($in['category'] ?? 'General');
+        $unit = rh_clean_text($in['unit'] ?? 'g');
+        $rawNums = [
+            'min_quantity' => trim((string)($in['min_quantity'] ?? '0')),
+            'reorder_point' => trim((string)($in['reorder_point'] ?? '0')),
+            'par_level' => trim((string)($in['par_level'] ?? '0')),
+        ];
+        foreach ($rawNums as $rawNum) {
+            if ($rawNum !== '' && (!is_numeric($rawNum) || (float)$rawNum < 0 || (float)$rawNum > 99999999)) {
+                throw new RuntimeException('Minimum, reorder point and par level must be numbers of 0 or more.');
+            }
+        }
+        $rawYield = trim((string)($in['yield_percent'] ?? '100'));
+        if ($rawYield !== '' && (!is_numeric($rawYield) || (float)$rawYield <= 0 || (float)$rawYield > 100)) {
+            throw new RuntimeException('Yield percent must be above 0 and at most 100.');
+        }
+        $rawLead = trim((string)($in['lead_time_days'] ?? '0'));
+        if ($rawLead !== '' && (!ctype_digit($rawLead) || (int)$rawLead > 365)) {
+            throw new RuntimeException('Lead time must be a whole number of days (0 to 365).');
+        }
+        $minQty = max(0, (float)$rawNums['min_quantity']);
+        $yield = $rawYield === '' ? 100.0 : max(0.1, min(100, (float)$rawYield));
+        $notes = trim((string)($in['notes'] ?? ''));
+        $reorderPoint = max(0, (float)$rawNums['reorder_point']);
+        $parLevel     = max(0, (float)$rawNums['par_level']);
+        $leadTime     = max(0, (int)$rawLead);
+        $prefSupplier = (int)($in['preferred_supplier_id'] ?? 0) ?: null;
+        // Optional purchase pack (e.g. crate of 24). Stock stays in the unit above; both fields or neither.
+        $packName = rh_clean_text($in['pack_name'] ?? '');
+        $rawPack = str_replace(',', '', trim((string)($in['pack_size'] ?? '')));
+        $packSize = null;
+        if ($rawPack !== '' && $rawPack !== '0') {
+            if (!is_numeric($rawPack) || (float)$rawPack <= 0 || (float)$rawPack > 99999) {
+                throw new RuntimeException('Units per pack must be a number above 0.');
+            }
+            $packSize = round((float)$rawPack, 3);
+            if ($packName === '') {
+                $packName = 'pack';
+            }
+        } else {
+            $packName = '';
+        }
+        if (mb_strlen($packName) > 30) {
+            throw new RuntimeException('Pack name is too long (30 characters maximum).');
+        }
+        // Optional pieces in one container unit (6 per packet; a dozen is implied 12): Menu Management uses it so staff can type whole pieces.
+        $rawPieces = str_replace(',', '', trim((string)($in['pieces_per_unit'] ?? '')));
+        $piecesPerUnit = null;
+        if ($rawPieces !== '' && $rawPieces !== '0') {
+            if (!is_numeric($rawPieces) || (float)$rawPieces <= 0 || (float)$rawPieces > 99999) {
+                throw new RuntimeException('Pieces in one ' . $unit . ' must be a number above 0.');
+            }
+            if (rh_stock_unit_is_container($unit) && !rh_stock_unit_is_dozen($unit)) {
+                $piecesPerUnit = round((float)$rawPieces, 2);
+            }
+        }
+        $editId = (int)($in['id'] ?? 0);
+
+        if ($name === '' || $unit === '') {
+            throw new RuntimeException('Name and unit are required.');
+        }
+        if (mb_strlen($name) > 100 || mb_strlen($category) > 50 || mb_strlen($unit) > 20) {
+            throw new RuntimeException('Name (100), category (50) or unit (20 characters) is too long.');
+        }
+        if ($action === 'update' && $editId <= 0) {
+            throw new RuntimeException('Invalid ingredient.');
+        }
+        /* Optional count measure (Step U1): "bottle" and "shot", N shots in a bottle, which one is the stock unit.
+         * Only a form that showed the fields (measure_present) can change it, so other posts never wipe a measure. */
+        $measureOn = rh_stock_measure_ready($pdo) && !empty($in['measure_present']);
+        $measureNew = null;
+        if ($measureOn) {
+            [$measureNew, $measureErr] = rh_stock_measure_from_input($in);
+            if ($measureErr !== null) {
+                throw new RuntimeException($measureErr);
+            }
+        }
+        /* Optional bottle size in ml (Step U2): only a form that showed the field (volume_present) can change it. A stock
+         * unit that is itself a volume (litre, ml) or a weight never keeps one. */
+        $volOn = rh_stock_drink_ready($pdo) && !empty($in['volume_present']);
+        $volNew = null;
+        if ($volOn) {
+            [$volNew, $volErr] = rh_drink_volume_from_input($in['volume_ml'] ?? '');
+            if ($volErr !== null) {
+                throw new RuntimeException($volErr);
+            }
+            if (rh_drink_unit_ml($unit) !== null || rh_drink_unit_is_weight($unit) || rh_stock_unit_is_container($unit)) { // litre stock, weights, crates / packs: no bottle size
+                $volNew = null;
+            }
+        }
+        if ($prefSupplier !== null) {
+            $supChk = $pdo->prepare("SELECT COUNT(*) FROM stock_suppliers WHERE id = ?");
+            $supChk->execute([$prefSupplier]);
+            if ((int)$supChk->fetchColumn() === 0) {
+                throw new RuntimeException('The selected supplier no longer exists.');
+            }
+        }
+        return [
+            'name' => $name, 'category' => $category, 'unit' => $unit, 'minQty' => $minQty, 'yield' => $yield, 'notes' => $notes,
+            'reorderPoint' => $reorderPoint, 'parLevel' => $parLevel, 'leadTime' => $leadTime, 'prefSupplier' => $prefSupplier,
+            'packName' => $packName, 'packSize' => $packSize, 'piecesPerUnit' => $piecesPerUnit, 'editId' => $editId,
+            'measureOn' => $measureOn, 'measureNew' => $measureNew, 'volOn' => $volOn, 'volNew' => $volNew,
+        ];
+    }
+
+    /**
+     * Write one checked stock item (add or update) and return the message. The caller holds the 'stock_ingredient' create lock
+     * and has the transaction open (this opens, commits and rolls back nothing; a throw leaves the rollback to the caller).
+     * Update: the row is locked FOR UPDATE and refused when $postedHash no longer matches it (stale edit, task 9).
+     */
+    function rh_stock_item_write(PDO $pdo, string $action, array $v, string $postedHash, array $user): string
+    {
+        $name = $v['name']; $category = $v['category']; $unit = $v['unit']; $minQty = $v['minQty']; $yield = $v['yield'];
+        $notes = $v['notes']; $reorderPoint = $v['reorderPoint']; $parLevel = $v['parLevel']; $leadTime = $v['leadTime'];
+        $prefSupplier = $v['prefSupplier']; $packName = $v['packName']; $packSize = $v['packSize']; $piecesPerUnit = $v['piecesPerUnit'];
+        $editId = $v['editId']; $measureOn = $v['measureOn']; $measureNew = $v['measureNew']; $volOn = $v['volOn']; $volNew = $v['volNew'];
+        $message = '';
+        // Archived ingredients still block the name (restoring one would clash).
+        $dup = rh_find_duplicate($pdo, 'stock_ingredients', 'name', $name, [], $action === 'update' ? $editId : null);
+        if ($dup) {
+            throw new RuntimeException(rh_duplicate_message('ingredient', (string)$dup['value']));
+        }
+        if ($action === 'add') {
+            $stmt = $pdo->prepare("
+                INSERT INTO stock_ingredients (name, category, unit, min_quantity, yield_percent, notes, reorder_point, par_level, lead_time_days, preferred_supplier_id, pack_name, pack_size, pieces_per_unit)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ");
+            $stmt->execute([$name, $category ?: 'General', $unit, $minQty, $yield, $notes, $reorderPoint, $parLevel, $leadTime, $prefSupplier, $packName !== '' ? $packName : null, $packSize, $piecesPerUnit]);
+            $newIngId = (int)$pdo->lastInsertId();
+            $message = "Ingredient \"{$name}\" added.";
+            if ($measureOn && $measureNew !== null) {
+                rh_stock_measure_save($pdo, $newIngId, $measureNew, (int)$user['id'], 'Stock Items (new item)');
+            }
+            if ($volOn && $volNew !== null) {
+                rh_drink_volume_save($pdo, $newIngId, $volNew, (int)$user['id'], 'Stock Items (new item)');
+            }
+        } else {
+            /* A unit change does not convert anything: quantity on hand, batches, cost per
+             * unit, recipe quantities, par/reorder levels and pack sizes would all stay as
+             * numbers in the OLD unit. Only an ingredient with no stock footprint may change it. */
+            $staleCols = rh_stock_item_stale_cols($pdo);
+            $oldRow = $pdo->prepare("SELECT current_quantity, `" . implode('`, `', $staleCols) . "` FROM stock_ingredients WHERE id = ? FOR UPDATE");
+            $oldRow->execute([$editId]);
+            $old = $oldRow->fetch(PDO::FETCH_ASSOC);
+            if (!$old) {
+                throw new RuntimeException('Invalid ingredient.');
+            }
+            /* Stale-edit (task 9): refuse when someone else changed this item's form fields since the form was
+             * opened (checked on the locked row; nothing has been written yet, the catch below rolls back). */
+            // $postedHash: the row hash the form (or the grid row) was opened with.
+            if ($postedHash === '') {
+                throw new RuntimeException('This page was opened before a change to how saving works. Reload it and try again.');
+            }
+            if (!hash_equals(rh_stale_hash($old, $staleCols), $postedHash)) {
+                throw new RuntimeException('This stock item was changed by someone else since you opened it, so nothing was saved. Reload the page to see the new details, then make your change again.');
+            }
+            if (mb_strtolower(trim((string)$old['unit'])) !== mb_strtolower(trim($unit))) {
+                $inUse = abs((float)$old['current_quantity']) > 0.00005;
+                foreach (['stock_recipe_ingredients', 'stock_batches', 'stock_adjustments'] as $usedTable) {
+                    if ($inUse) {
+                        break;
+                    }
+                    $usedChk = $pdo->prepare("SELECT COUNT(*) FROM `{$usedTable}` WHERE ingredient_id = ?");
+                    $usedChk->execute([$editId]);
+                    $inUse = ((int)$usedChk->fetchColumn() > 0);
+                }
+                if ($inUse) {
+                    throw new RuntimeException('Unit cannot be changed once the ingredient has stock, batches or recipes - create a new ingredient and archive this one.');
+                }
+            }
+            $stmt = $pdo->prepare("
+                UPDATE stock_ingredients
+                SET name = ?, category = ?, unit = ?, min_quantity = ?, yield_percent = ?, notes = ?,
+                    reorder_point = ?, par_level = ?, lead_time_days = ?, preferred_supplier_id = ?, pack_name = ?, pack_size = ?, pieces_per_unit = ?, updated_at = NOW()
+                WHERE id = ?
+            ");
+            $stmt->execute([$name, $category ?: 'General', $unit, $minQty, $yield, $notes, $reorderPoint, $parLevel, $leadTime, $prefSupplier, $packName !== '' ? $packName : null, $packSize, $piecesPerUnit, $editId]);
+            $message = "Ingredient updated.";
+            if ($measureOn) {
+                $mRes = rh_stock_measure_save($pdo, $editId, $measureNew, (int)$user['id']);
+                if ($mRes['changed']) {
+                    $message .= ' Count measure ' . ($measureNew === null ? 'removed.' : 'saved: ' . rh_stock_measure_describe($measureNew) . '.');
+                    if ($mRes['lines'] > 0) {
+                        $message .= ' ' . $mRes['lines'] . ' counted line' . ($mRes['lines'] === 1 ? '' : 's') . ' on ' . $mRes['counts'] . ' open count' . ($mRes['counts'] === 1 ? ' was' : 's were') . ' re-worked with it.';
+                    }
+                }
+            }
+            if ($volOn && rh_drink_volume_save($pdo, $editId, $volNew, (int)$user['id'])) {
+                $message .= ' Bottle size ' . ($volNew === null ? 'cleared.' : 'saved: ' . rh_stock_qty_fmt($volNew, 0) . ' ml.') . ' Stock and saved recipe amounts are unchanged.';
+            }
+        }
+        return $message;
+    }
+
+    /** The fields the Stock Items grid may change (SHEET_VIEW_PLAN S4). Quantity, unit, cost and batches never. */
+    function rh_stock_item_grid_fields(): array
+    {
+        return ['name', 'category', 'preferred_supplier_id', 'reorder_point', 'par_level'];
+    }
+
+    /**
+     * Grid save (SHEET_VIEW_PLAN S4): several stock items at once through the SAME checks and write as one Edit form
+     * save. $rows = [{id, _row_hash, name?, category?, preferred_supplier_id?, reorder_point?, par_level?}], only the
+     * changed fields. Each row is laid over the item's saved values (fields the grid does not show keep what they are;
+     * count measure and bottle size are left alone). ONE lock and ONE transaction: any refused row (stale, invalid,
+     * duplicate name, archived) and nothing is saved; every refused row is named.
+     * Returns ['ok' => bool, 'saved' => n, 'refused' => [plain lines], 'errors' => [plain lines]].
+     */
+    function rh_stock_item_grid_save(PDO $pdo, array $rows, array $user): array
+    {
+        $out = ['ok' => false, 'saved' => 0, 'refused' => [], 'errors' => []];
+        if (!$rows || count($rows) > 500) {
+            $out['errors'][] = $rows ? 'Too many rows at once (500 at most). Save in smaller steps.' : 'Nothing to save.';
+            return $out;
+        }
+        $allowed = array_flip(rh_stock_item_grid_fields());
+        $clean = [];
+        foreach (array_values($rows) as $k => $r) {
+            $id = is_array($r) ? (int)($r['id'] ?? 0) : 0;
+            $hash = is_array($r) ? (string)($r['_row_hash'] ?? '') : '';
+            if ($id <= 0 || !preg_match('/^[a-f0-9]{32}$/', $hash) || isset($clean[$id])) {
+                $out['errors'][] = 'Row ' . ($k + 1) . ' was not sent correctly. Reload the page and try again.';
+                return $out;
+            }
+            $fields = [];
+            foreach ($r as $f => $val) {
+                if ($f === 'id' || $f === '_row_hash') {
+                    continue;
+                }
+                if (!isset($allowed[$f]) || !(is_scalar($val) || $val === null)) {
+                    $out['errors'][] = 'Row ' . ($k + 1) . ' holds a field the grid cannot change. Reload the page and try again.';
+                    return $out;
+                }
+                $fields[$f] = $val === null ? '' : trim((string)$val);
+            }
+            $clean[$id] = ['hash' => $hash, 'fields' => $fields];
+        }
+        $staleCols = rh_stock_item_stale_cols($pdo);
+        return rh_with_create_lock($pdo, 'stock_ingredient', function () use ($pdo, $clean, $user, $staleCols, $out) {
+            $pdo->beginTransaction();
+            try {
+                $get = $pdo->prepare('SELECT * FROM stock_ingredients WHERE id = ? FOR UPDATE');
+                foreach ($clean as $id => $row) {
+                    $get->execute([$id]);
+                    $db = $get->fetch(PDO::FETCH_ASSOC);
+                    $get->closeCursor();
+                    if (!$db) {
+                        $out['refused'][] = 'Item #' . $id . ': it no longer exists.';
+                        continue;
+                    }
+                    $label = (string)$db['name'];
+                    if (!empty($db['is_archived'])) {
+                        $out['refused'][] = $label . ': it is archived. Restore it first.';
+                        continue;
+                    }
+                    // The Edit form as it would be posted: the saved values, with the grid's changes on top.
+                    $in = ['id' => (string)$id];
+                    foreach ($staleCols as $c) {
+                        $in[$c] = $db[$c] === null ? '' : (string)$db[$c];
+                    }
+                    foreach ($row['fields'] as $f => $val) {
+                        $in[$f] = $val;
+                    }
+                    try {
+                        $v = rh_stock_item_read_input($pdo, $in, 'update');
+                        rh_stock_item_write($pdo, 'update', $v, $row['hash'], $user);
+                        $out['saved']++;
+                    } catch (PDOException $e) {
+                        throw $e; // a database error is never a "refused row": the whole save stops and rolls back
+                    } catch (RuntimeException $e) {
+                        $out['refused'][] = $label . ': ' . $e->getMessage();
+                    }
+                }
+                if ($out['refused']) {
+                    $pdo->rollBack();
+                    $out['saved'] = 0;
+                    return $out;
+                }
+                $pdo->commit();
+                $out['ok'] = true;
+                return $out;
+            } catch (Throwable $e) {
+                if ($pdo->inTransaction()) {
+                    $pdo->rollBack();
+                }
+                throw $e;
+            }
+        });
+    }
+}
+
 // Dashboard filter (?filter=low): exactly the items the low-stock alert counts (rh_stock_alert_summary 'attention').
 $ingFilter = rh_stock_ingredient_filter_key($_GET['filter'] ?? '');
 
@@ -180,6 +480,40 @@ if (!$error && $_SERVER['REQUEST_METHOD'] === 'POST' && in_array((string)($_POST
     exit;
 }
 
+/* Grid save (SHEET_VIEW_PLAN S4, owner FEATURE 2026-11-26): the Stock Items grid's changed rows, JSON in and out. Same page
+ * permission and the same checks and write as the Edit form (rh_stock_item_read_input + rh_stock_item_write), all or none. */
+if (!$error && $_SERVER['REQUEST_METHOD'] === 'POST' && (string)($_POST['action'] ?? '') === 'grid_save') {
+    $gsOut = ['ok' => false, 'saved' => 0, 'refused' => [], 'errors' => []];
+    if (!validateCsrfToken((string)($_POST['csrf_token'] ?? ''))) {
+        $gsOut['errors'][] = 'Security token invalid. Please reload the page.';
+        http_response_code(403);
+    } else {
+        $gsRows = json_decode((string)($_POST['rows_json'] ?? ''), true);
+        if (!is_array($gsRows) || ($gsRows && array_keys($gsRows) !== range(0, count($gsRows) - 1))) {
+            $gsOut['errors'][] = 'The changes were not sent correctly. Reload the page and try again.';
+        } else {
+            try {
+                $gsOut = rh_stock_item_grid_save($pdo, $gsRows, $user);
+                if ($gsOut['ok']) {
+                    $_SESSION['stock_msg'] = $gsOut['saved'] . ' ' . ($gsOut['saved'] === 1 ? 'stock item' : 'stock items') . ' saved from the grid.';
+                    rh_clear_stock_dashboard_cache();
+                }
+            } catch (Throwable $e) {
+                error_log('stock-ingredients grid save: ' . $e->getMessage());
+                $gsOut = ['ok' => false, 'saved' => 0, 'refused' => [], 'errors' => [$e instanceof RuntimeException && !($e instanceof PDOException)
+                    ? $e->getMessage() : 'The changes could not be saved. Nothing was saved. Reload the page and try again.']];
+            }
+        }
+    }
+    if (empty($gsOut['ok']) && http_response_code() < 400) {
+        http_response_code(409); // refused: nothing saved
+    }
+    header('Content-Type: application/json; charset=utf-8');
+    header('Cache-Control: no-store');
+    echo json_encode($gsOut, JSON_UNESCAPED_UNICODE);
+    exit;
+}
+
 // ---- POST handling ----
 if (!$error && $_SERVER['REQUEST_METHOD'] === 'POST') {
     $token = $_POST['csrf_token'] ?? '';
@@ -202,182 +536,12 @@ if (!$error && $_SERVER['REQUEST_METHOD'] === 'POST') {
                     . '. Stock, batches, recipes and open orders were converted; stock value stays '
                     . $currency_symbol . ' ' . number_format((float)$rp['value_after'], 2) . '.';
             } elseif ($action === 'add' || $action === 'update') {
-                $name = rh_clean_text($_POST['name'] ?? '');
-                $category = rh_clean_text($_POST['category'] ?? 'General');
-                $unit = rh_clean_text($_POST['unit'] ?? 'g');
-                $rawNums = [
-                    'min_quantity' => trim((string)($_POST['min_quantity'] ?? '0')),
-                    'reorder_point' => trim((string)($_POST['reorder_point'] ?? '0')),
-                    'par_level' => trim((string)($_POST['par_level'] ?? '0')),
-                ];
-                foreach ($rawNums as $rawNum) {
-                    if ($rawNum !== '' && (!is_numeric($rawNum) || (float)$rawNum < 0 || (float)$rawNum > 99999999)) {
-                        throw new RuntimeException('Minimum, reorder point and par level must be numbers of 0 or more.');
-                    }
-                }
-                $rawYield = trim((string)($_POST['yield_percent'] ?? '100'));
-                if ($rawYield !== '' && (!is_numeric($rawYield) || (float)$rawYield <= 0 || (float)$rawYield > 100)) {
-                    throw new RuntimeException('Yield percent must be above 0 and at most 100.');
-                }
-                $rawLead = trim((string)($_POST['lead_time_days'] ?? '0'));
-                if ($rawLead !== '' && (!ctype_digit($rawLead) || (int)$rawLead > 365)) {
-                    throw new RuntimeException('Lead time must be a whole number of days (0 to 365).');
-                }
-                $minQty = max(0, (float)$rawNums['min_quantity']);
-                $yield = $rawYield === '' ? 100.0 : max(0.1, min(100, (float)$rawYield));
-                $notes = trim((string)($_POST['notes'] ?? ''));
-                $reorderPoint = max(0, (float)$rawNums['reorder_point']);
-                $parLevel     = max(0, (float)$rawNums['par_level']);
-                $leadTime     = max(0, (int)$rawLead);
-                $prefSupplier = (int)($_POST['preferred_supplier_id'] ?? 0) ?: null;
-                // Optional purchase pack (e.g. crate of 24). Stock stays in the unit above; both fields or neither.
-                $packName = rh_clean_text($_POST['pack_name'] ?? '');
-                $rawPack = str_replace(',', '', trim((string)($_POST['pack_size'] ?? '')));
-                $packSize = null;
-                if ($rawPack !== '' && $rawPack !== '0') {
-                    if (!is_numeric($rawPack) || (float)$rawPack <= 0 || (float)$rawPack > 99999) {
-                        throw new RuntimeException('Units per pack must be a number above 0.');
-                    }
-                    $packSize = round((float)$rawPack, 3);
-                    if ($packName === '') {
-                        $packName = 'pack';
-                    }
-                } else {
-                    $packName = '';
-                }
-                if (mb_strlen($packName) > 30) {
-                    throw new RuntimeException('Pack name is too long (30 characters maximum).');
-                }
-                // Optional pieces in one container unit (6 per packet; a dozen is implied 12): Menu Management uses it so staff can type whole pieces.
-                $rawPieces = str_replace(',', '', trim((string)($_POST['pieces_per_unit'] ?? '')));
-                $piecesPerUnit = null;
-                if ($rawPieces !== '' && $rawPieces !== '0') {
-                    if (!is_numeric($rawPieces) || (float)$rawPieces <= 0 || (float)$rawPieces > 99999) {
-                        throw new RuntimeException('Pieces in one ' . $unit . ' must be a number above 0.');
-                    }
-                    if (rh_stock_unit_is_container($unit) && !rh_stock_unit_is_dozen($unit)) {
-                        $piecesPerUnit = round((float)$rawPieces, 2);
-                    }
-                }
-                $editId = (int)($_POST['id'] ?? 0);
-
-                if ($name === '' || $unit === '') {
-                    throw new RuntimeException('Name and unit are required.');
-                }
-                if (mb_strlen($name) > 100 || mb_strlen($category) > 50 || mb_strlen($unit) > 20) {
-                    throw new RuntimeException('Name (100), category (50) or unit (20 characters) is too long.');
-                }
-                if ($action === 'update' && $editId <= 0) {
-                    throw new RuntimeException('Invalid ingredient.');
-                }
-                /* Optional count measure (Step U1): "bottle" and "shot", N shots in a bottle, which one is the stock unit.
-                 * Only a form that showed the fields (measure_present) can change it, so other posts never wipe a measure. */
-                $measureOn = rh_stock_measure_ready($pdo) && !empty($_POST['measure_present']);
-                $measureNew = null;
-                if ($measureOn) {
-                    [$measureNew, $measureErr] = rh_stock_measure_from_input($_POST);
-                    if ($measureErr !== null) {
-                        throw new RuntimeException($measureErr);
-                    }
-                }
-                /* Optional bottle size in ml (Step U2): only a form that showed the field (volume_present) can change it. A stock
-                 * unit that is itself a volume (litre, ml) or a weight never keeps one. */
-                $volOn = rh_stock_drink_ready($pdo) && !empty($_POST['volume_present']);
-                $volNew = null;
-                if ($volOn) {
-                    [$volNew, $volErr] = rh_drink_volume_from_input($_POST['volume_ml'] ?? '');
-                    if ($volErr !== null) {
-                        throw new RuntimeException($volErr);
-                    }
-                    if (rh_drink_unit_ml($unit) !== null || rh_drink_unit_is_weight($unit) || rh_stock_unit_is_container($unit)) { // litre stock, weights, crates / packs: no bottle size
-                        $volNew = null;
-                    }
-                }
-                if ($prefSupplier !== null) {
-                    $supChk = $pdo->prepare("SELECT COUNT(*) FROM stock_suppliers WHERE id = ?");
-                    $supChk->execute([$prefSupplier]);
-                    if ((int)$supChk->fetchColumn() === 0) {
-                        throw new RuntimeException('The selected supplier no longer exists.');
-                    }
-                }
-
-                rh_with_create_lock($pdo, 'stock_ingredient', function () use ($pdo, $action, $name, $category, $unit, $minQty, $yield, $notes, $reorderPoint, $parLevel, $leadTime, $prefSupplier, $packName, $packSize, $piecesPerUnit, $editId, $measureOn, $measureNew, $volOn, $volNew, $user, &$message) {
+                $v = rh_stock_item_read_input($pdo, $_POST, (string)$action);
+                $postedHash = $action === 'update' ? rh_stale_posted() : '';
+                rh_with_create_lock($pdo, 'stock_ingredient', function () use ($pdo, $action, $v, $postedHash, $user, &$message) {
                   $pdo->beginTransaction(); // the item and its count measure (plus the open count lines it re-works) change together
                   try {
-                    // Archived ingredients still block the name (restoring one would clash).
-                    $dup = rh_find_duplicate($pdo, 'stock_ingredients', 'name', $name, [], $action === 'update' ? $editId : null);
-                    if ($dup) {
-                        throw new RuntimeException(rh_duplicate_message('ingredient', (string)$dup['value']));
-                    }
-                    if ($action === 'add') {
-                        $stmt = $pdo->prepare("
-                            INSERT INTO stock_ingredients (name, category, unit, min_quantity, yield_percent, notes, reorder_point, par_level, lead_time_days, preferred_supplier_id, pack_name, pack_size, pieces_per_unit)
-                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                        ");
-                        $stmt->execute([$name, $category ?: 'General', $unit, $minQty, $yield, $notes, $reorderPoint, $parLevel, $leadTime, $prefSupplier, $packName !== '' ? $packName : null, $packSize, $piecesPerUnit]);
-                        $newIngId = (int)$pdo->lastInsertId();
-                        $message = "Ingredient \"{$name}\" added.";
-                        if ($measureOn && $measureNew !== null) {
-                            rh_stock_measure_save($pdo, $newIngId, $measureNew, (int)$user['id'], 'Stock Items (new item)');
-                        }
-                        if ($volOn && $volNew !== null) {
-                            rh_drink_volume_save($pdo, $newIngId, $volNew, (int)$user['id'], 'Stock Items (new item)');
-                        }
-                    } else {
-                        /* A unit change does not convert anything: quantity on hand, batches, cost per
-                         * unit, recipe quantities, par/reorder levels and pack sizes would all stay as
-                         * numbers in the OLD unit. Only an ingredient with no stock footprint may change it. */
-                        $staleCols = rh_stock_item_stale_cols($pdo);
-                        $oldRow = $pdo->prepare("SELECT current_quantity, `" . implode('`, `', $staleCols) . "` FROM stock_ingredients WHERE id = ? FOR UPDATE");
-                        $oldRow->execute([$editId]);
-                        $old = $oldRow->fetch(PDO::FETCH_ASSOC);
-                        if (!$old) {
-                            throw new RuntimeException('Invalid ingredient.');
-                        }
-                        /* Stale-edit (task 9): refuse when someone else changed this item's form fields since the form was
-                         * opened (checked on the locked row; nothing has been written yet, the catch below rolls back). */
-                        $postedHash = rh_stale_posted();
-                        if ($postedHash === '') {
-                            throw new RuntimeException('This page was opened before a change to how saving works. Reload it and try again.');
-                        }
-                        if (!hash_equals(rh_stale_hash($old, $staleCols), $postedHash)) {
-                            throw new RuntimeException('This stock item was changed by someone else since you opened it, so nothing was saved. Reload the page to see the new details, then make your change again.');
-                        }
-                        if (mb_strtolower(trim((string)$old['unit'])) !== mb_strtolower(trim($unit))) {
-                            $inUse = abs((float)$old['current_quantity']) > 0.00005;
-                            foreach (['stock_recipe_ingredients', 'stock_batches', 'stock_adjustments'] as $usedTable) {
-                                if ($inUse) {
-                                    break;
-                                }
-                                $usedChk = $pdo->prepare("SELECT COUNT(*) FROM `{$usedTable}` WHERE ingredient_id = ?");
-                                $usedChk->execute([$editId]);
-                                $inUse = ((int)$usedChk->fetchColumn() > 0);
-                            }
-                            if ($inUse) {
-                                throw new RuntimeException('Unit cannot be changed once the ingredient has stock, batches or recipes - create a new ingredient and archive this one.');
-                            }
-                        }
-                        $stmt = $pdo->prepare("
-                            UPDATE stock_ingredients
-                            SET name = ?, category = ?, unit = ?, min_quantity = ?, yield_percent = ?, notes = ?,
-                                reorder_point = ?, par_level = ?, lead_time_days = ?, preferred_supplier_id = ?, pack_name = ?, pack_size = ?, pieces_per_unit = ?, updated_at = NOW()
-                            WHERE id = ?
-                        ");
-                        $stmt->execute([$name, $category ?: 'General', $unit, $minQty, $yield, $notes, $reorderPoint, $parLevel, $leadTime, $prefSupplier, $packName !== '' ? $packName : null, $packSize, $piecesPerUnit, $editId]);
-                        $message = "Ingredient updated.";
-                        if ($measureOn) {
-                            $mRes = rh_stock_measure_save($pdo, $editId, $measureNew, (int)$user['id']);
-                            if ($mRes['changed']) {
-                                $message .= ' Count measure ' . ($measureNew === null ? 'removed.' : 'saved: ' . rh_stock_measure_describe($measureNew) . '.');
-                                if ($mRes['lines'] > 0) {
-                                    $message .= ' ' . $mRes['lines'] . ' counted line' . ($mRes['lines'] === 1 ? '' : 's') . ' on ' . $mRes['counts'] . ' open count' . ($mRes['counts'] === 1 ? ' was' : 's were') . ' re-worked with it.';
-                                }
-                            }
-                        }
-                        if ($volOn && rh_drink_volume_save($pdo, $editId, $volNew, (int)$user['id'])) {
-                            $message .= ' Bottle size ' . ($volNew === null ? 'cleared.' : 'saved: ' . rh_stock_qty_fmt($volNew, 0) . ' ml.') . ' Stock and saved recipe amounts are unchanged.';
-                        }
-                    }
+                    $message = rh_stock_item_write($pdo, (string)$action, $v, $postedHash, $user);
                     $pdo->commit();
                   } catch (Throwable $txE) {
                     if ($pdo->inTransaction()) {
@@ -964,6 +1128,61 @@ if (!$error || strpos($error, 'Stock tables not yet') === false) {
 
 $csrf_token = generateCsrfToken();
 
+/* Sheet view (SHEET_VIEW_PLAN S4): the rows the Stock Items grid shows, from the same list as the table below. The grid
+ * changes only name, category, preferred supplier, reorder point and par level (grid_save); quantity, unit, average cost
+ * and batches are shown read-only. Archived items and view-only people get grey rows. */
+$siGridReadOnly = function_exists('rh_view_only_reason') && rh_view_only_reason() !== '';
+$siGridData = null;
+if (!$error && $ingredients) {
+    $siSupNames = [];
+    try {
+        foreach ($pdo->query('SELECT id, name, is_active FROM stock_suppliers ORDER BY name')->fetchAll(PDO::FETCH_ASSOC) as $sup) {
+            $siSupNames[(int)$sup['id']] = ['name' => (string)$sup['name'], 'active' => (int)$sup['is_active'] === 1];
+        }
+    } catch (Throwable $e) {
+        $siSupNames = [];
+    }
+    $siSupUsed = [];
+    $siRows = [];
+    $siQtyText = static function ($v): string {
+        $s = number_format((float)$v, 3, '.', ',');
+        return strpos($s, '.') !== false ? rtrim(rtrim($s, '0'), '.') : $s;
+    };
+    foreach ($ingredients as $gi) {
+        $supId = (int)($gi['preferred_supplier_id'] ?? 0);
+        if ($supId > 0) {
+            $siSupUsed[$supId] = true;
+        }
+        $siRows[] = [
+            'id' => (int)$gi['id'],
+            'hash' => (string)($gi['_row_hash'] ?? ''),
+            'archived' => !empty($gi['is_archived']),
+            'name' => (string)$gi['name'],
+            'category' => (string)$gi['category'],
+            'supplier' => $supId > 0 ? (string)$supId : '',
+            'reorder_point' => (string)$gi['reorder_point'],
+            'par_level' => (string)$gi['par_level'],
+            'unit' => (string)$gi['unit'],
+            'qty' => $siQtyText($gi['current_quantity']),
+            'cost' => number_format((float)$gi['cost_per_unit'], 4, '.', ','),
+            'batches' => count($batchesByIngredient[(int)$gi['id']] ?? []),
+        ];
+    }
+    $siSuppliers = [];
+    foreach ($siSupNames as $sid => $sup) {
+        if ($sup['active'] || isset($siSupUsed[$sid])) {
+            $siSuppliers[] = ['value' => (string)$sid, 'label' => $sup['name'] . ($sup['active'] ? '' : ' (inactive)')];
+        }
+    }
+    $siGridData = [
+        'rows' => $siRows,
+        'suppliers' => $siSuppliers,
+        'readOnly' => $siGridReadOnly,
+        'csrf' => (string)$csrf_token,
+        'currency' => (string)$currency_symbol,
+    ];
+}
+
 function stock_status_badge(array $i, ?int $expDays = null): string
 {
     $cur = (float)$i['current_quantity'];
@@ -999,6 +1218,7 @@ $stockNounLow = $stockIsFood ? 'ingredient' : 'stock item';
     <link rel="stylesheet" href="css/admin-styles.css?v=<?php echo @filemtime(__DIR__ . '/css/admin-styles.css'); ?>">
     <link rel="stylesheet" href="css/admin-components.css?v=<?php echo @filemtime(__DIR__ . '/css/admin-components.css'); ?>">
     <link rel="stylesheet" href="css/stock-ingredients.css?v=<?php echo @filemtime(__DIR__ . '/css/stock-ingredients.css'); ?>">
+    <link rel="stylesheet" href="css/sheet-grid.css?v=<?php echo @filemtime(__DIR__ . '/css/sheet-grid.css'); ?>">
 </head>
 
 <body>
@@ -1047,6 +1267,14 @@ $stockNounLow = $stockIsFood ? 'ingredient' : 'stock item';
             </div>
         <?php endif; ?>
 
+        <?php if ($siGridData): $siGridData['noun'] = (string)$stockNounLow; ?>
+            <?php /* Sheet view (SHEET_VIEW_PLAN S4): "Grid view / List view" switch, filled by js/stock-items-grid.js at 768px and wider.
+               Empty (and the list as before) when the grid script does not start. */ ?>
+            <div class="si-viewbar" id="siViewBar" hidden></div>
+            <div class="si-grid-host" id="siGridHost" hidden></div>
+            <script type="application/json" id="siGridData"><?php echo json_encode($siGridData, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE); ?></script>
+        <?php endif; ?>
+
         <div class="stock-toolbar">
             <input type="text" id="filter-search" placeholder="Search <?php echo $stockNounLow; ?>..." oninput="filterTable()">
             <select id="filter-category" onchange="filterTable()">
@@ -1088,6 +1316,7 @@ $stockNounLow = $stockIsFood ? 'ingredient' : 'stock item';
             </div>
         <?php endif; ?>
 
+        <div class="si-list-wrap" id="siListWrap"><?php /* holds the list and its pager, hidden together in Grid view */ ?>
         <div class="table-responsive" data-rh-results>
             <table class="stock-table" id="stock-table">
                 <thead>
@@ -1248,6 +1477,7 @@ $stockNounLow = $stockIsFood ? 'ingredient' : 'stock item';
                     <?php endif; ?>
                 </tbody>
             </table>
+        </div>
         </div>
     </div>
 
@@ -1823,6 +2053,10 @@ $stockNounLow = $stockIsFood ? 'ingredient' : 'stock item';
     <?php require_once 'includes/admin-footer.php'; ?>
     <script src="js/admin-form-guard.js?v=<?php echo @filemtime(__DIR__ . '/js/admin-form-guard.js'); ?>"></script>
     <script src="js/edit-presence.js?v=<?php echo (int)@filemtime(__DIR__ . '/js/edit-presence.js'); ?>"></script>
+    <script src="js/sheet-grid.js?v=<?php echo @filemtime(__DIR__ . '/js/sheet-grid.js'); ?>"></script>
+    <script src="js/sheet-review.js?v=<?php echo @filemtime(__DIR__ . '/js/sheet-review.js'); ?>"></script>
+    <script src="js/stock-items-grid.js?v=<?php echo @filemtime(__DIR__ . '/js/stock-items-grid.js'); ?>"></script>
+    <script>if (window.RhStockItemsGrid) window.RhStockItemsGrid.boot();</script>
     <script>
         const BATCHES = <?php echo json_encode($batchesByIngredient, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>;
         const CURRENCY = <?php echo json_encode($currency_symbol); ?>;

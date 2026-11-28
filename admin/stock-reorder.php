@@ -133,6 +133,31 @@ if (!$error && hasPermission((int)$user['id'], 'stock_budget')) {
 }
 
 $csrf_token = generateCsrfToken();
+
+/* Sheet view (SHEET_VIEW_PLAN S5): the suggested lines for js/stock-reorder-grid.js. The grid only changes the order
+ * amounts; each supplier's own "Create draft PO" form still posts them (create_from_reorder, the same checks). */
+$roGridData = null;
+if (!$error && $groups) {
+    $roGridRows = [];
+    foreach ($groups as $g) {
+        $roLocked = $g['supplier_id'] === 0 || !empty($g['inactive']);
+        foreach ($g['items'] as $it) {
+            $isPack = $it['packs'] !== null;
+            $roGridRows[] = [
+                'id' => (int)$it['id'], 'sid' => (int)$g['supplier_id'], 'supplier' => (string)$g['supplier'] . (!empty($g['inactive']) ? ' (inactive)' : ''),
+                'locked' => $roLocked, 'name' => (string)$it['name'], 'unit' => (string)$it['unit'], 'never' => !empty($it['never']),
+                'on_hand' => round((float)$it['on_hand'], 3), 'reorder' => round((float)$it['reorder'], 3), 'par' => round((float)$it['par'], 3),
+                'on_order' => round((float)$it['on_order'], 3),
+                'in' => $isPack ? 'pack' : 'unit',
+                'q' => (string)($isPack ? $it['packs'] : $it['suggest']),
+                'c' => (string)($isPack ? round($it['cost'] * $it['pack_size'], 4) : $it['cost']),
+                'in_label' => $isPack ? rh_pack_label($it['pack_name'], 2) . ' of ' . rh_pack_num((float)$it['pack_size']) . ' ' . rh_unit_label($it['unit'], (float)$it['pack_size']) : rh_unit_label($it['unit'], 2),
+            ];
+        }
+    }
+    $roGridData = ['rows' => $roGridRows, 'currency' => (string)$currency_symbol,
+        'readOnly' => function_exists('rh_view_only_reason') && rh_view_only_reason() !== ''];
+}
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -144,6 +169,7 @@ $csrf_token = generateCsrfToken();
     <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@400;500;600&family=Jost:wght@300;400;500;600&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="css/admin-styles.css?v=<?php echo @filemtime(__DIR__ . '/css/admin-styles.css'); ?>">
     <link rel="stylesheet" href="css/admin-components.css?v=<?php echo @filemtime(__DIR__ . '/css/admin-components.css'); ?>">
+    <link rel="stylesheet" href="css/sheet-grid.css?v=<?php echo @filemtime(__DIR__ . '/css/sheet-grid.css'); ?>">
     <style>
         .ro-summary { margin-bottom:22px; }
         .ro-group { background:#fff; border:1px solid #e6e0d6; border-radius:2px; margin-bottom:22px; box-shadow:0 2px 8px rgba(70,60,50,.06); overflow:hidden; }
@@ -160,6 +186,16 @@ $csrf_token = generateCsrfToken();
         .btn-ro[disabled] { opacity:.5; cursor:not-allowed; }
         .empty-ro { background:#fff; border:1px solid #e6e0d6; padding:40px; text-align:center; color:#8a8172; border-radius:2px; }
         @media (max-width:640px){ .ro-table thead { display:none; } }
+        /* Sheet view (S5): in grid mode the per-supplier tables give way to the grid; each supplier's header and its
+           "Create draft PO" button stay. */
+        .ro-viewbar { display:flex; justify-content:flex-end; align-items:center; flex-wrap:wrap; gap:10px; margin:0 0 12px; }
+        .ro-viewbar[hidden], .ro-grid-host[hidden], .ro-grid-note[hidden] { display:none; }
+        .ro-grid-host { margin:0 0 18px; }
+        .ro-groups[data-ro-grid] .ro-table { display:none; }
+        .ro-groups[data-ro-grid] .ro-group { margin-bottom:10px; }
+        .ro-groups[data-ro-grid] .ro-group > header { border-bottom:none; }
+        .ro-grid-hint { font-size:13px; color:#5f6b7a; }
+        .ro-grid-note { font-size:13px; color:#1e3a8a; font-weight:600; }
     </style>
 </head>
 
@@ -200,7 +236,12 @@ $csrf_token = generateCsrfToken();
                 <p>Nothing to reorder — every tracked item is above its reorder point.<br>
                 Set a <strong>reorder point</strong> and <strong>par level</strong> on ingredients to have them tracked here.</p>
             </div>
-        <?php else: foreach ($groups as $g): ?>
+        <?php else: ?>
+            <div class="ro-viewbar" id="roViewBar" hidden><span class="ro-grid-note" id="roGridNote" role="status" hidden></span></div>
+            <div class="ro-grid-host" id="roGridHost" hidden></div>
+            <script type="application/json" id="roGridData"><?php echo json_encode($roGridData, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE); ?></script>
+            <div class="ro-groups" id="roGroups">
+        <?php foreach ($groups as $g): ?>
             <div class="ro-group">
                 <header>
                     <div>
@@ -211,7 +252,7 @@ $csrf_token = generateCsrfToken();
                             <?php if ($g['lead'] !== null && $g['lead'] > 0): ?> · Lead time <?php echo (int)$g['lead']; ?>d<?php endif; ?>
                         </span>
                     </div>
-                    <form method="POST" action="purchase-orders.php">
+                    <form method="POST" action="purchase-orders.php" data-ro-supplier="<?php echo (int)$g['supplier_id']; ?>">
                         <input type="hidden" name="csrf_token" value="<?php echo $csrf_token; ?>">
                         <input type="hidden" name="action" value="create_from_reorder">
                         <input type="hidden" name="supplier_id" value="<?php echo (int)$g['supplier_id']; ?>">
@@ -269,9 +310,17 @@ $csrf_token = generateCsrfToken();
                     </tfoot>
                 </table>
             </div>
-        <?php endforeach; endif; ?>
+        <?php endforeach; ?>
+            </div>
+        <?php endif; ?>
     </div>
 
     <?php require_once 'includes/admin-footer.php'; ?>
+    <?php if ($roGridData): ?>
+    <script src="js/sheet-grid.js?v=<?php echo @filemtime(__DIR__ . '/js/sheet-grid.js'); ?>"></script>
+    <script src="js/sheet-review.js?v=<?php echo @filemtime(__DIR__ . '/js/sheet-review.js'); ?>"></script>
+    <script src="js/stock-reorder-grid.js?v=<?php echo @filemtime(__DIR__ . '/js/stock-reorder-grid.js'); ?>"></script>
+    <script>if (window.RhStockReorderGrid) window.RhStockReorderGrid.boot();</script>
+    <?php endif; ?>
 </body>
 </html>

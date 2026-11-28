@@ -25,6 +25,7 @@ require_once '../includes/alert.php';
 require_once __DIR__ . '/../includes/form-validation.php';
 require_once __DIR__ . '/../includes/stock-loss.php';
 require_once __DIR__ . '/includes/stock-count-approval-lib.php';
+require_once __DIR__ . '/includes/value-change-log.php'; // opening-count unit cost: each change old -> new (SHEET_VIEW_PLAN S2, rail 3)
 
 $user = [
     'id'        => $_SESSION['admin_user_id'],
@@ -511,6 +512,7 @@ function scSaveCountLines(PDO $pdo, int $countId, array $post, array $user, bool
     $ownQ = $pdo->prepare("SELECT id FROM stock_count_lines WHERE count_id = ?");
     $ownQ->execute([$countId]);
     $lines = scReadPostedLines($post, array_map('intval', $ownQ->fetchAll(PDO::FETCH_COLUMN)));
+    $costLog = []; // opening count: unit costs that really changed, logged old -> new before the commit below
     $pdo->beginTransaction(); // all readings or none: a bad value part-way must not leave half a save
     /* The system quantity and cost are the SNAPSHOT taken when the count started (stored on the
      * line). They are read back from the database, never from the posted form: a tampered or
@@ -608,6 +610,9 @@ function scSaveCountLines(PDO $pdo, int $countId, array $post, array $user, bool
             }
             $costSet = round((float)$costRaw, 4);
             $cost = $costSet;
+            if (number_format((float)$snap['cost_per_unit'], 4, '.', '') !== number_format($costSet, 4, '.', '')) {
+                $costLog[] = ['ing' => (int)$snap['ingredient_id'], 'old' => number_format((float)$snap['cost_per_unit'], 4, '.', ''), 'new' => number_format($costSet, 4, '.', '')];
+            }
         }
         $reason = (string)($payload['reason'] ?? '');
         $notes  = trim((string)($payload['notes'] ?? ''));
@@ -665,6 +670,25 @@ function scSaveCountLines(PDO $pdo, int $countId, array $post, array $user, bool
         $sql .= " WHERE id = ? AND count_id = ?";
         array_push($params, $lineId, $countId);
         $pdo->prepare($sql)->execute($params);
+    }
+
+    /* Opening count unit costs (value change log, SHEET_VIEW_PLAN S2): every real change old -> new, in THIS transaction,
+     * so the log rows and the costs are saved together or not at all. Stock and money logic are unchanged. */
+    if ($costLog) {
+        $nameQ = $pdo->prepare('SELECT name FROM stock_ingredients WHERE id = ?');
+        $logRows = [];
+        foreach ($costLog as $cl) {
+            $nameQ->execute([$cl['ing']]);
+            $nm = (string)$nameQ->fetchColumn();
+            $nameQ->closeCursor();
+            $logRows[] = ['page' => 'stock-count.php', 'item' => $nm !== '' ? $nm : ('Item #' . $cl['ing']), 'id' => $cl['ing'],
+                'field' => 'Unit cost (opening count ' . (string)$count['reference'] . ')', 'old' => $cl['old'], 'new' => $cl['new'], 'kind' => 'number'];
+        }
+        $logged = rh_value_log_record($pdo, $logRows);
+        if ($logged['failed'] > 0) {
+            if ($pdo->inTransaction()) $pdo->rollBack();
+            throw new RuntimeException('Nothing was saved: the unit cost change log could not be written. Please try again.');
+        }
     }
 
     $pdo->commit();
@@ -1073,7 +1097,8 @@ if (!$error && $_SERVER['REQUEST_METHOD'] === 'POST' && scPostTruncated($_POST))
             }
 
             if ($action === 'save_lines') {
-                scSaveCountLines($pdo, (int)($_POST['count_id'] ?? 0), $_POST, $user, $canApprove);
+                $countId = (int)($_POST['count_id'] ?? 0); // was undefined here: Save readings landed on the list, not the count
+                scSaveCountLines($pdo, $countId, $_POST, $user, $canApprove);
                 $_SESSION['stock_msg'] = 'Count readings saved.';
                 header('Location: stock-count.php?id=' . $countId);
                 exit;
@@ -1757,6 +1782,7 @@ $csrf_token = generateCsrfToken();
     <link rel="stylesheet" href="css/admin-styles.css?v=<?php echo @filemtime(__DIR__ . '/css/admin-styles.css'); ?>">
     <link rel="stylesheet" href="css/admin-components.css?v=<?php echo @filemtime(__DIR__ . '/css/admin-components.css'); ?>">
     <link rel="stylesheet" href="css/stock-count.css?v=<?php echo @filemtime(__DIR__ . '/css/stock-count.css'); ?>">
+    <link rel="stylesheet" href="css/sheet-grid.css?v=<?php echo @filemtime(__DIR__ . '/css/sheet-grid.css'); ?>">
 </head>
 
 <body>
@@ -2143,6 +2169,54 @@ $csrf_token = generateCsrfToken();
                 <ul class="cb-presence__list"></ul>
             </div>
             <script src="js/edit-presence.js?v=<?php echo (int)@filemtime(__DIR__ . '/js/edit-presence.js'); ?>"></script>
+
+            <?php
+            /* Sheet view (SHEET_VIEW_PLAN S2): the count lines for js/stock-count-grid.js. The grid types into the list's own
+             * inputs below (the same form, the same Save readings / Submit buttons, the same 50-line packer); it never posts
+             * by itself. A blind count never gets the start / should-be-there / difference figures here either. Read-only
+             * (grey) when the count is not a draft, the person may not work it, or the account is view only. */
+            $scGridReadOnly = !$editable || !$canWorkCount || (function_exists('rh_view_only_reason') && rh_view_only_reason() !== '');
+            $scGridRows = [];
+            foreach ($activeLines as $gl) {
+                $glm = $scMeasureReady ? rh_stock_measure_get($gl) : null;
+                $glMode = (string)($gl['entry_mode'] ?? '');
+                if ($glm === null || !in_array($glMode, ['big', 'small', 'both'], true) || $glMode === $glm['side']) {
+                    $glMode = 'stock';
+                }
+                $glCounted = !empty($gl['_counted']);
+                $gr = [
+                    'id' => (int)$gl['id'],
+                    'name' => (string)$gl['ingredient_name'],
+                    'category' => (string)$gl['category'],
+                    'unit' => (string)$gl['unit'],
+                    'counted' => $glCounted ? number_format((float)$gl['actual_quantity'], 6, '.', '') : '',
+                    'typed' => ($glCounted && $glm && $glMode !== 'stock') ? scLineTypedLabel($gl, $glm, (string)$gl['unit']) : '',
+                    'cost' => number_format((float)$gl['cost_per_unit'], 4, '.', ''),
+                    'reason' => (string)($gl['reason_code'] ?? ''),
+                    'notes' => (string)($gl['reason_notes'] ?? ''),
+                    'mode' => $glMode,
+                    'm' => $glm ? ['n' => (float)$glm['n'], 'side' => (string)$glm['side'],
+                        'big' => rh_stock_measure_plural((string)$glm['big'], 2), 'small' => rh_stock_measure_plural((string)$glm['small'], 2),
+                        'stock' => rh_stock_measure_plural((string)$glm[$glm['side']], 2)] : null,
+                ];
+                if (!$blindCount) { // never in the page for the counter of a blind count
+                    $gr['start'] = number_format((float)$gl['system_quantity'], 6, '.', '');
+                    $gr['expected'] = $gl['_expected'] === null ? '' : number_format((float)$gl['_expected'], 6, '.', '');
+                    $gr['sys'] = number_format((float)($gl['_expected'] ?? $gl['_preview']), 6, '.', '');
+                    $gr['var'] = $glCounted ? number_format((float)$gl['variance'], 6, '.', '') : '';
+                    $gr['var_cost'] = $glCounted ? number_format((float)$gl['variance_cost'], 2, '.', '') : '';
+                }
+                $scGridRows[] = $gr;
+            }
+            $scGridData = ['rows' => $scGridRows, 'readOnly' => $scGridReadOnly, 'blind' => (bool)$blindCount, 'opening' => (bool)$isOpeningCount,
+                'editable' => (bool)$editable, 'currency' => (string)$currency, 'count' => (int)$activeCount['id'],
+                'reasons' => ['spillage', 'expired', 'staff_meal', 'sampling', 'prep_waste', 'theft_suspected', 'correction', 'other']];
+            ?>
+            <?php if ($scGridRows): ?>
+                <div class="sc-viewbar" id="scViewBar" hidden></div>
+                <div class="sc-grid-host" id="scGridHost" hidden></div>
+                <script type="application/json" id="scGridData"><?php echo json_encode($scGridData, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE); ?></script>
+            <?php endif; ?>
 
             <form method="POST" id="countForm">
                 <input type="hidden" name="csrf_token" value="<?php echo $csrf_token; ?>">
@@ -2734,6 +2808,12 @@ $csrf_token = generateCsrfToken();
                     });
                 })();
             </script>
+            <?php if ($scGridRows): ?>
+                <script src="js/sheet-grid.js?v=<?php echo @filemtime(__DIR__ . '/js/sheet-grid.js'); ?>"></script>
+                <script src="js/sheet-review.js?v=<?php echo @filemtime(__DIR__ . '/js/sheet-review.js'); ?>"></script>
+                <script src="js/stock-count-grid.js?v=<?php echo @filemtime(__DIR__ . '/js/stock-count-grid.js'); ?>"></script>
+                <script>if (window.RhStockCountGrid) window.RhStockCountGrid.boot();</script>
+            <?php endif; ?>
 
         <?php else: ?>
             <!-- ============= LIST + START ============= -->

@@ -1375,3 +1375,16 @@ table.count-list td.sc-row-actions form {
 .sc-diff__cell { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 12px; overflow-wrap: anywhere; }
 .sc-diff__why { font-size: 13px; line-height: 1.4; }
 @media (max-width: 700px) { .sc-diff__why { min-width: 0; } .sc-diff__table { min-width: 0; table-layout: auto; } }
+/* Sheet view (SHEET_VIEW_PLAN S2): the count lines in the shared grid. The grid types into the list's inputs, so in
+   grid mode the filters and the lines table are hidden and the action bar (Save readings, Submit) stays. */
+.sc-viewbar { display: flex; justify-content: flex-end; margin: 0 0 12px; }
+.sc-viewbar[hidden],
+.sc-grid-host[hidden] { display: none; }
+.sc-grid-host { margin: 0 0 16px; }
+#countForm[data-sc-grid] .sc-filter-row,
+#countForm[data-sc-grid] .sc-lines-card { display: none !important; }
+.sc-grid-hint { font-size: 13px; color: #5f6b7a; }
+.sc-grid-both { display: inline-flex; gap: 6px; align-items: center; }
+.sc-grid-both__part { display: inline-flex; align-items: center; gap: 4px; margin: 0; font-size: 12px; color: #5f6b7a; }
+.sc-grid-both__part input { width: 64px; min-height: 32px; padding: 2px 6px; border: 1px solid #b8c2cc; border-radius: 4px; background: #fff; font: inherit; color: #1f2933; text-align: right; }
+@media (pointer: coarse) { .sc-grid-both__part input { min-height: 44px; } }

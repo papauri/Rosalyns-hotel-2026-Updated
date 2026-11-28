@@ -2,7 +2,9 @@
  * RhSheetReview: the shared "check your changes" list shown before a grid saves (owner FEATURE 2026-11-26,
  * .claude/SHEET_VIEW_PLAN.md Bundle A; used by every money column in the stock and menu grids).
  *
- *   RhSheetReview.open({title, changes: [{item, field, old, new, kind: 'money'|'number'|'text'}], onConfirm, onCancel})
+ *   RhSheetReview.open({title, changes: [{item, field, old, new, kind: 'money'|'number'|'text', price, decimals}], onConfirm, onCancel})
+ *     price: true marks a 'number' change as a price too (a cost kept to 4 decimals: counted, sorted and checked
+ *     like money). decimals: show the values with exactly that many decimals (0.0125 -> 0.0130 at 4).
  *     Lists every change, money first ("Chicken curry  Price  8,500.00 -> 9,000.00"), a count line ("12 changes,
  *     5 prices") and marks "Check this price" on a money change that moves by more than half either way, or from or
  *     to 0 / blank. Nothing is saved from here except through the Save button: onConfirm() may return a Promise; the
@@ -21,9 +23,12 @@
         return isFinite(x) ? x : NaN;
     }
 
-    /** True for a money change worth a second look: from or to 0 (blank = 0), or a move of more than 50% either way. */
+    /** A price: kind 'money', or any change marked price: true. */
+    function isPrice(ch) { return !!ch && (ch.kind === 'money' || ch.price === true); }
+
+    /** True for a price change worth a second look: from or to 0 (blank = 0), or a move of more than 50% either way. */
     function flag(ch) {
-        if (!ch || ch.kind !== 'money') return false;
+        if (!isPrice(ch)) return false;
         var a = num(ch.old), b = num(ch.new);
         if (isNaN(a) || isNaN(b)) return true;
         if (a === b) return false;
@@ -33,17 +38,17 @@
 
     function plural(n, one, many) { return n + ' ' + (n === 1 ? one : many); }
 
-    /** "12 changes, 5 prices" (prices = money changes); "3 changes" when no money changed. */
+    /** "12 changes, 5 prices" (prices = money changes and changes marked price); "3 changes" when no price changed. */
     function summary(changes) {
         var n = changes.length, m = 0;
-        changes.forEach(function (c) { if (c.kind === 'money') m++; });
+        changes.forEach(function (c) { if (isPrice(c)) m++; });
         return plural(n, 'change', 'changes') + (m ? ', ' + plural(m, 'price', 'prices') : '');
     }
 
     /** Money first, then the rest; the order inside each group is kept. */
     function sortChanges(changes) {
         var money = [], rest = [];
-        changes.forEach(function (c) { (c.kind === 'money' ? money : rest).push(c); });
+        changes.forEach(function (c) { (isPrice(c) ? money : rest).push(c); });
         return money.concat(rest);
     }
 
@@ -58,8 +63,17 @@
         var neg = x < 0 && (whole !== '0' || /[1-9]/.test(frac));
         return (neg ? '-' : '') + whole + '.' + frac;
     }
-    function formatValue(v, kind) {
+    function fixedDecimals(v, d) {
+        var x = Number(v);
+        if (!isFinite(x)) return String(v);
+        var p = Math.abs(x).toFixed(d).split('.');
+        var whole = p[0].replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+        var out = whole + (d > 0 ? '.' + p[1] : '');
+        return (x < 0 && /[1-9]/.test(out) ? '-' : '') + out;
+    }
+    function formatValue(v, kind, decimals) {
         if (v === null || v === undefined || v === '') return '(blank)';
+        if ((kind === 'money' || kind === 'number') && typeof decimals === 'number' && decimals >= 0 && decimals <= 6) return fixedDecimals(v, Math.floor(decimals));
         if (kind === 'money') return formatMoney(v);
         if (kind === 'number') {
             var x = Number(v);
@@ -72,7 +86,7 @@
         return String(v);
     }
 
-    var logic = { flag: flag, summary: summary, sortChanges: sortChanges, formatValue: formatValue };
+    var logic = { flag: flag, isPrice: isPrice, summary: summary, sortChanges: sortChanges, formatValue: formatValue };
     if (typeof module === 'object' && module && module.exports) module.exports = logic;
     if (typeof window === 'undefined' || !window.document || window.RhSheetReview) return;
 
@@ -132,14 +146,14 @@
         body.appendChild(el('p', 'rh-review__note', 'Nothing is saved until you press Save.'));
         var ul = el('ul', 'rh-review__list');
         list.forEach(function (c) {
-            var li = el('li', 'rh-review__item' + (c.kind === 'money' ? ' is-money' : ''));
+            var li = el('li', 'rh-review__item' + (isPrice(c) ? ' is-money' : ''));
             li.appendChild(el('span', 'rh-review__name', c.item));
             li.appendChild(el('span', 'rh-review__field', c.field));
             var vals = el('span', 'rh-review__values');
-            vals.appendChild(el('span', 'rh-review__old', formatValue(c.old, c.kind)));
+            vals.appendChild(el('span', 'rh-review__old', formatValue(c.old, c.kind, c.decimals)));
             var arrow = el('span', 'rh-review__arrow', ' -> ');
             vals.appendChild(arrow);
-            vals.appendChild(el('span', 'rh-review__new', formatValue(c.new, c.kind)));
+            vals.appendChild(el('span', 'rh-review__new', formatValue(c.new, c.kind, c.decimals)));
             li.appendChild(vals);
             if (flag(c)) {
                 li.classList.add('is-flagged');

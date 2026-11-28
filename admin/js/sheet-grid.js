@@ -8,10 +8,15 @@
  *          scripts/tests/sheet_grid_test.mjs (node vm), so every input rule is tested.
  *
  * API
- *   RhSheetGrid.create(container, opts) -> {getChanges(), clearChanges(), setRows(rows), setReadOnly(bool),
+ *   RhSheetGrid.create(container, opts) -> {getChanges(), clearChanges(), commit(), setRows(rows), setReadOnly(bool),
  *                                           toolbar (element for page extras, e.g. the presence box), destroy()}
  *     opts.columns   [{key, label, help (text for the "?" on the head), type 'text'|'number'|'money'|'select'|'bool',
- *                     min, max, step, options [{value, label}], readOnly, width (px), filter (bool)}]
+ *                     min, max, step, options [{value, label}], readOnly, width (px), filter (bool),
+ *                     editor(cells, id) -> null (typed into as usual) or open(td, value, done, {label}): the page's
+ *                     own in-place editor for that cell (e.g. two boxes, "big" + "small" units). open fills td with
+ *                     its own fields and may return current() -> the value to keep when the editor is closed from
+ *                     outside; done(value) saves, done(undefined) cancels. Such a cell takes no paste, fill or clear
+ *                     (listed as "needs its own editor"); F2, double-click or typing opens it, Esc cancels.}]
  *                     number and money default to min 0 (no negatives); money takes at most 2 decimals; number
  *                     takes at most the decimals of its step (no step = any).
  *     opts.rows      [{id, cells: {key: value}, readOnly: true | [keys]}]   (null = still loading)
@@ -221,6 +226,17 @@
         return Array.isArray(row.readOnly) && row.readOnly.indexOf(col.key) >= 0;
     }
 
+    var OWN_EDITOR = 'needs its own editor: press F2 or double-click it';
+
+    /** The page's own in-place editor for this cell (column option editor(cells, id) -> open function), or null when
+        the cell is typed into like any other. Such a cell takes no paste, fill or clear. */
+    function customEditor(col, row) {
+        if (!col || typeof col.editor !== 'function' || !row) return null;
+        var fn = null;
+        try { fn = col.editor(row.cells || {}, row.id); } catch (e) { fn = null; }
+        return typeof fn === 'function' ? fn : null;
+    }
+
     function planCell(snap, r, c, text, out) {
         var rows = snap.rows, cols = snap.columns;
         if (isBlank(text)) return;
@@ -236,6 +252,7 @@
         var row = rows[r], col = cols[c];
         var base = { id: row.id, key: col.key, text: String(text), rowLabel: row.label, colLabel: col.label };
         if (cellReadOnly(snap, row, col)) { base.reason = 'cannot be changed here'; out.skipped.push(base); return; }
+        if (customEditor(col, row)) { base.reason = OWN_EDITOR; out.skipped.push(base); return; }
         var p = parseCell(text, col);
         if (!p.ok) { base.reason = p.reason; out.skipped.push(base); return; }
         var old = row.cells[col.key];
@@ -277,6 +294,7 @@
             if (cellReadOnly(snap, row, col)) { out.skipped.push({ id: row.id, key: col.key, reason: 'cannot be changed here' }); return; }
             var old = row.cells[col.key];
             if (old === null || old === undefined || old === '') return;
+            if (customEditor(col, row)) { out.skipped.push({ id: row.id, key: col.key, reason: OWN_EDITOR, rowLabel: row.label, colLabel: col.label }); return; }
             out.apply.push({ id: row.id, key: col.key, old: old, new: null });
         });
         return out;
@@ -394,7 +412,7 @@
     var logic = {
         isBlank: isBlank, parseClipboard: parseClipboard, toTSV: toTSV, stepDecimals: stepDecimals,
         parseNumber: parseNumber, parseCell: parseCell, formatValue: formatValue, formatMoney: formatMoney,
-        plainNumber: plainNumber, sameValue: sameValue, cellReadOnly: cellReadOnly, planPaste: planPaste,
+        plainNumber: plainNumber, sameValue: sameValue, cellReadOnly: cellReadOnly, customEditor: customEditor, planPaste: planPaste,
         planFill: planFill, planClear: planClear, applyBatch: applyBatch, createHistory: createHistory,
         diffChanges: diffChanges, skippedMessage: skippedMessage, normRect: normRect, rectCells: rectCells,
         filterRows: filterRows, pageSlice: pageSlice
@@ -899,9 +917,12 @@
             if (blocked()) return;
             var plan = planClear(snapshot(), selectedCells());
             applyChanges(plan.apply, true);
-            var k = plan.skipped.length;
-            var t = plan.apply.length || !k ? plan.apply.length + (plan.apply.length === 1 ? ' cell' : ' cells') + ' cleared.' : '';
+            var own = plan.skipped.filter(function (s) { return s.reason === OWN_EDITOR; }).length;
+            var k = plan.skipped.length - own;
+            var t = plan.apply.length || !(k + own) ? plan.apply.length + (plan.apply.length === 1 ? ' cell' : ' cells') + ' cleared.' : '';
             if (k) t += (t ? ' ' : '') + (k === 1 ? '1 cell was left as it is: it cannot be changed here.' : k + ' cells were left as they are: they cannot be changed here.');
+            if (own) t += (t ? ' ' : '') + (own === 1 ? '1 cell' : own + ' cells') + ' left as before: ' + OWN_EDITOR + '.';
+            k += own;
             showMsg(t, k ? 'warn' : 'ok');
         }
         function doFill() {
@@ -927,6 +948,8 @@
             if (isRO(row, col)) { showMsg("Row '" + row.label + "' " + col.label + ' cannot be changed here.', 'warn'); return; }
             var td = cellEl(r, c);
             if (!td) return;
+            var own = customEditor(col, row);
+            if (own) { startCustomEdit(r, c, row, col, td, own); return; }
             var cur = row.cells[col.key];
             var origText = formatValue(cur, col);
             var input;
@@ -969,10 +992,77 @@
             input.addEventListener('keydown', onEditorKey);
             input.addEventListener('blur', onEditorBlur);
         }
+        /* The page's own editor (column option editor): open(td, value, done, {label}) fills the cell with its own
+           fields and may return current() -> the value to keep when the editor is closed from outside (another
+           cell clicked, Save, focus leaving the cell, Enter, or Tab past its last field). done(value) saves the cell,
+           done(undefined) cancels; current() returning undefined keeps the old value. Esc cancels. */
+        function focusablesIn(box) {
+            return Array.prototype.filter.call(box.querySelectorAll('input, select, textarea, button'), function (n) { return !n.disabled && n.type !== 'hidden'; });
+        }
+        function startCustomEdit(r, c, row, col, td, open) {
+            td.textContent = '';
+            td.classList.add('is-editing');
+            var ed = { r: r, c: c, custom: true, td: td, current: null };
+            ed.done = function (value) { if (st.editing === ed) finishCustom(ed, value); };
+            st.editing = ed;
+            var cur = null;
+            try { cur = open(td, row.cells[col.key], ed.done, { label: row.label + ', ' + col.label }); } catch (e) { cur = null; }
+            if (st.editing !== ed) return; // the page called done() straight away
+            ed.current = typeof cur === 'function' ? cur : null;
+            td.addEventListener('keydown', onCustomKey);
+            td.addEventListener('focusout', onCustomOut);
+            var f = focusablesIn(td);
+            if (f.length && !td.contains(document.activeElement)) f[0].focus();
+        }
+        function finishCustom(ed, value) {
+            var row = st.pageRows[ed.r], col = st.columns[ed.c];
+            closeEdit();
+            if (value === undefined || !row || !col) return;
+            if (!sameValue(row.cells[col.key], value, col)) {
+                applyChanges([{ id: row.id, key: col.key, old: row.cells[col.key] === undefined ? null : row.cells[col.key], new: value }], true);
+            }
+        }
+        function onCustomKey(e) {
+            e.stopPropagation();
+            var ed = st.editing;
+            if (!ed || !ed.custom) return;
+            var r = ed.r, c = ed.c;
+            if (e.key === 'Escape') {
+                e.preventDefault();
+                cancelEdit();
+                focusActive();
+            } else if (e.key === 'Enter') {
+                e.preventDefault();
+                commitEdit(false);
+                st.active = { r: r, c: c };
+                select(r + (e.shiftKey ? -1 : 1), c);
+            } else if (e.key === 'Tab') {
+                var f = focusablesIn(ed.td), i = f.indexOf(document.activeElement);
+                if (e.shiftKey ? i <= 0 : i >= f.length - 1) {
+                    e.preventDefault();
+                    commitEdit(false);
+                    st.active = { r: r, c: c };
+                    select(r, c + (e.shiftKey ? -1 : 1));
+                }
+            }
+        }
+        function onCustomOut(e) {
+            var ed = st.editing;
+            if (!ed || !ed.custom) return;
+            if (e.relatedTarget && ed.td.contains(e.relatedTarget)) return; // moving between the editor's own fields
+            commitEdit(true);
+        }
+
         /** Saves the open editor into the cell. Returns true when the editor closed. */
         function commitEdit(fromBlur) {
             var ed = st.editing;
             if (!ed) return true;
+            if (ed.custom) {
+                var v;
+                try { v = ed.current ? ed.current() : undefined; } catch (e) { v = undefined; }
+                finishCustom(ed, v);
+                return true;
+            }
             var row = st.pageRows[ed.r], col = st.columns[ed.c];
             var text = ed.input.value;
             if (!ed.typed && text === ed.origText) { closeEdit(); return true; }
@@ -1001,8 +1091,13 @@
             var ed = st.editing;
             if (!ed) return;
             st.editing = null;
-            ed.input.removeEventListener('keydown', onEditorKey);
-            ed.input.removeEventListener('blur', onEditorBlur);
+            if (ed.custom) {
+                ed.td.removeEventListener('keydown', onCustomKey);
+                ed.td.removeEventListener('focusout', onCustomOut);
+            } else {
+                ed.input.removeEventListener('keydown', onEditorKey);
+                ed.input.removeEventListener('blur', onEditorBlur);
+            }
             render();
         }
         function cancelEdit() {
@@ -1230,6 +1325,8 @@
         var api = {
             toolbar: extra,
             getChanges: function () { return st.rows ? diffChanges(st.rows, st.columns) : []; },
+            /** Close an open cell editor, keeping what it holds when that is valid. False = still open (invalid). */
+            commit: function () { return commitEdit(false); },
             clearChanges: function () {
                 (st.rows || []).forEach(function (row) {
                     row.base = {};

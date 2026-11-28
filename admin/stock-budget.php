@@ -123,6 +123,37 @@ $canNext = $nextYm <= rh_sbud_shift_month($thisYm, 12);
 $canPrev = $prevYm >= rh_sbud_shift_month($thisYm, -36);
 $isPast = $c && $c['info']['state'] === 'past';
 
+/* Sheet view (SHEET_VIEW_PLAN S6): one row per category (whole stock first) for js/stock-budget-grid.js. The grid
+ * posts through the Edit budgets form (save_budgets: every line of the month, the same checks and change history). */
+$sbGridData = null;
+if ($c) {
+    $sbGridRows = [];
+    $sbSeen = [];
+    $sbAdd = static function (string $cat, ?array $l) use (&$sbGridRows, &$sbSeen) {
+        $k = $cat === RH_SBUD_ALL ? RH_SBUD_ALL : rh_sbud_cat_key($cat);
+        if (isset($sbSeen[$k])) return;
+        $sbSeen[$k] = true;
+        $sbGridRows[] = [
+            'category' => $cat, 'label' => $cat === RH_SBUD_ALL ? 'Whole stock (all categories)' : $cat,
+            'mode' => $l ? (string)$l['mode'] : '',
+            'value' => $l ? number_format($l['mode'] === 'target_pct' ? (float)$l['target_pct'] : (float)$l['amount'], 2, '.', '') : '',
+            'control' => $l ? (string)$l['control'] : '',
+            'budget' => $l && empty($l['no_basis']) ? round((float)$l['budget'], 2) : null,
+            'spent' => $l ? round((float)$l['spent'], 2) : null,
+            'committed' => $l ? round((float)$l['committed'], 2) : null,
+            'left' => $l && empty($l['no_basis']) ? round((float)$l['left'], 2) : null,
+        ];
+    };
+    $sbByCat = [];
+    foreach ($c['lines'] as $l) $sbByCat[!empty($l['is_all']) ? RH_SBUD_ALL : rh_sbud_cat_key((string)$l['category'])] = $l;
+    $sbAdd(RH_SBUD_ALL, $sbByCat[RH_SBUD_ALL] ?? null);
+    foreach ($c['lines'] as $l) if (empty($l['is_all'])) $sbAdd((string)$l['category'], $l);
+    foreach ($categories as $cat) $sbAdd((string)$cat, null);
+    $sbGridData = ['rows' => $sbGridRows, 'currency' => $currency_symbol, 'month' => $c['info']['label'] ?? $ym,
+        'readOnly' => !$canManage || $isPast || (function_exists('rh_view_only_reason') && rh_view_only_reason() !== ''),
+        'why' => $isPast ? 'Past months are closed.' : (!$canManage ? 'Only people allowed to set stock budgets can change them.' : '')];
+}
+
 /** The small shared "?" helper. $focus adds keyboard focus (leave off inside buttons and table headings). */
 $help = static function (string $about, string $tip, bool $focus = false): string {
     return '<i class="help"' . ($focus ? ' tabindex="0" role="button"' : '') . ' aria-label="' . htmlspecialchars('About ' . $about, ENT_QUOTES) . '" data-tip="' . htmlspecialchars($tip, ENT_QUOTES) . '">?</i>';
@@ -151,6 +182,7 @@ $bar = static function (float $budget, float $spent, float $comm, float $monthPc
     <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@400;500;600&family=Jost:wght@300;400;500;600&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="css/admin-styles.css?v=<?php echo @filemtime(__DIR__ . '/css/admin-styles.css'); ?>">
     <link rel="stylesheet" href="css/admin-components.css?v=<?php echo @filemtime(__DIR__ . '/css/admin-components.css'); ?>">
+    <link rel="stylesheet" href="css/sheet-grid.css?v=<?php echo @filemtime(__DIR__ . '/css/sheet-grid.css'); ?>">
     <style>
         .sbud-nav { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
         .sbud-month { display:inline-flex; align-items:center; gap:2px; background:#fff; border:1px solid #e6e0d6; border-radius:4px; }
@@ -234,6 +266,13 @@ $bar = static function (float $budget, float $spent, float $comm, float $monthPc
             .sbud-table th, .sbud-table td { padding:8px 5px; font-size:.78rem; }
             .sbud-table th { font-size:.62rem; letter-spacing:0; }
         }
+        /* Sheet view (S6): in grid mode the grid stands in for the "By category" card. */
+        .sbud-viewbar { display:flex; justify-content:flex-end; margin:0 0 12px; }
+        .sbud-viewbar[hidden], .sbud-grid-host[hidden], .sbud-grid-note[hidden] { display:none; }
+        .sbud-grid-host { margin:0 0 20px; }
+        .content[data-sbud-grid] #sbudLinesCard { display:none; }
+        .sbud-grid-hint { font-size:13px; color:#5f6b7a; }
+        .sbud-grid-note { font-size:13px; color:#8a1c1c; font-weight:600; }
         /* Touch screens: every control is at least 44x44 (staff use this on tablets and phones). */
         @media (max-width:1024px), (pointer:coarse) {
             .sbud-btn, .sbud-btn--sm { min-height:44px; }
@@ -314,9 +353,15 @@ $bar = static function (float $budget, float $spent, float $comm, float $monthPc
                 <?php endif; ?>
             </div>
 
+            <?php if ($sbGridData): ?>
+            <div class="sbud-viewbar" id="sbudViewBar" hidden></div>
+            <div class="sbud-grid-host" id="sbudGridHost" hidden></div>
+            <script type="application/json" id="sbudGridData"><?php echo json_encode($sbGridData, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE); ?></script>
+            <?php endif; ?>
+
             <!-- Per-category lines -->
             <?php if ($hasBudget || $c['other']['spent'] > BALANCE_TOLERANCE || $c['other']['committed'] > BALANCE_TOLERANCE): ?>
-            <div class="sbud-card">
+            <div class="sbud-card" id="sbudLinesCard">
                 <h3>By category <small>Tap a line to see the receipts and orders behind it</small></h3>
                 <div class="sbud-rows">
                     <?php foreach ($c['lines'] as $l): ?>
@@ -568,5 +613,11 @@ $bar = static function (float $budget, float $spent, float $comm, float $monthPc
         rowsEl.addEventListener('input', function () { if (source.value !== 'manual') { source.value = 'manual'; filled.style.display = 'none'; } });
     })();
     </script>
+    <?php if ($sbGridData): ?>
+    <script src="js/sheet-grid.js?v=<?php echo @filemtime(__DIR__ . '/js/sheet-grid.js'); ?>"></script>
+    <script src="js/sheet-review.js?v=<?php echo @filemtime(__DIR__ . '/js/sheet-review.js'); ?>"></script>
+    <script src="js/stock-budget-grid.js?v=<?php echo @filemtime(__DIR__ . '/js/stock-budget-grid.js'); ?>"></script>
+    <script>if (window.RhStockBudgetGrid) window.RhStockBudgetGrid.boot();</script>
+    <?php endif; ?>
 </body>
 </html>

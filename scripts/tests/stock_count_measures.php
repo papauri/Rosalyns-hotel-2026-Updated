@@ -245,7 +245,7 @@ check(near(($r['verify'][1][0]['n'] ?? null), 30) && ($r['verify'][1][0]['b'] ??
 $sc = (string)file_get_contents(__DIR__ . '/../../admin/stock-count.php');
 $si = (string)file_get_contents(__DIR__ . '/../../admin/stock-ingredients.php');
 check(strpos($sc, '$mCols = $scMeasureReady ?') !== false && strpos($sc, "(\$mReady ? ', i.measure_big_name") !== false, 'Guarded: the count page reads the measure columns only after migration 088');
-check(strpos($si, "rh_stock_measure_ready(\$pdo) && !empty(\$_POST['measure_present'])") !== false && strpos($si, '<?php if ($measureReady): ?>') !== false, 'Guarded: Stock Items saves and shows the measure only after migration 088');
+check(strpos($si, "rh_stock_measure_ready(\$pdo) && !empty(\$in['measure_present'])") !== false && strpos($si, 'rh_stock_item_read_input($pdo, $_POST, ') !== false && strpos($si, '<?php if ($measureReady): ?>') !== false, 'Guarded: Stock Items saves and shows the measure only after migration 088');
 check(strpos($sc, "'touched', 'mode', 'big', 'small']") !== false, 'Server reads mode / big / small from lines_json and line[...]');
 check(strpos($sc, "['actual', 'cost', 'notes', 'big', 'small'].forEach") !== false && strpos($sc, 'row.mode = f.mode.value;') !== false, 'Page packs mode / big / small with the changed lines');
 
