@@ -188,6 +188,14 @@ when prompted."
   Bundle B1 (Stock Count grid) ships. Assistant (dept-ai-lead, before B1 writes rows): new admin_activity_log action
   'value_change' (Staff activity type "Price & value changes", admin/includes/value-change-log.php); includes/ai/
   ai-desk.php:236 and :301 special-case 'setting_change' in staff counts and must treat 'value_change' the same.
+- 2026-11-29 Liwonde 4fd68a8 / Rosalyn's 63efe18 (owner FEATURE, Sheet view S3): Menu (Food / Drinks) opens as a
+  spreadsheet on tablet and desktop: Name, Category, Price, Available, Station, Show on till, Show on room service;
+  type, paste from Excel, fill down, undo. Save shows a review list first (prices first, "Check this price" when a
+  price moves more than half); all rows save together or none ("X was changed by someone else: reload"). Description,
+  tags, recipe and image stay in the Edit form (Open / double-click the name). "List view" gives the old list back;
+  phones unchanged; view-only staff see it grey. Each price change is in Staff activity > Price & value changes (who,
+  when, old -> new). Guides: menu management (grid, review list, list view). Assistant: 'who changed the price of X'
+  -> Staff activity, Price & value changes; 'can I edit many menu prices at once' -> the Menu grid.
 
 ## Synced 2026-11-26 (owner prompted "assistant and guide sync"; guides + Assistant: commit "Guides + Assistant sync 2026-11-26" in both repos · guides 06, 07, 12, 13, 19, 99 (+ Liwonde-only brand fix in 01, 02, 14, 23; guide 07 Blocked Dates note) · Assistant: when-did-they-pay -> Paid "i", dashboard vs End of Day rule, email Tone, calendar arrow keys, bare pre-arrival question gets its own answer (payment chase needs "payment"), expired / cancelled / no-show answers point to the Status pill, movements arrows for tomorrow / next week, receipt comment per b145620, expiry questions never catch stock or gym questions · Manager Guides: Money and End of Day, Bookings, Daily checklist refreshed; others no change) - entries kept for reference
 
