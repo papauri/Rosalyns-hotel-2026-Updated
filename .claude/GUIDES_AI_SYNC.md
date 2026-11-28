@@ -201,6 +201,16 @@ when prompted."
   column, select cells and copy to Excel; totals stay under the grid. Same figures as the table; Export CSV and print
   unchanged; phones unchanged. Guides: reports (grid view, copy to Excel). Assistant: 'can I copy a report into Excel'
   -> Grid view on that table, select, Ctrl+C (or Export CSV for the whole report).
+- 2026-11-29 Liwonde 53739ed / Rosalyn's 6bb6326 (owner FEATURE, Sheet view B1): Stock Count, Stock Items, Reorder
+  list and Stock budget open as a spreadsheet on tablet and desktop ("List view" gives the old screen; phones
+  unchanged). Stock Count: type or paste counts straight down the Counted column, edits on every page are kept, bottle
+  + shot lines edit in place; an opening count's unit cost shows a review list before saving and is logged. Stock
+  Items: name, category, location, supplier, levels, barcode in the grid, all rows save together or none ("changed by
+  someone else: reload"); cost, quantity and unit stay on their own buttons. Reorder: adjust amounts then Create order
+  as before. Budget: type amounts, review list, then save (its own change history as before). Also fixed: "Save
+  readings" now returns to the count. Guides: stock count (grid, paste from Excel, list view), stock items, reorder,
+  budget. Assistant: 'can I paste my count from Excel' -> Stock Count grid, paste into the Counted column; 'who changed
+  the opening cost' -> Staff activity, Price & value changes.
 
 ## Synced 2026-11-26 (owner prompted "assistant and guide sync"; guides + Assistant: commit "Guides + Assistant sync 2026-11-26" in both repos · guides 06, 07, 12, 13, 19, 99 (+ Liwonde-only brand fix in 01, 02, 14, 23; guide 07 Blocked Dates note) · Assistant: when-did-they-pay -> Paid "i", dashboard vs End of Day rule, email Tone, calendar arrow keys, bare pre-arrival question gets its own answer (payment chase needs "payment"), expired / cancelled / no-show answers point to the Status pill, movements arrows for tomorrow / next week, receipt comment per b145620, expiry questions never catch stock or gym questions · Manager Guides: Money and End of Day, Bookings, Daily checklist refreshed; others no change) - entries kept for reference
 
