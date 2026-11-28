@@ -196,6 +196,11 @@ when prompted."
   phones unchanged; view-only staff see it grey. Each price change is in Staff activity > Price & value changes (who,
   when, old -> new). Guides: menu management (grid, review list, list view). Assistant: 'who changed the price of X'
   -> Staff activity, Price & value changes; 'can I edit many menu prices at once' -> the Menu grid.
+- 2026-11-29 Liwonde 5d6a6b0 / Rosalyn's fed96d2 (owner FEATURE, Sheet view S11): Reports: most report tables have a
+  "Grid view / Table view" switch on tablet and desktop (Table by default). Grid view is read-only: filter, sort by any
+  column, select cells and copy to Excel; totals stay under the grid. Same figures as the table; Export CSV and print
+  unchanged; phones unchanged. Guides: reports (grid view, copy to Excel). Assistant: 'can I copy a report into Excel'
+  -> Grid view on that table, select, Ctrl+C (or Export CSV for the whole report).
 
 ## Synced 2026-11-26 (owner prompted "assistant and guide sync"; guides + Assistant: commit "Guides + Assistant sync 2026-11-26" in both repos · guides 06, 07, 12, 13, 19, 99 (+ Liwonde-only brand fix in 01, 02, 14, 23; guide 07 Blocked Dates note) · Assistant: when-did-they-pay -> Paid "i", dashboard vs End of Day rule, email Tone, calendar arrow keys, bare pre-arrival question gets its own answer (payment chase needs "payment"), expired / cancelled / no-show answers point to the Status pill, movements arrows for tomorrow / next week, receipt comment per b145620, expiry questions never catch stock or gym questions · Manager Guides: Money and End of Day, Bookings, Daily checklist refreshed; others no change) - entries kept for reference
 
