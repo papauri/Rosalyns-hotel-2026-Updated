@@ -257,7 +257,7 @@ try {
     check(!$threw, 'a failing database never raises out of the booking banner functions');
 
     // ---- "Also has this open" (editing mode, warning only) ----
-    check(rh_presence_edit_pages() === ['edit-booking' => 'edit-booking.php', 'stock-count' => 'stock-count.php', 'data-import' => 'data-import.php', 'stock-ingredients' => 'stock-ingredients.php'], 'editing: allow-list maps each key to its page file');
+    check(rh_presence_edit_pages() === ['edit-booking' => 'edit-booking.php', 'stock-count' => 'stock-count.php', 'data-import' => 'data-import.php', 'stock-ingredients' => 'stock-ingredients.php', 'menu-food' => 'menu-management.php', 'menu-drink' => 'menu-management.php'], 'editing: allow-list maps each key to its page file');
     $pdo->prepare("DELETE FROM admin_presence WHERE user_id IN (?, ?, ?)")->execute([$adminId, $mgrId, $staffId]);
     $ed42 = ['k' => 'edit-booking', 'id' => 42, 'since' => time() - 190];
     $setBooker($mgrId, 20, 'edit-booking.php', $ed42);

@@ -7,6 +7,7 @@ require_once __DIR__ . '/../includes/form-validation.php';
 require_once __DIR__ . '/includes/menu-recipe-lib.php';
 require_once __DIR__ . '/includes/menu-pos-sync.php';
 require_once __DIR__ . '/../includes/stale-edit.php';
+require_once __DIR__ . '/includes/value-change-log.php'; // grid_save: each price change old -> new (SHEET_VIEW_PLAN rail 3)
 
 $user = [
     'id' => $_SESSION['admin_user_id'],
@@ -221,6 +222,361 @@ function rh_mm_move_category(PDO $pdo, string $menuType, int $itemId, string $ca
     return ['mode' => 'moved', 'name' => $name, 'reason' => ''];
 }
 
+/**
+ * The Edit form's fields of one menu item, cleaned and checked: the one set of rules for 'add', 'update' and the
+ * grid's 'grid_save'. $in has the form's keys (name, category, new_category, description, price, free_item, tags, id,
+ * station, is_available, show_pos, show_room_service, barcode; no barcode key = leave the barcode as it is).
+ * Throws RuntimeException with the message the person sees. Reads the database only for a "new" category's capitals.
+ */
+function rh_mm_item_input(PDO $pdo, string $table, string $menu_type, string $action, array $in): array
+{
+    $name = rh_clean_text($in['name'] ?? '');
+    $category = rh_clean_text($in['category'] ?? '');
+    if ($category === '__new__') {
+        $category = rh_clean_text($in['new_category'] ?? '');
+        // A "new" category typed with other capitals than one already on this menu joins that one (no "Drinks" and "drinks").
+        if ($category !== '') {
+            $sameCat = $pdo->prepare("SELECT category FROM `{$table}` WHERE LOWER(TRIM(category)) = LOWER(?) ORDER BY id ASC LIMIT 1");
+            $sameCat->execute([$category]);
+            $existingCat = $sameCat->fetchColumn();
+            if ($existingCat !== false && trim((string)$existingCat) !== '') {
+                $category = (string)$existingCat;
+            }
+        }
+    }
+    $description = mb_substr(trim((string)($in['description'] ?? '')), 0, 2000);
+    $rawPrice = str_replace(',', '', trim((string)($in['price'] ?? '')));
+    $isFree = !empty($in['free_item']);
+    $tags = $menu_type === 'drink' ? mb_substr(rh_clean_text($in['tags'] ?? ''), 0, 255) : '';
+    $itemId = (int)($in['id'] ?? 0);
+
+    if ($name === '' || mb_strlen($name) > 200) {
+        throw new RuntimeException('Item name is required (200 characters maximum).');
+    }
+    if ($category === '' || mb_strlen($category) > 100) {
+        throw new RuntimeException('Pick a category (or type a new one, 100 characters maximum).');
+    }
+    if ($isFree) {
+        $price = '0.00';
+    } else {
+        if ($rawPrice === '' || !is_numeric($rawPrice) || (float)$rawPrice <= 0 || (float)$rawPrice > 99999999) {
+            throw new RuntimeException('Enter the price (more than 0). For a free item, tick "This item is free".');
+        }
+        $price = number_format((float)$rawPrice, 2, '.', '');
+    }
+    if ($action === 'update' && $itemId <= 0) {
+        throw new RuntimeException('Invalid menu item.');
+    }
+    $station = in_array($in['station'] ?? '', ['kitchen', 'bar', 'coffee_bar'], true)
+        ? $in['station'] : ($menu_type === 'food' ? 'kitchen' : 'bar');
+    return [
+        'id' => $itemId, 'name' => $name, 'category' => $category, 'description' => $description, 'price' => $price,
+        'tags' => $tags, 'station' => $station,
+        'is_available' => !empty($in['is_available']) ? 1 : 0,
+        'show_pos' => !empty($in['show_pos']) ? 1 : 0,
+        'show_room_service' => !empty($in['show_room_service']) ? 1 : 0,
+        'barcode' => array_key_exists('barcode', $in) ? rhNormalizeBarcode((string)$in['barcode']) : null,
+    ];
+}
+
+/**
+ * Write one menu item (the 'add' / 'update' save, also used by 'grid_save' for each row) inside the CALLER's open
+ * transaction, under the caller's menu lock: stale check (update), duplicate check, website row, the till's copy and
+ * its stock link, the recipe ($recipeLines null = leave it, [] = clear it), then the row's new hash read back.
+ * Never begins, commits or rolls back: a RuntimeException leaves the rollback to the caller.
+ * Returns ['item_id', 'pos' => ['id', 'slug', ...], 'stock_msg', 'row_hash', 'cur' => the row before (update) or null].
+ */
+function rh_mm_item_write(PDO $pdo, string $action, string $menu_type, string $table, array $f, string $postedHash, ?array $recipeLines, int $userId, bool $stockOn): array
+{
+    $itemId = (int)$f['id'];
+    $name = $f['name'];
+    $category = $f['category'];
+    $description = $f['description'];
+    $price = $f['price'];
+    $tags = $f['tags'];
+    $station = $f['station'];
+    $isAvail = $f['is_available'];
+    $showPos = $f['show_pos'];
+    $showRs = $f['show_room_service'];
+    $barcode = $f['barcode'];
+
+    $cur = null;
+    if ($action === 'update') {
+        // Refused when the item's form fields changed since this person opened it (or the page sent no hash).
+        $stale = rh_stale_verify($pdo, $table, $itemId, rh_mm_stale_cols($table), $postedHash);
+        if (!$stale['ok']) {
+            throw new RuntimeException(str_replace('This record ', 'This menu item ', $stale['error']));
+        }
+        $curStmt = $pdo->prepare("SELECT * FROM `{$table}` WHERE id = ? FOR UPDATE");
+        $curStmt->execute([$itemId]);
+        $cur = $curStmt->fetch(PDO::FETCH_ASSOC);
+        if (!$cur) {
+            throw new RuntimeException('This item no longer exists. Reload the page.');
+        }
+    }
+    // On edit, only check when the name or category actually changes, so an item that already
+    // has a twin (from before this check existed) can still be edited in place.
+    $keyChanged = true;
+    if ($cur && mb_strtolower(rh_clean_text($cur['item_name'])) === mb_strtolower($name) && (string)$cur['category'] === $category) {
+        $keyChanged = false;
+    }
+    $dup = $keyChanged
+        ? rh_find_duplicate($pdo, $table, 'item_name', $name, ['category' => $category], $action === 'update' ? $itemId : null)
+        : null;
+    if ($dup) {
+        throw new RuntimeException('A ' . ($menu_type === 'food' ? 'food' : 'drink') . ' item called "' . $dup['value'] . '" already exists in "' . $category . '". Use a different name or edit the existing one.');
+    }
+
+    // New items go to the end of their category; an edit keeps its place unless it changes category.
+    if ($cur && (string)$cur['category'] === $category) {
+        $displayOrder = (int)$cur['display_order'];
+    } else {
+        $ord = $pdo->prepare("SELECT COALESCE(MAX(display_order), 0) + 1 FROM `{$table}` WHERE category = ?");
+        $ord->execute([$category]);
+        $displayOrder = (int)$ord->fetchColumn();
+    }
+
+    if ($action === 'add') {
+        if ($menu_type === 'food') {
+            $pdo->prepare("INSERT INTO food_menu (item_name, description, price, category, is_available, display_order, station, show_pos, show_room_service) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
+                ->execute([$name, $description, $price, $category, $isAvail, $displayOrder, $station, $showPos, $showRs]);
+        } else {
+            $pdo->prepare("INSERT INTO drink_menu (item_name, description, price, category, is_available, display_order, tags, station, show_pos, show_room_service) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+                ->execute([$name, $description, $price, $category, $isAvail, $displayOrder, $tags, $station, $showPos, $showRs]);
+        }
+        $itemId = (int)$pdo->lastInsertId();
+        $old = null;
+    } else {
+        if ($menu_type === 'food') {
+            $pdo->prepare("UPDATE food_menu SET item_name = ?, description = ?, price = ?, category = ?, is_available = ?, display_order = ?, station = ?, show_pos = ?, show_room_service = ? WHERE id = ?")
+                ->execute([$name, $description, $price, $category, $isAvail, $displayOrder, $station, $showPos, $showRs, $itemId]);
+        } else {
+            $pdo->prepare("UPDATE drink_menu SET item_name = ?, description = ?, price = ?, category = ?, is_available = ?, display_order = ?, tags = ?, station = ?, show_pos = ?, show_room_service = ? WHERE id = ?")
+                ->execute([$name, $description, $price, $category, $isAvail, $displayOrder, $tags, $station, $showPos, $showRs, $itemId]);
+        }
+        $old = ['item_name' => $cur['item_name'], 'category' => $cur['category']];
+    }
+
+    // The till's copy of this item (price, station, where it shows, barcode) and its stock link.
+    $pos = rh_menu_pos_sync_item($pdo, $menu_type, [
+        'item_name' => $name, 'description' => $description, 'price' => $price, 'category' => $category,
+        'station' => $station,
+        // Edited without touching availability: leave the till's own setting (it may have been switched off there).
+        'is_available' => ($cur && (int)$cur['is_available'] === $isAvail) ? null : $isAvail,
+        'display_order' => $displayOrder,
+        'show_pos' => $showPos, 'show_room_service' => $showRs, 'tags' => $tags,
+    ], $old, $barcode);
+
+    $stockMsg = '';
+    if ($stockOn && $recipeLines !== null) {
+        if ($recipeLines) {
+            $saved = rh_menu_recipe_save($pdo, $pos['id'], $pos['slug'], null, null, $recipeLines, $userId);
+            $stockMsg = ' Stock list saved (' . $saved['lines_written'] . ' item' . ($saved['lines_written'] === 1 ? '' : 's') . ').';
+        } else {
+            $removed = rh_menu_recipe_clear($pdo, $pos['id'], $pos['slug']);
+            $stockMsg = $removed ? ' Stock list cleared.' : '';
+        }
+    }
+    // The row's new hash, read back before the commit (the row is still locked): the page stores it for the next Save.
+    $savedRow = rh_mm_stale_row($pdo, $table, $itemId, true);
+    $newHash = $savedRow ? rh_stale_hash($savedRow, rh_mm_stale_cols($table)) : '';
+    return ['item_id' => $itemId, 'pos' => $pos, 'stock_msg' => $stockMsg, 'row_hash' => $newHash, 'cur' => $cur];
+}
+
+/** The grid's editable columns: the posted key => the website row's column (SHEET_VIEW_PLAN S3). */
+function rh_mm_grid_keys(): array
+{
+    return ['name' => 'item_name', 'category' => 'category', 'price' => 'price', 'is_available' => 'is_available',
+        'station' => 'station', 'show_pos' => 'show_pos', 'show_room_service' => 'show_room_service'];
+}
+
+/**
+ * The grid's posted rows (JSON: [{id, hash, set: {name?, category?, price?, is_available?, station?, show_pos?,
+ * show_room_service?}}]) checked for shape only, sorted by id (one lock order). Throws RuntimeException.
+ * @return array<int,array{id:int,hash:string,set:array}>
+ */
+function rh_mm_grid_parse(string $json): array
+{
+    $rows = json_decode($json, true);
+    if (!is_array($rows) || !$rows || array_keys($rows) !== range(0, count($rows) - 1)) {
+        throw new RuntimeException('Nothing to save.');
+    }
+    if (count($rows) > 500) {
+        throw new RuntimeException('Too many rows in one save (500 at most). Save in smaller parts.');
+    }
+    $keys = rh_mm_grid_keys();
+    $out = [];
+    foreach ($rows as $r) {
+        $id = is_array($r) ? ($r['id'] ?? null) : null;
+        $id = (is_int($id) || (is_string($id) && ctype_digit($id))) ? (int)$id : 0;
+        $hash = is_array($r) && is_string($r['hash'] ?? null) ? $r['hash'] : '';
+        $set = is_array($r) && is_array($r['set'] ?? null) ? $r['set'] : null;
+        if ($id <= 0 || isset($out[$id]) || !$set) {
+            throw new RuntimeException('The changes could not be read. Reload the page and try again.');
+        }
+        foreach ($set as $k => $v) {
+            if (!is_string($k) || !isset($keys[$k]) || !(is_scalar($v) || $v === null)) {
+                throw new RuntimeException('The changes could not be read. Reload the page and try again.');
+            }
+        }
+        $out[$id] = ['id' => $id, 'hash' => $hash, 'set' => $set];
+    }
+    ksort($out);
+    return array_values($out);
+}
+
+/** A grid on/off value as 1 or 0 (true, 1, "1", "true", "yes" = 1). */
+function rh_mm_grid_bool($v): int
+{
+    if (is_bool($v)) {
+        return $v ? 1 : 0;
+    }
+    return in_array(strtolower(trim((string)$v)), ['1', 'true', 'yes', 'on'], true) ? 1 : 0;
+}
+
+/**
+ * Why a grid row is refused as stale, in words: who changed it and when when the price log knows (the last logged
+ * change of that item on this screen, within a minute of the row's last update), else a plain sentence.
+ */
+function rh_mm_grid_stale_text(PDO $pdo, string $table, string $menu_type, int $itemId, ?array $row, string $label): string
+{
+    if (!$row) {
+        return $label . ' is no longer on the menu: reload to see the list.';
+    }
+    try {
+        $st = $pdo->prepare(
+            "SELECT l.created_at, COALESCE(NULLIF(u.full_name, ''), l.username) AS who
+             FROM admin_activity_log l
+             JOIN `{$table}` m ON m.id = ?
+             LEFT JOIN admin_users u ON u.id = l.user_id
+             WHERE l.action = 'value_change' AND l.details LIKE ? AND l.details LIKE ?
+               AND ABS(TIMESTAMPDIFF(SECOND, l.created_at, m.updated_at)) <= 60
+             ORDER BY l.created_at DESC, l.id DESC LIMIT 1"
+        );
+        $st->execute([$itemId, 'page=menu-management.php; id=' . $itemId . '; %',
+            '%; field=Price (' . ($menu_type === 'food' ? 'food' : 'drinks') . '); kind=money;%']);
+        $hit = $st->fetch(PDO::FETCH_ASSOC);
+        if ($hit && trim((string)$hit['who']) !== '') {
+            return $label . ' was changed by ' . trim((string)$hit['who']) . ' at ' . date('H:i', strtotime((string)$hit['created_at'])) . ': reload to see it.';
+        }
+    } catch (Throwable $e) {
+        // the plain sentence below
+    }
+    return $label . ' was changed by someone else since the grid was loaded: reload to see it.';
+}
+
+/**
+ * Apply the grid's rows inside the CALLER's open transaction (under the menu lock), each through the same input rules
+ * and rh_mm_item_write() as the Edit form. Untouched columns keep their stored value exactly (the grid only sends what
+ * changed). Every refused row is listed in 'problems' (the caller then rolls back all of it); 'log' holds the real
+ * price changes for rh_value_log_record(); 'hashes' each row's new hash.
+ */
+function rh_mm_grid_apply(PDO $pdo, string $menu_type, string $table, array $rows, int $userId, bool $stockOn): array
+{
+    $cols = rh_mm_stale_cols($table);
+    $keys = rh_mm_grid_keys();
+    $out = ['problems' => [], 'log' => [], 'hashes' => [], 'saved' => 0];
+    $curStmt = $pdo->prepare("SELECT * FROM `{$table}` WHERE id = ? FOR UPDATE");
+    foreach ($rows as $r) {
+        $id = $r['id'];
+        $set = $r['set'];
+        $curStmt->execute([$id]);
+        $cur = $curStmt->fetch(PDO::FETCH_ASSOC);
+        $curStmt->closeCursor();
+        $label = $cur ? (string)$cur['item_name'] : ('Item #' . $id);
+        if (isset($set['name']) && is_string($set['name']) && rh_clean_text($set['name']) !== '' && !$cur) {
+            $label = rh_clean_text($set['name']);
+        }
+        $stale = rh_stale_verify($pdo, $table, $id, $cols, $r['hash']);
+        if (!$stale['ok']) {
+            $out['problems'][] = preg_match('/^[a-f0-9]{32}$/', $r['hash'])
+                ? rh_mm_grid_stale_text($pdo, $table, $menu_type, $id, $cur ?: null, $label)
+                : $label . ': this page was opened before a change to how saving works: reload it and try again.';
+            continue;
+        }
+        // The stored row with the grid's changes on top, through the Edit form's rules.
+        $in = [
+            'id' => $id, 'name' => $cur['item_name'], 'category' => $cur['category'], 'description' => (string)($cur['description'] ?? ''),
+            'price' => (string)$cur['price'], 'tags' => (string)($cur['tags'] ?? ''), 'station' => $cur['station'],
+            'is_available' => (int)$cur['is_available'], 'show_pos' => (int)$cur['show_pos'], 'show_room_service' => (int)$cur['show_room_service'],
+        ];
+        foreach ($set as $k => $v) {
+            if (in_array($k, ['is_available', 'show_pos', 'show_room_service'], true)) {
+                $in[$k] = rh_mm_grid_bool($v);
+            } else {
+                $in[$k] = $v === null ? '' : (string)$v;
+            }
+        }
+        // The form quietly falls back to the default station; a grid cell must name a real one (no silent move to the bar).
+        if (array_key_exists('station', $set) && !in_array($in['station'], ['kitchen', 'bar', 'coffee_bar'], true)) {
+            $out['problems'][] = $label . ': pick a station (Kitchen, Bar or Coffee bar).';
+            continue;
+        }
+        // A free item (stored at 0) stays free; typing 0 on a priced item is refused like the form does.
+        $newPrice = str_replace(',', '', trim((string)$in['price']));
+        if (abs((float)$cur['price']) < 0.005 && is_numeric($newPrice) && abs((float)$newPrice) < 0.005) {
+            $in['free_item'] = 1;
+        }
+        try {
+            $f = rh_mm_item_input($pdo, $table, $menu_type, 'update', $in);
+        } catch (RuntimeException $e) {
+            if ($e instanceof PDOException) {
+                throw $e; // a database error (deadlock, lost connection) ends the whole save; never carry on row by row
+            }
+            $out['problems'][] = $label . ': ' . $e->getMessage();
+            continue;
+        }
+        // Columns the grid did not send keep their stored value byte for byte (no re-cleaning of old text).
+        foreach ($keys as $k => $col) {
+            if (!array_key_exists($k, $set)) {
+                $f[$k] = in_array($k, ['is_available', 'show_pos', 'show_room_service'], true)
+                    ? ($cur[$col] === null ? null : (int)$cur[$col])
+                    : ($k === 'price' ? $f['price'] : $cur[$col]);
+            }
+        }
+        $f['description'] = $cur['description'];
+        if ($menu_type === 'drink') {
+            $f['tags'] = $cur['tags'];
+        }
+        // Nothing really changed (8500 = 8500.00): no write, so nobody else's open copy goes stale for nothing.
+        $changed = false;
+        foreach ($set as $k => $v) {
+            $col = $keys[$k];
+            if ($k === 'price') {
+                $same = number_format((float)$cur['price'], 2, '.', '') === $f['price'];
+            } elseif (in_array($k, ['is_available', 'show_pos', 'show_room_service'], true)) {
+                $same = (int)$cur[$col] === (int)$f[$k];
+            } else {
+                $same = (string)$cur[$col] === (string)$f[$k];
+            }
+            if (!$same) {
+                $changed = true;
+            }
+        }
+        if (!$changed) {
+            $out['hashes'][$id] = rh_stale_hash($cur, $cols);
+            continue;
+        }
+        try {
+            $w = rh_mm_item_write($pdo, 'update', $menu_type, $table, $f, $r['hash'], null, $userId, $stockOn);
+        } catch (RuntimeException $e) {
+            if ($e instanceof PDOException) {
+                throw $e; // a database error (deadlock, lost connection) ends the whole save; never carry on row by row
+            }
+            $out['problems'][] = $label . ': ' . $e->getMessage();
+            continue;
+        }
+        $out['hashes'][$id] = $w['row_hash'];
+        $out['saved']++;
+        if (number_format((float)$cur['price'], 2, '.', '') !== $f['price']) {
+            $out['log'][] = ['page' => 'menu-management.php', 'item' => (string)$f['name'], 'id' => $id,
+                'field' => 'Price (' . ($menu_type === 'food' ? 'food' : 'drinks') . ')',
+                'old' => (string)$cur['price'], 'new' => $f['price'], 'kind' => 'money'];
+        }
+    }
+    return $out;
+}
+
 // Handle menu item actions
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (!validateCsrfToken($_POST['csrf_token'] ?? '')) {
@@ -280,49 +636,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             echo json_encode(['success' => true]);
             exit;
         } elseif ($action === 'add' || $action === 'update') {
-            $name = rh_clean_text($_POST['name'] ?? '');
-            $category = rh_clean_text($_POST['category'] ?? '');
-            if ($category === '__new__') {
-                $category = rh_clean_text($_POST['new_category'] ?? '');
-                // A "new" category typed with other capitals than one already on this menu joins that one (no "Drinks" and "drinks").
-                if ($category !== '') {
-                    $sameCat = $pdo->prepare("SELECT category FROM `{$table}` WHERE LOWER(TRIM(category)) = LOWER(?) ORDER BY id ASC LIMIT 1");
-                    $sameCat->execute([$category]);
-                    $existingCat = $sameCat->fetchColumn();
-                    if ($existingCat !== false && trim((string)$existingCat) !== '') {
-                        $category = (string)$existingCat;
-                    }
-                }
-            }
-            $description = mb_substr(trim((string)($_POST['description'] ?? '')), 0, 2000);
-            $rawPrice = str_replace(',', '', trim((string)($_POST['price'] ?? '')));
-            $isFree = !empty($_POST['free_item']);
-            $tags = $menu_type === 'drink' ? mb_substr(rh_clean_text($_POST['tags'] ?? ''), 0, 255) : '';
-            $itemId = (int)($_POST['id'] ?? 0);
-
-            if ($name === '' || mb_strlen($name) > 200) {
-                throw new RuntimeException('Item name is required (200 characters maximum).');
-            }
-            if ($category === '' || mb_strlen($category) > 100) {
-                throw new RuntimeException('Pick a category (or type a new one, 100 characters maximum).');
-            }
-            if ($isFree) {
-                $price = '0.00';
-            } else {
-                if ($rawPrice === '' || !is_numeric($rawPrice) || (float)$rawPrice <= 0 || (float)$rawPrice > 99999999) {
-                    throw new RuntimeException('Enter the price (more than 0). For a free item, tick "This item is free".');
-                }
-                $price = number_format((float)$rawPrice, 2, '.', '');
-            }
-            if ($action === 'update' && $itemId <= 0) {
-                throw new RuntimeException('Invalid menu item.');
-            }
-            $station = in_array($_POST['station'] ?? '', ['kitchen', 'bar', 'coffee_bar'], true)
-                ? $_POST['station'] : ($menu_type === 'food' ? 'kitchen' : 'bar');
-            $isAvail = !empty($_POST['is_available']) ? 1 : 0;
-            $showPos = !empty($_POST['show_pos']) ? 1 : 0;
-            $showRs = !empty($_POST['show_room_service']) ? 1 : 0;
-            $barcode = array_key_exists('barcode', $_POST) ? rhNormalizeBarcode((string)$_POST['barcode']) : null;
+            // Parse and check first (no lock yet), exactly as before: the one set of rules is rh_mm_item_input().
+            $f = rh_mm_item_input($pdo, $table, $menu_type, $action, $_POST);
 
             // Same name within the same menu type + category is a duplicate (lock covers check + write).
             $menuLockName = substr('rh_form_menu_item_' . (defined('DB_NAME') ? DB_NAME : 'db'), 0, 64); // one lock for food and drinks: a barcode is unique across both
@@ -331,96 +646,47 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 throw new RuntimeException('Someone else is saving a menu item right now. Please try again in a moment.');
             }
 
-            // One transaction from the stale-edit check to the till copy: nothing is written when the check fails.
-            $pdo->beginTransaction();
-            $cur = null;
-            if ($action === 'update') {
-                // Refused when the item's form fields changed since this person opened it (or the page sent no hash).
-                $stale = rh_stale_verify($pdo, $table, $itemId, rh_mm_stale_cols($table), rh_stale_posted());
-                if (!$stale['ok']) {
-                    $pdo->rollBack();
-                    throw new RuntimeException(str_replace('This record ', 'This menu item ', $stale['error']));
-                }
-                $curStmt = $pdo->prepare("SELECT * FROM `{$table}` WHERE id = ? FOR UPDATE");
-                $curStmt->execute([$itemId]);
-                $cur = $curStmt->fetch(PDO::FETCH_ASSOC);
-                if (!$cur) {
-                    throw new RuntimeException('This item no longer exists. Reload the page.');
-                }
-            }
-            // On edit, only check when the name or category actually changes, so an item that already
-            // has a twin (from before this check existed) can still be edited in place.
-            $keyChanged = true;
-            if ($cur && mb_strtolower(rh_clean_text($cur['item_name'])) === mb_strtolower($name) && (string)$cur['category'] === $category) {
-                $keyChanged = false;
-            }
-            $dup = $keyChanged
-                ? rh_find_duplicate($pdo, $table, 'item_name', $name, ['category' => $category], $action === 'update' ? $itemId : null)
-                : null;
-            if ($dup) {
-                throw new RuntimeException('A ' . ($menu_type === 'food' ? 'food' : 'drink') . ' item called "' . $dup['value'] . '" already exists in "' . $category . '". Use a different name or edit the existing one.');
-            }
-
-            // New items go to the end of their category; an edit keeps its place unless it changes category.
-            if ($cur && (string)$cur['category'] === $category) {
-                $displayOrder = (int)$cur['display_order'];
-            } else {
-                $ord = $pdo->prepare("SELECT COALESCE(MAX(display_order), 0) + 1 FROM `{$table}` WHERE category = ?");
-                $ord->execute([$category]);
-                $displayOrder = (int)$ord->fetchColumn();
-            }
-
-            if ($action === 'add') {
-                if ($menu_type === 'food') {
-                    $pdo->prepare("INSERT INTO food_menu (item_name, description, price, category, is_available, display_order, station, show_pos, show_room_service) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
-                        ->execute([$name, $description, $price, $category, $isAvail, $displayOrder, $station, $showPos, $showRs]);
-                } else {
-                    $pdo->prepare("INSERT INTO drink_menu (item_name, description, price, category, is_available, display_order, tags, station, show_pos, show_room_service) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-                        ->execute([$name, $description, $price, $category, $isAvail, $displayOrder, $tags, $station, $showPos, $showRs]);
-                }
-                $itemId = (int)$pdo->lastInsertId();
-                $old = null;
-            } else {
-                if ($menu_type === 'food') {
-                    $pdo->prepare("UPDATE food_menu SET item_name = ?, description = ?, price = ?, category = ?, is_available = ?, display_order = ?, station = ?, show_pos = ?, show_room_service = ? WHERE id = ?")
-                        ->execute([$name, $description, $price, $category, $isAvail, $displayOrder, $station, $showPos, $showRs, $itemId]);
-                } else {
-                    $pdo->prepare("UPDATE drink_menu SET item_name = ?, description = ?, price = ?, category = ?, is_available = ?, display_order = ?, tags = ?, station = ?, show_pos = ?, show_room_service = ? WHERE id = ?")
-                        ->execute([$name, $description, $price, $category, $isAvail, $displayOrder, $tags, $station, $showPos, $showRs, $itemId]);
-                }
-                $old = ['item_name' => $cur['item_name'], 'category' => $cur['category']];
-            }
-
-            // The till's copy of this item (price, station, where it shows, barcode) and its stock link.
-            $pos = rh_menu_pos_sync_item($pdo, $menu_type, [
-                'item_name' => $name, 'description' => $description, 'price' => $price, 'category' => $category,
-                'station' => $station,
-                // Edited without touching availability: leave the till's own setting (it may have been switched off there).
-                'is_available' => ($cur && (int)$cur['is_available'] === $isAvail) ? null : $isAvail,
-                'display_order' => $displayOrder,
-                'show_pos' => $showPos, 'show_room_service' => $showRs, 'tags' => $tags,
-            ], $old, $barcode);
-
-            $stockMsg = '';
+            $recipeLines = null; // null = the stock list was not touched in the form
             if ($stockOn && !empty($_POST['recipe_changed'])) {
                 $recipeLines = json_decode((string)($_POST['recipe_lines'] ?? '[]'), true);
                 if (!is_array($recipeLines)) {
                     $recipeLines = [];
                 }
-                if ($recipeLines) {
-                    $saved = rh_menu_recipe_save($pdo, $pos['id'], $pos['slug'], null, null, $recipeLines, (int)$user['id']);
-                    $stockMsg = ' Stock list saved (' . $saved['lines_written'] . ' item' . ($saved['lines_written'] === 1 ? '' : 's') . ').';
-                } else {
-                    $removed = rh_menu_recipe_clear($pdo, $pos['id'], $pos['slug']);
-                    $stockMsg = $removed ? ' Stock list cleared.' : '';
+            }
+            // One transaction from the stale-edit check to the till copy: nothing is written when the check fails
+            // (rh_mm_item_write throws, the catch below rolls back).
+            $pdo->beginTransaction();
+            $w = rh_mm_item_write($pdo, $action, $menu_type, $table, $f, rh_stale_posted(), $recipeLines, (int)$user['id'], $stockOn);
+            $pdo->commit();
+            $message = ($action === 'add' ? 'Menu item added.' : 'Menu item updated.') . $w['stock_msg'];
+            $jsonExtra = ['pos_id' => $w['pos']['id'], 'row_hash' => $w['row_hash']];
+        } elseif ($action === 'grid_save') {
+            // Sheet view (SHEET_VIEW_PLAN S3): many rows in ONE transaction, each through the Edit form's rules and
+            // rh_mm_item_write(). One refused row (changed by someone else, a bad price, a duplicate) = nothing saved.
+            $gridRows = rh_mm_grid_parse((string)($_POST['rows'] ?? ''));
+            $menuLockName = substr('rh_form_menu_item_' . (defined('DB_NAME') ? DB_NAME : 'db'), 0, 64);
+            if ((int)$pdo->query('SELECT GET_LOCK(' . $pdo->quote($menuLockName) . ', 10)')->fetchColumn() !== 1) {
+                $menuLockName = '';
+                throw new RuntimeException('Someone else is saving a menu item right now. Please try again in a moment.');
+            }
+            $pdo->beginTransaction();
+            $g = rh_mm_grid_apply($pdo, $menu_type, $table, $gridRows, (int)$user['id'], $stockOn);
+            if ($g['problems']) {
+                $pdo->rollBack();
+                throw new RuntimeException('Nothing was saved. ' . implode(' ', array_slice($g['problems'], 0, 20))
+                    . (count($g['problems']) > 20 ? ' And ' . (count($g['problems']) - 20) . ' more.' : ''));
+            }
+            // Each real price change, old -> new, in the same transaction as the save.
+            if ($g['log']) {
+                $logged = rh_value_log_record($pdo, $g['log']);
+                if ($logged['failed'] > 0) {
+                    $pdo->rollBack();
+                    throw new RuntimeException('Nothing was saved: the price change log could not be written. Please try again.');
                 }
             }
-            // The row's new hash, read back before the commit (the row is still locked): the page stores it for the next Save.
-            $savedRow = rh_mm_stale_row($pdo, $table, $itemId, true);
-            $newHash = $savedRow ? rh_stale_hash($savedRow, rh_mm_stale_cols($table)) : '';
             $pdo->commit();
-            $message = ($action === 'add' ? 'Menu item added.' : 'Menu item updated.') . $stockMsg;
-            $jsonExtra = ['pos_id' => $pos['id'], 'row_hash' => $newHash];
+            $message = $g['saved'] === 0 ? 'Nothing had changed.' : ('Saved ' . $g['saved'] . ' item' . ($g['saved'] === 1 ? '' : 's') . '.');
+            $jsonExtra = ['saved' => $g['saved'], 'hashes' => (object)$g['hashes']];
         } elseif ($action === 'delete') {
             $res = rh_mm_delete_one($pdo, $table, (int)($_POST['id'] ?? 0));
             if ($res['mode'] === 'gone') {
@@ -1022,6 +1288,7 @@ $mmRenderRs = static function (array $groups) use ($currencySymbol, $recipeBy, $
     <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,300;0,400;0,500;0,600;1,300;1,400;1,500&family=Jost:wght@300;400;500;600&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="css/admin-styles.css?v=<?php echo @filemtime(__DIR__ . '/css/admin-styles.css'); ?>">
     <link rel="stylesheet" href="css/admin-components.css?v=<?php echo @filemtime(__DIR__ . '/css/admin-components.css'); ?>">
+    <link rel="stylesheet" href="css/sheet-grid.css?v=<?php echo @filemtime(__DIR__ . '/css/sheet-grid.css'); ?>">
     <link rel="stylesheet" href="css/menu-management.css?v=<?php echo @filemtime(__DIR__ . '/css/menu-management.css'); ?>">
     <link rel="stylesheet" href="css/facebook-settings.css?v=<?php echo @filemtime(__DIR__ . '/css/facebook-settings.css'); ?>">
 </head>
@@ -1094,6 +1361,10 @@ $mmRenderRs = static function (array $groups) use ($currencySymbol, $recipeBy, $
             </button>
         </div>
 
+        <?php /* Sheet view (SHEET_VIEW_PLAN S3): the "Grid view / List view" switch of the Food and Drinks tabs, filled by the
+           script below (RhSheetGrid.viewSwitch, hidden below 768px and on Room service). Empty when the grid script fails. */ ?>
+        <div class="mm-viewbar" id="mmViewBar" hidden></div>
+
         <!-- Ticked items: Move selected to category (anyone who can edit items here; Drinks tab, and Food for administrators
              with Clear Stock Data) and Delete selected / Delete all (administrators with Clear Stock Data only). Never on Room service. -->
         <div class="mm-bulk" id="mmBulk"<?= $current_tab === 'room-service' || ($current_tab === 'food' && !$canBulkDelete) ? ' hidden' : '' ?>>
@@ -1146,6 +1417,10 @@ $mmRenderRs = static function (array $groups) use ($currencySymbol, $recipeBy, $
                 <?php $mmRenderRs(['food' => $grouped_food, 'drinks' => $grouped_drinks]); ?>
             </div>
         </div>
+
+        <?php /* Sheet view grids (SHEET_VIEW_PLAN S3). Outside #mmResults' tabs on purpose: mmRefresh() replaces those, the grids stay. */ ?>
+        <div class="mm-grid-host" id="mmGridFood" data-grid-tab="food" hidden></div>
+        <div class="mm-grid-host" id="mmGridDrinks" data-grid-tab="drinks" hidden></div>
 
     <!-- Add / edit one menu item (details, where it shows, what it uses from stock) -->
     <div class="mm-modal" id="mmItemModal" role="dialog" aria-modal="true" aria-labelledby="mmItemTitle">
@@ -1315,6 +1590,10 @@ $mmRenderRs = static function (array $groups) use ($currencySymbol, $recipeBy, $
 
     <script src="js/admin-form-guard.js?v=<?php echo @filemtime(__DIR__ . '/js/admin-form-guard.js'); ?>"></script>
     <script src="js/stock-drink-measures.js?v=<?php echo @filemtime(__DIR__ . '/js/stock-drink-measures.js'); ?>"></script>
+    <?php /* Sheet view (SHEET_VIEW_PLAN S3): the shared grid engine, the "check your changes" list and the "also open" box. */ ?>
+    <script src="js/sheet-grid.js?v=<?php echo @filemtime(__DIR__ . '/js/sheet-grid.js'); ?>"></script>
+    <script src="js/sheet-review.js?v=<?php echo @filemtime(__DIR__ . '/js/sheet-review.js'); ?>"></script>
+    <script src="js/edit-presence.js?v=<?php echo @filemtime(__DIR__ . '/js/edit-presence.js'); ?>"></script>
     <script>
         /* ============================================================
            Menu Management page script. Top-level functions are used by the inline
@@ -1324,6 +1603,8 @@ $mmRenderRs = static function (array $groups) use ($currencySymbol, $recipeBy, $
         const MM_TOL = <?= json_encode((float)BALANCE_TOLERANCE) ?>; // money tolerance, the same one rh_menu_cost_over_price() uses
         const MM_CSRF = <?= json_encode($csrf_token) ?>;
         const MM_RECIPE_API = 'api/menu-recipe.php';
+        // View-only people (or a view-only trial) get the grey read-only grid; the server refuses grid_save for them anyway.
+        const MM_VIEW_ONLY = <?= json_encode(function_exists('rh_view_only_reason') && rh_view_only_reason() !== '') ?>;
         const MM_CATS = {
             food: [],
             drinks: []
@@ -1391,6 +1672,7 @@ $mmRenderRs = static function (array $groups) use ($currencySymbol, $recipeBy, $
             mmEl('room-service-tab').classList.toggle('active', MM_STATE.tab === 'room-service');
             mmMoveFill();
             mmApplyFilters(false);
+            mmGridApply(); // the sheet view follows the tab (Room service never has one)
         }
 
         /* ---------- Drinks tab: category buttons (show one category's section; a view, not a filter) ---------- */
@@ -3282,6 +3564,7 @@ $mmRenderRs = static function (array $groups) use ($currencySymbol, $recipeBy, $
                     mmWireNameChecks();
                     mmRsFilter(MM_STATE.rsFilter); // re-marks the new Room service buttons, then applies the filters
                     mmShowDrinkCat(MM_STATE.drinkCat, false); // a category that no longer exists falls back to All
+                    mmGridResync(); // the sheet view takes the new rows and hashes (never over unsaved grid edits)
                 }).catch(function() {});
         }
 
@@ -3518,7 +3801,333 @@ $mmRenderRs = static function (array $groups) use ($currencySymbol, $recipeBy, $
                 busy: false
             }); // saving is AJAX with its own busy button
         }
+
+        /* ============================================================
+           Sheet view (SHEET_VIEW_PLAN S3): the Food and Drinks tabs as a grid at 768px and wider, one "Grid view /
+           List view" switch per tab (kept per browser). The grid only collects changes: Save shows the "check your
+           changes" list, and only its Save posts grid_save (one transaction, all or none, the Edit form's rules on
+           the server). Phones and List view keep the list above. If the grid cannot start, the list stays.
+           ============================================================ */
+        const MM_GRID = { food: null, drinks: null };
+        const MM_STATION_LABELS = <?= json_encode($stationLabels) ?>;
+        const MM_GRID_BOOLS = { is_available: true, show_pos: true, show_room_service: true };
+
+        /* A price as a plain 2-decimal string ("8500.00"; '' when blank), so 8500, "8500" and "8500.00" compare equal. */
+        function mmGridMoney(v) {
+            if (v === null || v === undefined || String(v).trim() === '') return '';
+            const x = Number(String(v).replace(/,/g, ''));
+            return isFinite(x) ? x.toFixed(2) : String(v);
+        }
+
+        function mmGridYes(v) {
+            return v === true || v === 1 || v === '1' || /^(yes|true)$/i.test(String(v));
+        }
+
+        /* One cell value in the shape the server compares: price -> "8500.00", on/off -> 1 / 0, text -> string. */
+        function mmGridNorm(key, v) {
+            if (key === 'price') return mmGridMoney(v);
+            if (MM_GRID_BOOLS[key]) return mmGridYes(v) ? 1 : 0;
+            return v === null || v === undefined ? '' : String(v);
+        }
+
+        /* The rows of one tab, read from the list's own data-item (the same data the Edit form opens with). */
+        function mmGridRowsFor(tab) {
+            const rows = [];
+            const meta = {};
+            document.querySelectorAll('#' + tab + '-tab tr.mm-row[data-item]').forEach(function(tr) {
+                let it = null;
+                try {
+                    it = JSON.parse(tr.dataset.item);
+                } catch (e) {
+                    it = null;
+                }
+                if (!it || !it.id || meta[it.id]) return;
+                meta[it.id] = { hash: String(it.row_hash || ''), item: it };
+                rows.push({
+                    id: it.id,
+                    cells: {
+                        name: it.name, category: it.category, price: it.price, is_available: mmGridYes(it.avail),
+                        station: it.station, show_pos: mmGridYes(it.show_pos), show_room_service: mmGridYes(it.show_rs)
+                    }
+                });
+            });
+            return { rows: rows, meta: meta };
+        }
+
+        function mmGridColumns(tab, rows) {
+            const seen = {};
+            const cats = [];
+            (MM_CATS[tab] || []).concat(rows.map(function(r) { return r.cells.category; })).forEach(function(c) {
+                c = c === null || c === undefined ? '' : String(c);
+                if (c !== '' && !seen[c]) {
+                    seen[c] = true;
+                    cats.push({ value: c, label: c });
+                }
+            });
+            const stations = Object.keys(MM_STATION_LABELS).map(function(k) { return { value: k, label: MM_STATION_LABELS[k] }; });
+            const menu = tab === 'food' ? 'food' : 'drinks';
+            return [
+                { key: 'name', label: 'Name', type: 'text', width: 200, maxLength: 200,
+                    help: 'The item name guests and the till see. Double-click a name to open the full Edit form (description, tags, barcode, what it uses from stock).' },
+                { key: 'category', label: 'Category', type: 'select', options: cats, filter: true,
+                    help: 'The ' + menu + ' menu section the item is listed under. A new category is added in the Edit form.' },
+                { key: 'price', label: 'Price (' + MM_CURRENCY + ')', type: 'money', min: 0, max: 99999999, step: 0.01,
+                    help: 'What one sells for, with VAT, on the website, the till and room service. More than 0; a free item is set in the Edit form. Every price change is kept old -> new in System Logs with who made it.' },
+                { key: 'is_available', label: 'Available', type: 'bool', filter: true,
+                    help: 'Yes = it can be ordered now. No = shown as not available on the website and not offered on the till.' },
+                { key: 'station', label: 'Station', type: 'select', options: stations, filter: true,
+                    help: 'Which screen gets the order to make it: Kitchen, Bar or Coffee bar.' },
+                { key: 'show_pos', label: 'Show on till', type: 'bool', filter: true,
+                    help: 'Yes = staff can sell it on the till (POS).' },
+                { key: 'show_room_service', label: 'Show on room service', type: 'bool', filter: true,
+                    help: 'Yes = guests can order it from room service.' }
+            ];
+        }
+
+        function mmGridNote(tab, text) {
+            const st = MM_GRID[tab];
+            if (!st || !st.note) return;
+            st.note.textContent = text || '';
+            st.note.hidden = !text;
+        }
+
+        function mmGridCreate(tab) {
+            const st = MM_GRID[tab];
+            const data = mmGridRowsFor(tab);
+            const g = window.RhSheetGrid.create(st.host, {
+                columns: mmGridColumns(tab, data.rows),
+                rows: data.rows,
+                rowLabelKey: 'name',
+                readOnly: MM_VIEW_ONLY,
+                onSave: MM_VIEW_ONLY ? undefined : function(changes) { return mmGridSave(tab, changes); },
+                label: tab === 'food' ? 'Food menu' : 'Drinks menu'
+            });
+            st.grid = g;
+            st.meta = data.meta;
+            const hint = document.createElement('span');
+            hint.className = 'mm-grid-hint';
+            hint.textContent = MM_VIEW_ONLY ? 'View only: nothing can be changed here.' : 'Double-click a name to open its Edit form.';
+            g.toolbar.appendChild(hint);
+            const note = document.createElement('span');
+            note.className = 'mm-grid-note';
+            note.setAttribute('role', 'status');
+            note.hidden = true;
+            g.toolbar.appendChild(note);
+            st.note = note;
+            // Double-click on a name opens the Edit form (capture: before the grid's own edit-in-place). Typing or F2 still edits the name here.
+            st.host.addEventListener('dblclick', function(e) { mmGridOpen(tab, e); }, true);
+        }
+
+        /* Which item a name cell is: its name and category as the grid shows them now (unsaved edits included). */
+        function mmGridOpen(tab, e) {
+            const td = e.target && e.target.closest ? e.target.closest('td.rh-sheet__cell[data-key="name"]') : null;
+            const st = MM_GRID[tab];
+            if (!td || !st || !st.grid) return;
+            e.stopPropagation();
+            e.preventDefault();
+            const catTd = td.parentNode ? td.parentNode.querySelector('td[data-key="category"]') : null;
+            const name = td.textContent;
+            const cat = catTd ? catTd.textContent : null;
+            const now = {};
+            Object.keys(st.meta).forEach(function(id) {
+                now[id] = { name: String(st.meta[id].item.name), category: String(st.meta[id].item.category) };
+            });
+            st.grid.getChanges().forEach(function(c) {
+                if (now[c.id] && (c.key === 'name' || c.key === 'category')) now[c.id][c.key] = c.new === null || c.new === undefined ? '' : String(c.new);
+            });
+            const hits = Object.keys(now).filter(function(id) {
+                return now[id].name === name && (cat === null || now[id].category === cat);
+            });
+            if (hits.length !== 1) {
+                mmGridNote(tab, 'Could not tell which item that is: switch to List view to open it.');
+                return;
+            }
+            mmGridNote(tab, '');
+            let it = st.meta[hits[0]].item;
+            const tr = document.getElementById((tab === 'food' ? 'food' : 'drink') + '-row-' + hits[0]);
+            if (tr && tr.dataset.item) {
+                try {
+                    it = JSON.parse(tr.dataset.item);
+                } catch (err) {}
+            }
+            mmOpenItem('update', it.type, it);
+        }
+
+        /* Grid Save: the review list first (prices first, big moves marked); only its Save posts the changes. */
+        function mmGridSave(tab, changes) {
+            const st = MM_GRID[tab];
+            const byId = {};
+            const review = [];
+            const yesNo = function(v) { return v === 1 ? 'Yes' : 'No'; };
+            const stationName = function(v) { return MM_STATION_LABELS[v] || v; };
+            changes.forEach(function(c) {
+                const o = mmGridNorm(c.key, c.old);
+                const n = mmGridNorm(c.key, c.new);
+                if (o === n) return; // 8500 -> "8500.00" is not a change
+                if (!byId[c.id]) byId[c.id] = { id: Number(c.id), hash: st.meta[c.id] ? st.meta[c.id].hash : '', set: {} };
+                byId[c.id].set[c.key] = MM_GRID_BOOLS[c.key] ? n === 1 : n;
+                review.push({
+                    item: c.item, field: c.field,
+                    old: MM_GRID_BOOLS[c.key] ? yesNo(o) : (c.key === 'station' ? stationName(o) : o),
+                    new: MM_GRID_BOOLS[c.key] ? yesNo(n) : (c.key === 'station' ? stationName(n) : n),
+                    kind: c.key === 'price' ? 'money' : 'text'
+                });
+            });
+            const rows = Object.keys(byId).map(function(k) { return byId[k]; });
+            if (!rows.length) return Promise.resolve(true);
+            return new Promise(function(resolve) {
+                window.RhSheetReview.open({
+                    title: 'Check your ' + (tab === 'food' ? 'food' : 'drinks') + ' menu changes',
+                    changes: review,
+                    onConfirm: function() {
+                        const fd = new FormData();
+                        fd.append('action', 'grid_save');
+                        fd.append('menu_type', tab);
+                        fd.append('rows', JSON.stringify(rows));
+                        fd.append('csrf_token', MM_CSRF);
+                        return fetch(window.location.pathname, {
+                                method: 'POST', body: fd, credentials: 'same-origin', headers: { 'X-Requested-With': 'XMLHttpRequest' }
+                            })
+                            .then(function(r) {
+                                return r.json().catch(function() {
+                                    return { success: false, message: 'The server did not answer clearly. Reload the page and check the items' };
+                                });
+                            }, function() {
+                                throw new Error('No connection to the server. Check the network and try again');
+                            })
+                            .then(function(j) {
+                                if (!j || !j.success) {
+                                    const m = String((j && j.message) || '').replace(/^Nothing was saved\.\s*/, '').replace(/\.\s*$/, '');
+                                    throw new Error(m || 'please try again');
+                                }
+                                const h = j.hashes || {};
+                                Object.keys(h).forEach(function(id) {
+                                    if (st.meta[id]) st.meta[id].hash = String(h[id]);
+                                });
+                                resolve(true);
+                                mmRefresh(); // the list (and the grid, once it has no unsaved edits) takes the saved rows
+                                return true;
+                            });
+                    },
+                    onCancel: function() { resolve(false); }
+                });
+            });
+        }
+
+        /* After the list is re-read: give the grids the new rows and hashes, never over unsaved grid edits. */
+        function mmGridResync() {
+            ['food', 'drinks'].forEach(function(tab) {
+                const st = MM_GRID[tab];
+                if (!st || !st.grid) return;
+                if (st.grid.getChanges().length) return; // its next save refreshes it
+                const d = mmGridRowsFor(tab);
+                st.meta = d.meta;
+                st.grid.setRows(d.rows);
+            });
+        }
+
+        /* The "also open right now" box sits in the shown grid's toolbar (warning only); none in List view. */
+        function mmGridPresence(tab) {
+            const key = tab === 'food' ? 'menu-food' : (tab === 'drinks' ? 'menu-drink' : '');
+            document.querySelectorAll('.mm-grid-presence').forEach(function(n) {
+                if (n.getAttribute('data-key') !== key) n.parentNode.removeChild(n);
+            });
+            if (key && MM_GRID[tab] && MM_GRID[tab].grid && !MM_GRID[tab].grid.toolbar.querySelector('.mm-grid-presence')) {
+                const box = document.createElement('div');
+                box.className = 'cb-presence mm-grid-presence';
+                box.setAttribute('data-edit-presence', '');
+                box.setAttribute('data-key', key);
+                box.setAttribute('data-id', tab === 'food' ? '1' : '2');
+                box.setAttribute('data-endpoint', 'api/presence.php');
+                box.setAttribute('role', 'status');
+                box.setAttribute('aria-live', 'polite');
+                box.hidden = true;
+                const title = document.createElement('strong');
+                title.className = 'cb-presence__title';
+                title.textContent = 'Also open right now';
+                box.appendChild(title);
+                const ul = document.createElement('ul');
+                ul.className = 'cb-presence__list';
+                box.appendChild(ul);
+                MM_GRID[tab].grid.toolbar.appendChild(box);
+            }
+            if (window.RHEditPresence) window.RHEditPresence.refresh();
+        }
+
+        /* Show the active tab's grid or list (called by switchTab, the switches and boot). */
+        function mmGridApply() {
+            if (!MM_GRID.food && !MM_GRID.drinks) return;
+            const active = MM_STATE.tab;
+            let on = '';
+            ['food', 'drinks'].forEach(function(tab) {
+                const st = MM_GRID[tab];
+                if (!st) return;
+                st.slot.hidden = tab !== active || st.failed;
+                const show = tab === active && st.want && !!st.grid;
+                st.host.hidden = !show;
+                if (show) on = tab;
+            });
+            mmEl('mmViewBar').hidden = active === 'room-service';
+            const root = document.querySelector('.mm-restaurant');
+            if (root) {
+                if (on) root.setAttribute('data-mm-grid', on);
+                else root.removeAttribute('data-mm-grid');
+            }
+            mmGridPresence(on);
+        }
+
+        function mmGridMode(tab, on) {
+            const st = MM_GRID[tab];
+            if (!st) return;
+            if (!st.host.isConnected) { // the page was left (in-app navigation): this switch is an old one
+                if (st.sw) st.sw.destroy();
+                return;
+            }
+            st.want = !!on;
+            if (st.want && !st.grid && !st.failed) {
+                try {
+                    mmGridCreate(tab);
+                } catch (e) {
+                    st.failed = true; // the list stays, the switch goes
+                    st.grid = null;
+                    st.host.textContent = '';
+                    if (window.console) console.error('Menu grid could not start:', e);
+                }
+            }
+            if (st.failed) st.want = false;
+            mmGridApply();
+        }
+
+        function mmGridBoot() {
+            const bar = mmEl('mmViewBar');
+            if (!bar || !window.RhSheetGrid || !window.RhSheetReview) return; // no grid script: the list as before
+            if (bar.hasAttribute('data-booted')) return; // once per page (a second run of this script must not add a second switch)
+            bar.setAttribute('data-booted', '1');
+            ['food', 'drinks'].forEach(function(tab) {
+                const slot = document.createElement('span');
+                slot.className = 'mm-viewbar__slot';
+                slot.setAttribute('data-view-tab', tab);
+                bar.appendChild(slot);
+                MM_GRID[tab] = {
+                    slot: slot, host: mmEl(tab === 'food' ? 'mmGridFood' : 'mmGridDrinks'),
+                    grid: null, meta: {}, want: false, failed: false, sw: null, note: null
+                };
+                try {
+                    MM_GRID[tab].sw = window.RhSheetGrid.viewSwitch('rh-menu-view-' + tab, {
+                        onGrid: function() { mmGridMode(tab, true); },
+                        onList: function() { mmGridMode(tab, false); }
+                    });
+                    slot.appendChild(MM_GRID[tab].sw.el);
+                } catch (e) {
+                    MM_GRID[tab].failed = true;
+                }
+            });
+            mmGridApply();
+        }
+
         mmInit();
+        if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', mmGridBoot, { once: true }); // after the footer scripts (right-click menu)
+        else mmGridBoot();
     </script>
 
     <?php /* Modals sit before the footer: admin-footer.php closes #rh-admin-page, and the admin SPA

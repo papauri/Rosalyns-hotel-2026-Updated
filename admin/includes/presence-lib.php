@@ -353,6 +353,9 @@ if (!function_exists('rh_presence_can_view')) {
             'stock-count' => 'stock-count.php',
             'data-import' => 'data-import.php',
             'stock-ingredients' => 'stock-ingredients.php',
+            // Menu sheet view (SHEET_VIEW_PLAN S3): one record per whole menu grid, id 1 = food, id 2 = drinks.
+            'menu-food' => 'menu-management.php',
+            'menu-drink' => 'menu-management.php',
         ];
     }
 

@@ -1716,3 +1716,28 @@ tr.drag-over > td {
     .mm-restaurant .menu-type-tabs { flex-wrap: nowrap; overflow-x: auto; gap: 6px; padding-bottom: 8px; scrollbar-width: thin; }
     .mm-restaurant .menu-type-tab { flex: 1 0 auto; padding: 10px 12px; white-space: nowrap; min-height: 40px; }
 }
+
+/* ============================================================
+   Sheet view (SHEET_VIEW_PLAN S3): Food / Drinks as a grid at 768px and wider. The grid itself is
+   css/sheet-grid.css; here only the switch bar, the hint/note in the grid toolbar and hiding the list
+   while a tab shows its grid. Below 768px the engine hides the switch and the list stays as it is.
+   ============================================================ */
+.mm-restaurant .mm-viewbar { display: flex; justify-content: flex-end; margin: 0 0 12px; }
+.mm-restaurant .mm-viewbar[hidden],
+.mm-restaurant .mm-viewbar__slot[hidden],
+.mm-restaurant .mm-grid-host[hidden] { display: none; }
+.mm-restaurant .mm-grid-host { margin: 0 0 16px; }
+.mm-restaurant[data-mm-grid] #mmToolbar,
+.mm-restaurant[data-mm-grid] #mmBulk,
+.mm-restaurant[data-mm-grid] #mmNoMatch,
+.mm-restaurant[data-mm-grid="food"] #food-tab,
+.mm-restaurant[data-mm-grid="drinks"] #drinks-tab { display: none !important; }
+.mm-restaurant .mm-grid-hint,
+.mm-restaurant .mm-grid-note { font-size: 13px; color: var(--mm-muted, #5E554D); }
+.mm-restaurant .mm-grid-note { color: var(--mm-text, #2A2723); font-weight: 600; }
+.mm-restaurant .mm-grid-note[hidden] { display: none; }
+.mm-restaurant .mm-grid-presence { flex: 1 1 100%; margin: 4px 0 0; }
+.mm-restaurant .mm-grid-presence[hidden] { display: none; }
+@media (max-width: 767.98px) {
+    .mm-restaurant .mm-viewbar { display: none; } /* phones: no switch, so no empty bar either (the list as before) */
+}
