@@ -1114,6 +1114,8 @@ try {
     <link rel="stylesheet" href="css/admin-styles.css?v=<?php echo @filemtime(__DIR__ . '/css/admin-styles.css'); ?>">
     <link rel="stylesheet" href="css/admin-components.css?v=<?php echo @filemtime(__DIR__ . '/css/admin-components.css'); ?>">
     <link rel="stylesheet" href="css/admin-finance.css?v=<?php echo @filemtime(__DIR__ . '/css/admin-finance.css'); ?>">
+    <link rel="stylesheet" href="css/sheet-grid.css?v=<?php echo @filemtime(__DIR__ . '/css/sheet-grid.css'); ?>">
+    <link rel="stylesheet" href="css/reports-sheet.css?v=<?php echo @filemtime(__DIR__ . '/css/reports-sheet.css'); ?>">
 </head>
 
 <body>
@@ -3245,6 +3247,8 @@ try {
 <?php /* New comprehensive tabs: F&B/POS, Stock, Staff, Voids */ require __DIR__ . '/includes/reports-extra-tabs.php'; ?>
 </div>
 
+<script src="js/sheet-grid.js?v=<?php echo @filemtime(__DIR__ . '/js/sheet-grid.js'); ?>"></script>
+<script src="js/reports-sheet.js?v=<?php echo @filemtime(__DIR__ . '/js/reports-sheet.js'); ?>"></script>
 <script>
     function setReportsLoader(visible) {
         document.getElementById('admin-page-loader')?.classList.toggle('is-visible', !!visible);

@@ -1,0 +1,31 @@
+/* Reports read-only grid (admin/js/reports-sheet.js, SHEET_VIEW_PLAN S11). Plain solid surfaces, no gradients. */
+.rh-rs { min-width: 0; max-width: 100%; }
+.rh-rs__bar { display: flex; justify-content: flex-end; margin: 0 0 8px; }
+.rh-rs__bar:has(.rh-sheet-switch[hidden]) { display: none; }
+.rh-rs__grid[hidden], .rh-rs__totals[hidden] { display: none; }
+
+/* A read-only grid has nothing to undo. */
+.rh-rs .rh-sheet__actions { display: none; }
+
+/* Total rows of the table, shown unchanged under the grid. */
+.rh-rs__totals { margin: 8px 0 0; }
+.rh-rs__total {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 24px;
+    margin: 0;
+    padding: 8px 12px;
+    border-top: 1px solid var(--tbl-border, #e8e0d6);
+    background: var(--admin-surface, #fffdfb);
+    color: var(--admin-text, #1f2a37);
+    font-weight: 600;
+}
+
+/* On screen the grid replaces the table (and its pager); in print the table is always the one printed. */
+@media screen {
+    .rh-rs-off,
+    .rh-rs-off + [data-admin-auto-pagination-nav] { display: none !important; }
+}
+@media print {
+    .rh-rs { display: none !important; }
+}
