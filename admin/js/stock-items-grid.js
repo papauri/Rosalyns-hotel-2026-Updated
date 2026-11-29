@@ -30,6 +30,16 @@
         return s.indexOf('.') >= 0 ? s.replace(/0+$/, '').replace(/\.$/, '') : s;
     }
 
+    /* A sort key: the number, or null (blank, sorts last) when there is none. */
+    /* A shown figure as a number for sorting ("1,234.5" after "12"), via the grid's own parser. */
+    function amountKey(v) { return window.RhSheetGrid && window.RhSheetGrid.amountOf ? window.RhSheetGrid.amountOf(v) : null; }
+
+    function numOrNull(v) {
+        if (v === null || v === undefined || String(v).trim() === '') return null;
+        var x = Number(String(v).replace(/,/g, ''));
+        return isFinite(x) ? x : null;
+    }
+
     function norm(key, v) {
         if (key === 'reorder_point' || key === 'par_level') return qtyNorm(v);
         return v === null || v === undefined ? '' : String(v).trim();
@@ -58,8 +68,13 @@
             { key: 'unit', label: 'Unit', type: 'text', readOnly: true, width: 90,
                 help: 'The unit stock is kept in. Read-only here: it is changed in the Edit form (List view) or with Change main unit.' },
             { key: 'qty', label: 'Current', type: 'text', readOnly: true, width: 110,
-                help: 'How much is on hand now, in the unit, from all active batches. Read-only: it changes only through Stock In, Adjust, counts, sales and wastage.' },
+                sortValue: function (v, cells) { return numOrNull(cells._qty); },
+                help: 'How much is on hand now, in the unit, from all active batches. An item with a count measure shows whole bottles plus the rest in shots (or its own measures). Read-only: it changes only through Stock In, Adjust, counts, sales and wastage.' },
+            { key: 'per_big', label: 'Shots per bottle', type: 'text', readOnly: true, width: 130,
+                sortValue: function (v, cells) { return numOrNull(cells._per_big_n); },
+                help: 'How many of the smaller measure (shot, glass...) one of the item\'s bigger unit holds, from the item\'s count measure: set on the item, with Set count measure or with Fill from bottle sizes. – = no count measure. Shown on this screen only, not in the Excel export.' },
             { key: 'cost', label: 'Avg cost / unit (' + (d.currency || '') + ')', type: 'text', readOnly: true, width: 140,
+                sortValue: function (v) { return amountKey(v); },
                 help: 'Weighted-average cost of one unit across the batches received, to 4 decimals. Read-only: it is worked out from Stock In prices.' },
             { key: 'batches', label: 'Batches', type: 'text', readOnly: true, width: 90,
                 help: 'How many batches the Batches window lists for the item (active, recent or with an expiry date near). Open Batches from List view.' }
@@ -76,7 +91,10 @@
                 cells: {
                     name: r.name, category: r.category, supplier: r.supplier === null || r.supplier === undefined ? '' : String(r.supplier),
                     reorder_point: qtyShow(r.reorder_point), par_level: qtyShow(r.par_level),
-                    unit: r.unit, qty: r.qty, cost: r.cost, batches: String(r.batches || 0) + (r.archived ? ' (archived)' : '')
+                    unit: r.unit, qty: r.qty, cost: r.cost, batches: String(r.batches || 0) + (r.archived ? ' (archived)' : ''),
+                    per_big: r.per_big ? String(r.per_big) : '–',
+                    // Sort keys only (not columns): the real quantity behind "2 bottles + 7 shots", the shots per bottle.
+                    _qty: r.qty_raw === undefined ? r.qty : r.qty_raw, _per_big_n: r.per_big_n
                 }
             };
         });

@@ -24,6 +24,8 @@
     function byId(id) { return document.getElementById(id); }
 
     function blank(v) { return v === null || v === undefined || String(v).trim() === ''; }
+    /* A shown figure ("+0.92 bottle", "MWK -1,234.50") as a number for sorting, via the grid's own parser. */
+    function amountKey(v) { return window.RhSheetGrid && window.RhSheetGrid.amountOf ? window.RhSheetGrid.amountOf(v) : null; }
 
     /* Fixed decimals as the database keeps them (readings 6, unit costs 4), '' when blank: "12.5", "12.50" and
        "12.500000" are the same value, and a value typed back to what it was is no change. */
@@ -105,6 +107,24 @@
         return { big: String(big), small: trimZeros((Math.round((smalls - big * n) * 1e6) / 1e6).toFixed(6)) };
     }
 
+    /* The page sends the measure names in the plural (rh_stock_measure_plural: +"es" after s/x/z/ch/sh, else +"s").
+       Back to one: the line's unit when it is that word, else the matching stem ("glasses" -> glass, "cases" -> case). */
+    function pluralOf(w) { return /(s|x|z|ch|sh)$/i.test(w) ? w + 'es' : w + 's'; }
+    function oneOf(word, unit) {
+        var w = String(word);
+        if (!blank(unit) && pluralOf(String(unit)) === w) return String(unit);
+        var es = w.slice(0, -2);
+        if (/es$/i.test(w) && /(ss|x|z|ch|sh)$/i.test(es) && pluralOf(es) === w) return es;
+        var s = w.slice(0, -1);
+        return /s$/i.test(w) && pluralOf(s) === w ? s : w;
+    }
+
+    /* "shot, 25 per bottle" from the line's count measure (display only), or "–" when it has none. */
+    function smallUnitText(m, unit) {
+        if (!m || blank(m.small) || blank(m.big) || blank(m.n)) return '–';
+        return oneOf(m.small, unit) + ', ' + plain(m.n, 6) + ' per ' + oneOf(m.big, unit);
+    }
+
     function rowsFrom(d) {
         var form = byId('countForm');
         state.parts = {};
@@ -112,7 +132,7 @@
             var inp = d.readOnly ? null : inputsFor(form, r.id);
             var mode = measureMode(inp, r);
             var cells = {
-                name: r.name, category: r.category, unit: r.unit,
+                name: r.name, category: r.category, unit: r.unit, small_unit: smallUnitText(r.m, r.unit),
                 _id: r.id, _m: r.m || null, _mode: mode, _unit: r.unit, _typed: r.typed || '', _cost: r.cost,
                 _sys: r.sys === undefined ? null : r.sys, _var: r['var'], _varc: r.var_cost
             };
@@ -225,7 +245,10 @@
         var cols = [
             { key: 'name', label: 'Ingredient', type: 'text', readOnly: true, width: 200, help: 'The stock item on this count.' },
             { key: 'category', label: 'Category', type: 'text', readOnly: true, width: 120, filter: true, help: 'The item\'s category, from Stock Items.' },
-            { key: 'unit', label: 'Unit', type: 'text', readOnly: true, width: 80, help: 'The unit stock is kept in.' }
+            { key: 'unit', label: 'Unit', type: 'text', readOnly: true, width: 80, help: 'The unit stock is kept in.' },
+            { key: 'small_unit', label: 'Small unit', type: 'text', readOnly: true, width: 140,
+                sortValue: function (v, cells) { return cells._m ? v : null; },
+                help: 'The item\'s smaller count measure and how many of it make one of the bigger unit (for example shot, 25 per bottle), from its count measure on Stock Items. – = no count measure.' }
         ];
         if (!d.blind) {
             cols.push({ key: 'start', label: 'In stock at start', type: 'number', readOnly: true, width: 110,
@@ -242,9 +265,9 @@
                 help: 'What one unit of this item cost you, to 4 decimals. Needed for every item on an opening count so the stock can be valued. Changed costs are listed for checking before they are saved, and each change is kept old -> new in System Logs.' });
         }
         if (!d.blind) {
-            cols.push({ key: 'diff', label: 'Difference', type: 'text', width: 120,
+            cols.push({ key: 'diff', label: 'Difference', type: 'text', width: 120, sortValue: function (v) { return amountKey(v); },
                 help: 'Counted (in the item\'s own unit) minus what should be there. A minus figure means stock is missing. A preview: the server works it out again when the readings are saved.' });
-            cols.push({ key: 'value', label: 'Value (' + cur + ')', type: 'text', width: 110,
+            cols.push({ key: 'value', label: 'Value (' + cur + ')', type: 'text', width: 110, sortValue: function (v) { return amountKey(v); },
                 help: 'The difference times the unit cost, in money.' });
         }
         cols.push({ key: 'reason', label: 'Reason', type: 'select', width: 140, filter: true,

@@ -28,16 +28,19 @@ function page() {
     const listeners = [];
     const action = { addEventListener(t, f) { if (t === 'click') listeners.push(f); }, removeEventListener() {} };
     const data = { opening: true, readOnly: false, blind: true, currency: 'MWK', reasons: [],
-        rows: [{ id: 1, name: 'Flour', category: 'Dry', unit: 'kg', cost: 50 }, { id: 2, name: 'Salt', category: 'Dry', unit: 'kg', cost: 8 }] };
+        rows: [{ id: 1, name: 'Flour', category: 'Dry', unit: 'kg', cost: 50 }, { id: 2, name: 'Salt', category: 'Dry', unit: 'kg', cost: 8 },
+            { id: 3, name: 'Gin', category: 'Spirits', unit: 'bottle', cost: 900, m: { big: 'bottles', small: 'shots', n: 25, side: 'big' } },
+            { id: 4, name: 'Wine', category: 'Wine', unit: 'litre', cost: 50, m: { big: 'cases', small: 'glasses', n: 12, side: 'small' } }] };
     const stub = () => ({ hidden: true, isConnected: true, textContent: '', appendChild() {}, setAttribute() {} });
     const els = { scGridHost: stub(), scViewBar: stub(), countForm: form, scGridData: { textContent: JSON.stringify(data) } };
     let changes = [];
     const grid = { toolbar: stub(), commit: () => true, getChanges: () => changes.slice(), clearChanges() { changes = []; }, setRows() {}, destroy() {} };
     const reviews = [];
+    const created = { opts: null };
     let sw = null;
     const timers = [];
     const window = {
-        RhSheetGrid: { create: () => grid, viewSwitch: (k, cb) => { sw = cb; return { el: stub(), destroy() {} }; } },
+        RhSheetGrid: { create: (host, o) => { created.opts = o; return grid; }, viewSwitch: (k, cb) => { sw = cb; return { el: stub(), destroy() {} }; } },
         RhSheetReview: { open: (o) => { reviews.push(o); } }
     };
     const document = {
@@ -55,7 +58,7 @@ function page() {
         return ev;
     }
     return {
-        lines, reviews, sent, timers,
+        lines, reviews, sent, timers, created,
         grid: () => sw.onGrid(), list: () => sw.onList(),
         set: (c) => { changes = c; },
         save: () => { const ev = click(); if (!ev.prevented) sent.push('save'); return ev; },
@@ -111,6 +114,17 @@ p.grid();
 p.set([{ id: 2, key: 'cost', item: 'Salt', old: 8, new: 12.5 }]);
 ev = p.save();
 check(ev.prevented && p.reviews.length === 1 && p.sent.length === 0 && p.lines[2].cost.value === '12.5000', 'Grid view Save readings: review first, nothing sent yet');
+
+// 6. Small unit column (owner 2026-11-29): read-only, right after Unit, from the line's count measure.
+p = page();
+p.grid();
+const o6 = p.created.opts || { columns: [], rows: [] };
+const ci = o6.columns.map((c) => c.key);
+const su = o6.columns.find((c) => c.key === 'small_unit') || {};
+const cell = (id) => ((o6.rows || []).find((r) => r.id === id) || { cells: {} }).cells.small_unit;
+check(ci.indexOf('small_unit') === ci.indexOf('unit') + 1 && su.readOnly === true, 'Small unit column sits after Unit, read-only', ci.join(','));
+check(cell(3) === 'shot, 25 per bottle' && cell(4) === 'glass, 12 per case' && cell(1) === '\u2013', 'Small unit: the page\'s plural names back to one ("shot, 25 per bottle", "glass, 12 per case"); no measure shows a dash', cell(3) + ' / ' + cell(4) + ' / ' + cell(1));
+check(typeof su.sortValue === 'function' && su.sortValue(cell(1), { _m: null }) === null && su.sortValue(cell(3), { _m: {} }) === cell(3), 'Small unit sorts lines without a measure last');
 
 console.log('\n' + pass + ' passed, ' + fail + ' failed');
 process.exit(fail ? 1 : 0);

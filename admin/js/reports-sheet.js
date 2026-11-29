@@ -2,13 +2,16 @@
  * Reports read-only grid (owner FEATURE 2026-11-26, .claude/SHEET_VIEW_PLAN.md S11).
  * Each plain list table on admin/reports.php (table.acct-table / table.report-table) gets a small "Grid / Table" switch
  * on tablet and desktop. Table is the default: reports are read, not typed. In Grid mode the same rows are shown in the
- * shared RhSheetGrid, read-only: filter box, sort by any column, select + copy to Excel, 10/25/50/All pager.
+ * shared RhSheetGrid, read-only: filter box, sort by clicking any column head (the grid's own sort, owner 2026-11-29),
+ * select + copy to Excel, 10/25/50/All pager.
  *
  * Nothing here edits, saves or fetches. The rows are read from the table that is already in the page (textContent
  * only); that table stays in the page (hidden on screen while the grid shows, back in print) so Export CSV and
  * printing are unchanged. A table that is not a plain list is left alone, and so is every table if anything fails.
  *
- * Pure helpers (sort keys, sorting, table eligibility) are exported for scripts/tests/reports_sheet_test.mjs.
+ * Pure helpers (sort keys, sorting, table eligibility) are exported for scripts/tests/reports_sheet_test.mjs. The grid
+ * sorts through each column's sortValue: the cell's first line (a money cell's amount before its "Booked at" note), as
+ * a number when every filled cell of that column is one, else as text.
  */
 (function () {
     'use strict';
@@ -244,9 +247,8 @@
         wrap.appendChild(gridBox);
         host.parentNode.insertBefore(wrap, host);
 
-        var grid = null, totalsBox = null, sortSel = null, dirBtn = null;
-        var sortCol = '', sortDir = 'asc';
-        var state = { items: [], rows: [] };
+        var grid = null, totalsBox = null;
+        var numericCol = []; // per column: every filled first line is a number (worked out again in paint)
 
         function readRows() {
             var trs = bodyRows(table);
@@ -263,13 +265,32 @@
             return { items: items, totals: totals };
         }
 
+        /* What the grid sorts a cell on: null (blank, "-") goes last; a number when the whole column is numbers; else
+           the first line as text (the grid compares text case-insensitive, natural order). */
+        function firstLineKey(text, i) {
+            var k = sortKey(text);
+            if (k.blank) return null;
+            if (numericCol[i] && k.num !== undefined) return k.num;
+            return clean(text);
+        }
+
         function paint() {
             var got = readRows();
             var items = got.items;
-            if (sortCol !== '') items = sortItems(items, Number(sortCol), sortDir);
+            numericCol = columns.map(function (c, i) {
+                var any = false, all = true;
+                items.forEach(function (it) {
+                    var k = sortKey(it.sorts[i]);
+                    if (k.blank) return;
+                    any = true;
+                    if (k.num === undefined) all = false;
+                });
+                return any && all;
+            });
+            // Rows in the table's own order; the grid applies the sort chosen on its column heads.
             grid.setRows(items.map(function (it) {
                 var cells = {};
-                it.texts.forEach(function (t, i) { cells['c' + i] = t; });
+                it.texts.forEach(function (t, i) { cells['c' + i] = t; cells['_s' + i] = it.sorts[i]; });
                 return { id: String(it.idx), cells: cells, readOnly: true };
             }));
             while (totalsBox.firstChild) totalsBox.removeChild(totalsBox.firstChild);
@@ -283,36 +304,12 @@
 
         function build() {
             grid = window.RhSheetGrid.create(gridBox, {
-                columns: columns.map(function (c) { return { key: c.key, label: c.label, help: c.help, type: 'text' }; }),
+                columns: columns.map(function (c, i) {
+                    return { key: c.key, label: c.label, help: c.help, type: 'text', sortValue: function (v, cells) { return firstLineKey(cells['_s' + i], i); } };
+                }),
                 rows: null,
                 readOnly: true,
                 label: section + ' table'
-            });
-            sortSel = el('select', 'rh-sheet__input');
-            sortSel.setAttribute('aria-label', 'Sort ' + section + ' by');
-            var none = el('option', null, 'Table order');
-            none.value = '';
-            sortSel.appendChild(none);
-            columns.forEach(function (c, i) {
-                var o = el('option', null, c.label);
-                o.value = String(i);
-                sortSel.appendChild(o);
-            });
-            dirBtn = el('button', 'rh-sheet__btn', 'Low to high');
-            dirBtn.type = 'button';
-            dirBtn.setAttribute('aria-pressed', 'false');
-            dirBtn.setAttribute('title', 'Change the sort direction');
-            var lbl = el('label', 'rh-sheet__field rh-sheet__field--inline');
-            lbl.appendChild(el('span', 'rh-sheet__field-label', 'Sort by'));
-            lbl.appendChild(sortSel);
-            grid.toolbar.appendChild(lbl);
-            grid.toolbar.appendChild(dirBtn);
-            sortSel.addEventListener('change', function () { sortCol = sortSel.value; paint(); });
-            dirBtn.addEventListener('click', function () {
-                sortDir = sortDir === 'asc' ? 'desc' : 'asc';
-                dirBtn.textContent = sortDir === 'asc' ? 'Low to high' : 'High to low';
-                dirBtn.setAttribute('aria-pressed', sortDir === 'desc' ? 'true' : 'false');
-                if (sortCol !== '') paint();
             });
             totalsBox = el('div', 'rh-rs__totals');
             totalsBox.hidden = true;

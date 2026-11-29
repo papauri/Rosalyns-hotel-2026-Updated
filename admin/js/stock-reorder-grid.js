@@ -19,6 +19,8 @@
     function byId(id) { return document.getElementById(id); }
 
     function blank(v) { return v === null || v === undefined || String(v).trim() === ''; }
+    /* A shown amount ("1,234.50") as a number for sorting, via the grid's own parser. */
+    function amountKey(v) { return window.RhSheetGrid && window.RhSheetGrid.amountOf ? window.RhSheetGrid.amountOf(v) : null; }
 
     /* An amount as the order takes it: 3 decimals, no trailing zeros; blank = 0 (left off the order). 2, "2.0" and
        "2.000" are the same, so an amount typed back to the suggestion is no change. */
@@ -59,7 +61,7 @@
                 help: 'How much to put on the draft order, in the measure "Order in" shows. Starts at the suggestion (par minus on hand minus on order; whole packs for items bought in packs). 0 = leave the item off the order. The draft can still be changed on Purchase Orders.' },
             { key: 'in_label', label: 'Order in', type: 'text', readOnly: true, width: 150,
                 help: 'Packs (with how many units each holds) for items bought in packs, otherwise the item\'s own unit.' },
-            { key: 'est', label: 'Est. cost (' + cur + ')', type: 'text', width: 120,
+            { key: 'est', label: 'Est. cost (' + cur + ')', type: 'text', width: 120, sortValue: function (v) { return amountKey(v); },
                 help: 'Order amount times the current price of one pack or unit. The real invoice may differ.' }
         ];
     }

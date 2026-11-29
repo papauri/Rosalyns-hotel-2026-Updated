@@ -19,6 +19,14 @@
  *                     (listed as "needs its own editor"); F2, double-click or typing opens it, Esc cancels.}]
  *                     number and money default to min 0 (no negatives); money takes at most 2 decimals; number
  *                     takes at most the decimals of its step (no step = any).
+ *                     sortValue(value, cells) -> number or string the column sorts on instead of the value (null = blank).
+ *                     A text column that shows a figure sorts on RhSheetGrid.amountOf(value) so "12" comes before "1,234.5".
+ *     opts.sortable  false = the column heads do not sort (default: every head sorts, owner 2026-11-29). Click a head:
+ *                     A to Z / low to high, again: the reverse, a third time: the order the rows came in. Numbers sort
+ *                     as numbers, text and select labels case-insensitive natural ("Item 2" before "Item 10"), Yes
+ *                     before No; blanks always last; equal rows keep their order. The order is taken from the values
+ *                     at the click (unsaved edits included) and kept until the next click; setRows keeps the chosen
+ *                     sort. Display order only: changes, undo and saving stay keyed by row id + column.
  *     opts.rows      [{id, cells: {key: value}, readOnly: true | [keys]}]   (null = still loading)
  *     opts.rowLabelKey  the column shown first and kept in view (the item name)
  *     opts.readOnly  whole grid read-only (grey)
@@ -409,13 +417,96 @@
         return { start: start, end: Math.min(total, start + per), page: p, pages: pages };
     }
 
+    /** Column-head sort (owner 2026-11-29): first click A to Z / low to high, second click the reverse, third click
+        back to the order the rows came in (null). Another column starts again at A to Z. */
+    function nextSort(cur, key) {
+        if (!cur || cur.key !== key) return { key: key, dir: 'asc' };
+        if (cur.dir === 'asc') return { key: key, dir: 'desc' };
+        return null;
+    }
+
+    /** Case-insensitive natural order: "Item 2" before "Item 10". */
+    function naturalCompare(a, b) {
+        var x = String(a), y = String(b);
+        try { return x.localeCompare(y, undefined, { numeric: true, sensitivity: 'base' }); } catch (e) {
+            x = x.toLowerCase(); y = y.toLowerCase();
+            return x < y ? -1 : (x > y ? 1 : 0);
+        }
+    }
+
+    /** The first amount in a shown text, for a text column holding a figure ("MWK -1,234.50", "+0.92 bottle", "12"):
+        a number, or null when there is none. For a column's sortValue: RhSheetGrid.amountOf(value). */
+    function amountOf(v) {
+        if (typeof v === 'number') return isFinite(v) ? v : null;
+        if (v === null || v === undefined) return null;
+        var m = /([-+]?)\s*(\d[\d,]*(?:\.\d+)?|\.\d+)/.exec(String(v).replace(/−/g, '-'));
+        if (!m) return null;
+        var x = Number((m[1] === '-' ? '-' : '') + m[2].replace(/,/g, ''));
+        return isFinite(x) ? x : null;
+    }
+
+    /** What a cell sorts on: {blank} | {num} | {text}. col.sortValue(value, cells) -> number or string wins; otherwise
+        number / money as numbers, select by the label shown, yes-no as Yes before No, text as shown. */
+    function sortKeyOf(row, col) {
+        var cells = row.cells || {};
+        var v = cells[col.key];
+        if (typeof col.sortValue === 'function') {
+            var copy = {};
+            Object.keys(cells).forEach(function (k) { copy[k] = cells[k]; });
+            try { v = col.sortValue(v, copy); } catch (e) { v = null; }
+            if (v === null || v === undefined) return { blank: true };
+            if (typeof v === 'number') return isFinite(v) ? { num: v } : { blank: true };
+            var s = String(v).trim();
+            return s === '' ? { blank: true } : { text: s };
+        }
+        if (isBlank(v)) return { blank: true };
+        var type = col.type || 'text';
+        if (type === 'number' || type === 'money') {
+            var x = typeof v === 'number' ? v : Number(String(v).replace(/,/g, '').trim());
+            return isFinite(x) ? { num: x } : { blank: true };
+        }
+        if (type === 'bool') return { num: formatValue(v, col) === 'Yes' ? 0 : 1 };
+        var t = formatValue(v, col).trim();
+        return t === '' ? { blank: true } : { text: t };
+    }
+
+    function compareSortKeys(a, b) {
+        var an = a.num !== undefined, bn = b.num !== undefined;
+        if (an && bn) return a.num < b.num ? -1 : (a.num > b.num ? 1 : 0);
+        if (an) return -1;
+        if (bn) return 1;
+        return naturalCompare(a.text, b.text);
+    }
+
+    /** rows sorted by sort = {key, dir} (null = as given) -> a NEW array; the given one is not changed. Blank cells go
+        last in both directions; rows that compare equal keep their order. */
+    function sortRows(rows, columns, sort) {
+        var list = (rows || []).slice();
+        if (!sort) return list;
+        var col = null;
+        (columns || []).forEach(function (c) { if (c.key === sort.key) col = c; });
+        if (!col) return list;
+        var sign = sort.dir === 'desc' ? -1 : 1;
+        var keyed = list.map(function (row, i) { return { row: row, i: i, k: sortKeyOf(row, col) }; });
+        keyed.sort(function (a, b) {
+            if (a.k.blank || b.k.blank) {
+                if (a.k.blank && b.k.blank) return a.i - b.i;
+                return a.k.blank ? 1 : -1;
+            }
+            var c = compareSortKeys(a.k, b.k);
+            return c !== 0 ? (c < 0 ? -1 : 1) * sign : a.i - b.i;
+        });
+        return keyed.map(function (x) { return x.row; });
+    }
+
     var logic = {
         isBlank: isBlank, parseClipboard: parseClipboard, toTSV: toTSV, stepDecimals: stepDecimals,
         parseNumber: parseNumber, parseCell: parseCell, formatValue: formatValue, formatMoney: formatMoney,
         plainNumber: plainNumber, sameValue: sameValue, cellReadOnly: cellReadOnly, customEditor: customEditor, planPaste: planPaste,
         planFill: planFill, planClear: planClear, applyBatch: applyBatch, createHistory: createHistory,
         diffChanges: diffChanges, skippedMessage: skippedMessage, normRect: normRect, rectCells: rectCells,
-        filterRows: filterRows, pageSlice: pageSlice
+        filterRows: filterRows, pageSlice: pageSlice, nextSort: nextSort, naturalCompare: naturalCompare,
+        sortKeyOf: sortKeyOf, sortRows: sortRows, amountOf: amountOf
     };
     if (typeof module === 'object' && module && module.exports) module.exports = logic;
     if (typeof window === 'undefined' || !window.document || window.RhSheetGrid) return;
@@ -467,8 +558,11 @@
         var st = {
             columns: [], rows: null, byId: {}, view: [], pageRows: [], page: 1, size: sizes[0] === 'All' ? 0 : Number(sizes[0]),
             query: '', colFilters: {}, rects: [], active: { r: 0, c: 0 }, anchor: { r: 0, c: 0 },
-            editing: null, saving: false, readOnly: !!opts.readOnly, dragging: false, clip: ''
+            editing: null, saving: false, readOnly: !!opts.readOnly, dragging: false, clip: '',
+            sort: null, rank: null
         };
+        var sortable = opts.sortable !== false;
+        var sortHeads = [];
         var history = createHistory(200);
         var computedKeys = {};
 
@@ -555,6 +649,9 @@
         table.setAttribute('aria-multiselectable', 'true');
         table.setAttribute('aria-label', opts.label || 'Sheet');
         table.setAttribute('aria-colcount', String(st.columns.length));
+        // The grid sorts its own rows: keep admin-main.js's table sorter off it (it would move the <tr>s).
+        table.setAttribute('data-disable-auto-sort', '1');
+        table.classList.add('no-auto-sort');
         var thead = el('thead');
         var htr = el('tr');
         htr.setAttribute('aria-rowindex', '1');
@@ -564,7 +661,22 @@
             th.setAttribute('scope', 'col');
             th.setAttribute('aria-colindex', String(ci + 1));
             if (col.width) th.style.minWidth = Number(col.width) + 'px';
-            th.appendChild(el('span', 'rh-sheet__head-label', col.label));
+            if (sortable) {
+                // A real button (Enter / Space for free); the "?" stays outside it, so it never sorts.
+                th.classList.add('is-sortable');
+                var sb = el('button', 'rh-sheet__sort');
+                sb.type = 'button';
+                sb.setAttribute('data-sort-key', col.key);
+                sb.appendChild(el('span', 'rh-sheet__head-label', col.label));
+                var arrow = el('span', 'rh-sheet__sort-arrow');
+                arrow.setAttribute('aria-hidden', 'true');
+                sb.appendChild(arrow);
+                sb.addEventListener('click', function () { sortBy(col.key); });
+                th.appendChild(sb);
+                sortHeads.push({ key: col.key, th: th, arrow: arrow });
+            } else {
+                th.appendChild(el('span', 'rh-sheet__head-label', col.label));
+            }
             if (col.help) {
                 var q = el('i', 'help', '?');
                 q.setAttribute('tabindex', '0');
@@ -682,11 +794,46 @@
         function refilter() {
             cancelEdit();
             st.view = st.rows ? filterRows(st.rows, st.columns, st.query, st.colFilters) : [];
+            if (st.rank) {
+                var rank = st.rank, big = Number.MAX_SAFE_INTEGER || 9007199254740991;
+                var at = function (r) { var n = rank[String(r.id)]; return n === undefined ? big : n; };
+                st.view.sort(function (a, b) { return at(a) - at(b); });
+            }
             st.page = 1;
             st.rects = [];
             st.active = { r: 0, c: 0 };
             st.anchor = { r: 0, c: 0 };
             render();
+        }
+
+        /* ---------- sort (display order only: st.rows, changes, undo and saving never depend on it) */
+        /* The order is worked out from the values at this moment (unsaved edits included) and then kept: rows do not
+           move while someone types; the next head click (or setRows) works it out again. */
+        function applySort() {
+            st.rank = null;
+            if (!st.sort || !st.rows) return;
+            var rank = {};
+            sortRows(st.rows, st.columns, st.sort).forEach(function (r, i) { rank[String(r.id)] = i; });
+            st.rank = rank;
+        }
+        function paintSortHeads() {
+            sortHeads.forEach(function (h) {
+                var on = !!(st.sort && st.sort.key === h.key);
+                h.th.classList.toggle('is-sorted', on);
+                if (on) h.th.setAttribute('aria-sort', st.sort.dir === 'desc' ? 'descending' : 'ascending');
+                else h.th.removeAttribute('aria-sort');
+                h.arrow.textContent = on ? (st.sort.dir === 'desc' ? '▼' : '▲') : '';
+            });
+        }
+        function sortBy(key) {
+            if (!sortable) return;
+            // An open cell is saved like Enter (or closed with its message when it is not valid) before the rows move.
+            if (st.editing) commitEdit(true);
+            if (st.editing) cancelEdit();
+            st.sort = nextSort(st.sort, key);
+            applySort();
+            paintSortHeads();
+            refilter(); // page 1, filter kept, selection cleared
         }
 
         function isRO(row, col) {
@@ -1340,6 +1487,7 @@
                 history.clear();
                 loadRows(rows);
                 fillColumnFilters();
+                applySort(); // the chosen sort is kept for the new rows
                 refilter();
             },
             setReadOnly: function (b) {
@@ -1409,5 +1557,5 @@
         };
     }
 
-    window.RhSheetGrid = { create: create, wanted: wanted, viewSwitch: viewSwitch, logic: logic };
+    window.RhSheetGrid = { create: create, wanted: wanted, viewSwitch: viewSwitch, logic: logic, amountOf: amountOf };
 })();

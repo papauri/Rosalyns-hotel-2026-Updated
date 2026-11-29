@@ -215,6 +215,74 @@ ok('review and grid format money the same', [0, 0.5, 12.3, 8500, 1234567.89, 0.0
     ok('own editor: skipped message names the row', /Row 'Gin' Counted: '5' needs its own editor/.test(L.skippedMessage(p.skipped, 'pasted')));
 }
 
+// ---- column-head sort (owner 2026-11-29)
+{
+    const QTY = { key: 'qty', label: 'Qty', type: 'number' };
+    const NAMEC = { key: 'name', label: 'Name', type: 'text' };
+    const mk = (list) => list.map((c, i) => ({ id: i + 1, label: String(c.name || i + 1), cells: c, base: { ...c }, readOnly: false }));
+    const ids = (rows) => rows.map(r => r.id);
+    const by = (rows, col, dir, cols) => L.sortRows(rows, cols || [col], dir ? { key: col.key, dir } : null);
+
+    const nums = mk([{ qty: 100 }, { qty: 9 }, { qty: '10' }]);
+    ok('sort: numbers 9 / 10 / 100 sort as numbers', eq(by(nums, QTY, 'asc').map(r => Number(r.cells.qty)), [9, 10, 100]));
+    ok('sort: numbers high to low', eq(by(nums, QTY, 'desc').map(r => Number(r.cells.qty)), [100, 10, 9]));
+    ok('sort: money "1,234.50" is a number', eq(by(mk([{ c: '1,234.50' }, { c: 999 }]), { key: 'c', type: 'money' }, 'asc').map(r => r.id), [2, 1]));
+
+    const names = mk([{ name: 'Item 10' }, { name: 'item 2' }, { name: 'Item 1' }]);
+    ok('sort: "Item 2" before "Item 10", case ignored', eq(by(names, NAMEC, 'asc').map(r => r.cells.name), ['Item 1', 'item 2', 'Item 10']));
+    ok('sort: natural compare helper', L.naturalCompare('Item 2', 'Item 10') < 0 && L.naturalCompare('abc', 'ABC') === 0);
+
+    const SEL = { key: 's', type: 'select', options: [{ value: '1', label: 'Zebra' }, { value: '2', label: 'Apple' }] };
+    ok('sort: select sorts by the label shown', eq(by(mk([{ s: '1' }, { s: '2' }]), SEL, 'asc').map(r => r.cells.s), ['2', '1']));
+    const BOOL = { key: 'b', type: 'bool' };
+    ok('sort: yes first when A to Z', eq(by(mk([{ b: 'no' }, { b: 'yes' }, { b: 0 }, { b: 1 }]), BOOL, 'asc').map(r => r.id), [2, 4, 1, 3]));
+
+    const gaps = mk([{ qty: 5 }, { qty: '' }, { qty: 1 }, { qty: null }, { qty: 3 }]);
+    ok('sort: blanks last (A to Z)', eq(ids(by(gaps, QTY, 'asc')), [3, 5, 1, 2, 4]));
+    ok('sort: blanks last (Z to A) too', eq(ids(by(gaps, QTY, 'desc')), [1, 5, 3, 2, 4]));
+    ok('sort: blank text last both ways', eq(ids(by(mk([{ name: '' }, { name: 'b' }, { name: '  ' }, { name: 'a' }]), NAMEC, 'desc')), [2, 4, 1, 3]));
+
+    const ties = mk([{ qty: 2, name: 'a' }, { qty: 1, name: 'b' }, { qty: 2, name: 'c' }, { qty: 1, name: 'd' }]);
+    ok('sort: equal rows keep their order (A to Z)', eq(by(ties, QTY, 'asc').map(r => r.cells.name), ['b', 'd', 'a', 'c']));
+    ok('sort: equal rows keep their order (Z to A)', eq(by(ties, QTY, 'desc').map(r => r.cells.name), ['a', 'c', 'b', 'd']));
+
+    let s = L.nextSort(null, 'qty');
+    const s1 = s; s = L.nextSort(s, 'qty'); const s2 = s; s = L.nextSort(s, 'qty');
+    ok('sort: three clicks = A to Z, Z to A, back to the original', s1.dir === 'asc' && s2.dir === 'desc' && s === null
+        && eq(ids(L.sortRows(nums, [QTY], s)), ids(nums)));
+    ok('sort: another column starts at A to Z', eq(L.nextSort({ key: 'qty', dir: 'desc' }, 'name'), { key: 'name', dir: 'asc' }));
+
+    const SV = { key: 'amt', type: 'text', sortValue: (v, cells) => cells._n };
+    const svRows = mk([{ amt: 'MK 50 (booked)', _n: 50 }, { amt: 'MK 120 (late)', _n: 120 }, { amt: 'MK 9', _n: 9 }, { amt: '-', _n: null }]);
+    ok('sort: sortValue is used instead of the shown text', eq(ids(by(svRows, SV, 'desc')), [2, 1, 3, 4]));
+    ok('sort: sortValue gets a copy of the cells', (() => { const c = { key: 'x', sortValue: (v, cells) => { cells.x = 'changed'; return 1; } }; const r = mk([{ x: 'a' }, { x: 'b' }]); L.sortRows(r, [c], { key: 'x', dir: 'asc' }); return r[0].cells.x === 'a'; })());
+    ok('sort: a sortValue that throws counts as blank', L.sortKeyOf({ cells: { x: 1 } }, { key: 'x', sortValue: () => { throw new Error('x'); } }).blank === true);
+
+    // Text columns that show a figure (Avg cost, Difference, Value, Est. cost) sort on amountOf(shown text).
+    ok('sort: amountOf reads the shown figure', L.amountOf('MWK -1,234.50') === -1234.5 && L.amountOf('+0.92 bottle') === 0.92
+        && L.amountOf('−5') === -5 && L.amountOf('12') === 12 && L.amountOf(7) === 7 && L.amountOf('') === null && L.amountOf('–') === null && L.amountOf(null) === null);
+    const AMT = { key: 'a', type: 'text', sortValue: (v) => L.amountOf(v) };
+    const amts = mk([{ a: '-5' }, { a: '1,234.5' }, { a: '' }, { a: '12' }, { a: '-10' }]);
+    ok('sort: shown amounts low to high: -10, -5, 12, 1,234.5, blank last', eq(by(amts, AMT, 'asc').map(r => r.cells.a), ['-10', '-5', '12', '1,234.5', '']));
+    ok('sort: shown amounts high to low: 1,234.5, 12, -5, -10, blank last', eq(by(amts, AMT, 'desc').map(r => r.cells.a), ['1,234.5', '12', '-5', '-10', '']));
+    ok('sort: without amountOf the same text column would sort as text (the fault fixed)', !eq(by(amts, { key: 'a', type: 'text' }, 'asc').map(r => r.cells.a), ['-10', '-5', '12', '1,234.5', '']));
+
+    const edited = mk([{ name: 'Gin', qty: 3 }, { name: 'Rum', qty: 1 }, { name: 'Vodka', qty: 2 }]);
+    edited[0].cells.qty = 8; edited[2].cells.qty = 0; // unsaved edits
+    const before = L.diffChanges(edited, [NAMEC, QTY]);
+    const sorted = L.sortRows(edited, [NAMEC, QTY], { key: 'qty', dir: 'asc' });
+    ok('sort: uses the current (unsaved) values', eq(sorted.map(r => r.cells.name), ['Vodka', 'Rum', 'Gin']));
+    ok('sort: the given rows are not reordered or changed', eq(ids(edited), [1, 2, 3]) && edited[0].cells.qty === 8);
+    ok('sort: changes keyed by id + column are the same after sorting', eq(L.diffChanges(edited, [NAMEC, QTY]), before)
+        && eq(L.diffChanges(sorted, [NAMEC, QTY]).map(c => c.id + ':' + c.key + ':' + c.new).sort(), before.map(c => c.id + ':' + c.key + ':' + c.new).sort()));
+
+    const shown = L.sortRows(edited, [NAMEC, QTY], { key: 'qty', dir: 'desc' }); // Gin 8, Rum 1, Vodka 0
+    const pp = L.planPaste({ readOnly: false, columns: [NAMEC, QTY], rows: shown }, { r: 0, c: 1 }, [['5'], ['6']]);
+    ok('sort: paste lands in the rows as shown (Gin then Rum)', eq(pp.apply.map(a => a.id + '=' + a.new), ['1=5', '2=6']), pp);
+    const ff = L.planFill({ readOnly: false, columns: [NAMEC, QTY], rows: shown }, { r1: 0, c1: 1, r2: 2, c2: 1 });
+    ok('sort: fill down follows the shown order', eq(ff.apply.map(a => a.id + '=' + a.new), ['2=8', '3=8']), ff);
+}
+
 // ---- review list: 4-decimal costs (price flag + decimals)
 {
     const c = { kind: 'number', price: true, decimals: 4, old: '0.0125', new: '0.0130' };

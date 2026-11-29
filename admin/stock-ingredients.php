@@ -1153,6 +1153,10 @@ if (!$error && $ingredients) {
         if ($supId > 0) {
             $siSupUsed[$supId] = true;
         }
+        // Display only (owner 2026-11-29): Current and Shots per bottle as the list shows them, same helpers.
+        $siCur = (float)$gi['current_quantity'];
+        $siMeasure = rh_stock_measure_get($gi);
+        $siPerBig = rh_sma_column_text($gi);
         $siRows[] = [
             'id' => (int)$gi['id'],
             'hash' => (string)($gi['_row_hash'] ?? ''),
@@ -1163,7 +1167,10 @@ if (!$error && $ingredients) {
             'reorder_point' => (string)$gi['reorder_point'],
             'par_level' => (string)$gi['par_level'],
             'unit' => (string)$gi['unit'],
-            'qty' => $siQtyText($gi['current_quantity']),
+            'qty' => $siMeasure !== null ? rh_stock_qty_words($siCur, $gi, (string)$gi['unit']) : $siQtyText($gi['current_quantity']),
+            'qty_raw' => number_format($siCur, 6, '.', ''),
+            'per_big' => $siPerBig !== null ? $siPerBig : '',
+            'per_big_n' => $siMeasure !== null ? (float)$siMeasure['n'] : null,
             'cost' => number_format((float)$gi['cost_per_unit'], 4, '.', ','),
             'batches' => count($batchesByIngredient[(int)$gi['id']] ?? []),
         ];
