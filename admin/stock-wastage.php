@@ -253,7 +253,11 @@ $wsGridData = null;
 if (!$error && $ingredients) {
     $wsGridData = [
         'rows' => array_map(static fn($i) => ['id' => (int)$i['id'], 'name' => (string)$i['name'], 'unit' => (string)$i['unit'],
-            'on_hand' => round((float)($i['current_quantity'] ?? 0), 3)], $ingredients),
+            'on_hand' => round((float)($i['current_quantity'] ?? 0), 3),
+            // The item's current cost per unit, the figure the save first records the wastage at (before the FIFO batch cost
+            // replaces it): the review list shows quantity x this as an estimate only.
+            'cpu' => round((float)($i['cost_per_unit'] ?? 0), 4)], $ingredients),
+        'currency' => (string)$currency_symbol,
         'reasons' => ['Spoiled', 'Breakage', 'Over-prepared', 'Customer return', 'Trim/peel waste', 'Burnt', 'Spilled', 'Other'],
         'readOnly' => function_exists('rh_view_only_reason') && rh_view_only_reason() !== ''
     ];

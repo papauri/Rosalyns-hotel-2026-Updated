@@ -2,7 +2,8 @@
 // Usage: node scripts/tests/stock_wastage_grid_js.mjs <page.html> <changes.json>
 // Reads #wsGridData from the rendered Wastage page, boots the grid file with a stand-in grid that reports the given
 // changes and a stand-in form (the page's own "Add row" fields), presses "Save wastage", confirms the review list and
-// prints what the form would post: {"review":[...],"blockedFirst":bool,"sent":bool,"post":{ingredient_id,quantity,reason}}.
+// prints what the form would post: {"review":[...],"blockedFirst":bool,"sent":bool,"post":{ingredient_id,quantity,reason}},
+// plus the estimated cost added under each review line and the total (estimates, totals) and the pure estimate (pure).
 // Also checks: Grid -> List writes the same lines into the typed rows; List -> Grid takes them back unchanged.
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -57,10 +58,22 @@ const grid = { toolbar: stub(), getChanges: () => current.slice(), commit: () =>
     setRows(rows) { grid.lastRows = rows; } };
 let sw = null;
 const reviews = [];
+const reviewDom = { items: [], after: [], swap: false };
 const timers = [];
 const window = {
     RhSheetGrid: { create: (h, o) => { grid.lastRows = o.rows; return grid; }, viewSwitch: (k, cb) => { sw = cb; return { el: stub({ querySelector: () => null }), destroy() {} }; } },
-    RhSheetReview: { open: (o) => reviews.push(o) },
+    RhSheetReview: { open: (o) => {
+        reviews.push(o);
+        // The review list's shape as the shared list draws it: one item per change, then the list's parent.
+        // swap: the names come in the reverse order, so no line may get an estimate (they are matched by item).
+        const names = (o.changes || []).map((c) => c.item);
+        if (reviewDom.swap) names.reverse();
+        reviewDom.items = names.map((nm) => ({ added: [], appendChild(n) { this.added.push(n); },
+            querySelector: (s) => (s === '.rh-review__name' ? { textContent: nm } : null) }));
+        reviewDom.after = [];
+        const ul = { nextSibling: null, parentNode: { insertBefore(n) { reviewDom.after.push(n); } } };
+        return { el: { querySelectorAll: (s) => (s === '.rh-review__item' ? reviewDom.items : []), querySelector: (s) => (s === '.rh-review__list' ? ul : null) } };
+    } },
     addRow,
     addEventListener() {},
     console
@@ -99,4 +112,12 @@ sw.onGrid();
 const back = {};
 (grid.lastRows || []).forEach((r) => { if (r.cells.q !== null) back[r.id] = { q: r.cells.q, reason: r.cells.reason }; });
 
-console.log(JSON.stringify({ blockedFirst: first.prevented, review, sent: sentAgain, post, listRows, back }));
+const estimates = reviewDom.items.map((it) => it.added.map((n) => n.className + ':' + n.textContent).join('|'));
+const totals = reviewDom.after.map((n) => n.className + ':' + n.textContent);
+// Second open with the review list's names in another order: nothing is added.
+reviewDom.swap = true;
+current = changes.slice();
+press();
+const swapped = { reviews: reviews.length, added: reviewDom.items.reduce((n, it) => n + it.added.length, 0) + reviewDom.after.length };
+const pure = window.RhStockWastageGrid._estimate([{ q: '0.333', cpu: 1.005 }, { q: '1', cpu: 0.005 }, { q: '2.5', cpu: 'x' }]);
+console.log(JSON.stringify({ blockedFirst: first.prevented, review, sent: sentAgain, post, listRows, back, estimates, totals, pure, swapped }));

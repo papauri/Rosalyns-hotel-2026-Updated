@@ -8,6 +8,8 @@
  *      each dish's cost of one sale before -> after; its Save posts action=grid_save with exactly the changed lines
  *   3. grid_save with lines of both dishes: both saved, untouched lines kept as they were
  *   4. the same values saved through the dish form (save_recipe), one dish at a time, give the same recipe lines
+ *   4b. both saves log each amount that really changed ("Amount of <ingredient>", old -> new; added "none -> x", removed
+ *       "x -> removed"), nothing when unchanged; 4c. a log that cannot be written leaves nothing saved (grid and form)
  *   5. refused, nothing saved: a bad yield on one dish (the other dish's good change is not saved either), a stale old
  *      value, a blank value, an unknown line, the same line twice, a bad security token
  * Every page run is one rolled-back transaction; at the end no ZZT item, dish, recipe or log row is left.
@@ -51,9 +53,16 @@ $shape = static function ($rows): array {
     return $out;
 };
 $start = ['1A' => [0.25, 100.0, 1], '1B' => [0.1, 80.0, 1], '2A' => [0.05, 100.0, 1], '2C' => [0.5, 100.0, 1]];
-$grid = function (array $rows, array $extraPost = []) use ($harnessRun, $run, $vLines, $shape): array {
-    $r = $harnessRun(['scenario' => 'grid', 'run' => $run, 'rows' => json_encode($rows)] + $extraPost, ['verify' => [$vLines], 'session_keys' => ['stock_msg', 'stock_err']]);
-    return [$r, (array)($r['json'] ?? []), $shape($r['verify'][0] ?? [])];
+// Recipe amount log rows written inside the page's run (seen before the rollback), without the dish id.
+$vLog = "SELECT details FROM admin_activity_log WHERE action = 'value_change' AND details LIKE '%$tag%' ORDER BY id";
+$logShape = static function ($rows): array {
+    return array_map(static fn($r) => (string)preg_replace('/; id=\d+;/', ';', (string)$r['details']), (array)$rows);
+};
+$logLine = static fn(int $n, string $t, string $o, string $nw): string
+    => "page=stock-recipes.php; item={$tag}Dish$n; field=Amount of $tag$t; kind=number; old=$o; new=$nw";
+$grid = function (array $rows, array $extraPost = []) use ($harnessRun, $run, $vLines, $shape, $vLog, $logShape): array {
+    $r = $harnessRun(['scenario' => 'grid', 'run' => $run, 'rows' => json_encode($rows)] + $extraPost, ['verify' => [$vLines, $vLog], 'session_keys' => ['stock_msg', 'stock_err']]);
+    return [$r, (array)($r['json'] ?? []), $shape($r['verify'][0] ?? []), $logShape($r['verify'][1] ?? [])];
 };
 
 // 1. The page
@@ -123,25 +132,55 @@ if (count($lid) === 4) {
 }
 
 // 3. Both dishes in one grid save
-[$r, $j, $after] = $grid([['id' => '@1A', 'key' => 'q', 'old' => '0.25', 'new' => '0.3'], ['id' => '@2C', 'key' => 'y', 'old' => '100', 'new' => '90']]);
+[$r, $j, $after, $logs] = $grid([['id' => '@1A', 'key' => 'q', 'old' => '0.25', 'new' => '0.3'], ['id' => '@2C', 'key' => 'y', 'old' => '100', 'new' => '90']]);
 $safe($r, 'Grid save two dishes');
 check(($j['ok'] ?? null) === true && ($j['saved'] ?? 0) === 2 && ($j['lines'] ?? 0) === 2 && ($r['session']['stock_msg'] ?? '') === '2 recipes saved from the grid.',
     'Grid save two dishes: ok, two recipes, two lines', json_encode([$j, $r['session'] ?? null]));
 $gridResult = ['1A' => [0.3, 100.0, 1], '1B' => [0.1, 80.0, 1], '2A' => [0.05, 100.0, 1], '2C' => [0.5, 90.0, 1]];
 check($after === $gridResult, 'Grid save two dishes: the two changes saved, the untouched lines kept as they were', json_encode($after));
+$gridLog = [$logLine(1, 'A', '0.25', '0.3')];
+check($logs === $gridLog, 'Grid save logs the changed amount old -> new (one row: the yield change and untouched lines are not amounts that changed)', json_encode($logs));
 
 // 4. The same values through the dish form, one dish at a time
-$form = function (int $n, array $f) use ($harnessRun, $run, $vLines, $shape): array {
-    $r = $harnessRun(['scenario' => 'form', 'run' => $run, 'dish' => (string)$n, 'form' => json_encode($f)], ['verify' => [$vLines], 'session_keys' => ['stock_msg', 'stock_err']]);
-    return [$r, $shape($r['verify'][0] ?? [])];
+$form = function (int $n, array $f, array $extraPost = []) use ($harnessRun, $run, $vLines, $shape, $vLog, $logShape): array {
+    $r = $harnessRun(['scenario' => 'form', 'run' => $run, 'dish' => (string)$n, 'form' => json_encode($f)] + $extraPost, ['verify' => [$vLines, $vLog], 'session_keys' => ['stock_msg', 'stock_err']]);
+    return [$r, $shape($r['verify'][0] ?? []), $logShape($r['verify'][1] ?? [])];
 };
-[$r1, $f1] = $form(1, ['ingredient_id' => ['@A', '@B'], 'quantity_per_portion' => ['0.3', '0.1'], 'yield_percent' => ['100', '80']]);
+[$r1, $f1, $l1] = $form(1, ['ingredient_id' => ['@A', '@B'], 'quantity_per_portion' => ['0.3', '0.1'], 'yield_percent' => ['100', '80']]);
 $safe($r1, 'Dish form Dish1');
-[$r2, $f2] = $form(2, ['ingredient_id' => ['@A', '@C'], 'quantity_per_portion' => ['0.05', '0.5'], 'yield_percent' => ['100', '90']]);
+[$r2, $f2, $l2] = $form(2, ['ingredient_id' => ['@A', '@C'], 'quantity_per_portion' => ['0.05', '0.5'], 'yield_percent' => ['100', '90']]);
 $safe($r2, 'Dish form Dish2');
 check(($r1['session']['stock_msg'] ?? '') === 'Recipe saved with 2 ingredient(s).' && empty($r1['session']['stock_err']), 'Dish form: saved as before', json_encode($r1['session'] ?? null));
 $same = ['1A' => $f1['1A'] ?? null, '1B' => $f1['1B'] ?? null, '2A' => $f2['2A'] ?? null, '2C' => $f2['2C'] ?? null];
 check($same === $gridResult, 'Dish form: the same recipe lines as the grid save', json_encode([$same, $gridResult]));
+check($l1 === $gridLog && $l2 === [], 'Dish form logs exactly what the grid logs (Dish1 0.25 -> 0.3; Dish2 changed only a yield: nothing)', json_encode([$l1, $l2]));
+
+// 4b. Amount log: unchanged, lines added and removed, recipe removed, sentence as Staff activity shows it
+[$r, $f, $l] = $form(1, ['ingredient_id' => ['@A', '@B'], 'quantity_per_portion' => ['0.250000', '0.1'], 'yield_percent' => ['100', '80']]);
+$safe($r, 'Unchanged form save');
+check($f === $start && $l === [] && empty($r['session']['stock_err']), 'Unchanged save (0.250000 = 0.25): saved, nothing logged', json_encode([$l, $r['session'] ?? null]));
+[$r, $f, $l] = $form(1, ['ingredient_id' => ['@A', '@C'], 'quantity_per_portion' => ['0.25', '0.2'], 'yield_percent' => ['100', '100']]);
+$safe($r, 'Line added and removed');
+check(($f['1C'] ?? null) === [0.2, 100.0, 1] && !isset($f['1B']) && $l === [$logLine(1, 'B', '0.1', 'removed'), $logLine(1, 'C', 'none', '0.2')],
+    'Line added and removed: B logged 0.1 -> removed, C logged none -> 0.2, A unchanged not logged', json_encode([$f, $l]));
+require_once __DIR__ . '/../../admin/includes/value-change-log.php';
+$sent = array_map(static fn($d) => rh_value_log_sentence(str_replace('; item=', '; id=1; item=', $d)), $l);
+check($sent === ["Changed {$tag}Dish1 Amount of {$tag}B from 0.1 to removed", "Changed {$tag}Dish1 Amount of {$tag}C from none to 0.2"],
+    'Staff activity reads them plainly ("from 0.1 to removed", "from none to 0.2")', json_encode($sent));
+[$r, $f, $l] = $form(2, ['ingredient_id' => [], 'quantity_per_portion' => [], 'yield_percent' => []]);
+$safe($r, 'Recipe removed');
+check(!isset($f['2A']) && !isset($f['2C']) && $l === [$logLine(2, 'A', '0.05', 'removed'), $logLine(2, 'C', '0.5', 'removed')]
+    && ($r['session']['stock_msg'] ?? '') === 'Recipe removed (no ingredients).', 'Every line taken out: recipe removed, each amount logged -> removed', json_encode([$f, $l]));
+
+// 4c. The log cannot be written: nothing is saved (grid and form)
+[$r, $j, $after, $logs] = $grid([['id' => '@1A', 'key' => 'q', 'old' => '0.25', 'new' => '0.3']], ['logfail' => '1']);
+$safe($r, 'Grid save, log fails');
+check(($j['ok'] ?? null) === false && strpos(implode(' ', (array)($j['errors'] ?? [])), 'change log could not be written') !== false && $after === $start && $logs === []
+    && strpos((string)($r['raw'] ?? ''), 'already loaded') === false, 'Grid save, log fails: refused, nothing saved', json_encode([$j, $after, $logs]));
+[$r, $f, $l] = $form(1, ['ingredient_id' => ['@A', '@B'], 'quantity_per_portion' => ['0.3', '0.1'], 'yield_percent' => ['100', '80']], ['logfail' => '1']);
+$safe($r, 'Dish form, log fails');
+check($f === $start && $l === [] && strpos((string)($r['session']['stock_err'] ?? ''), 'change log could not be written') !== false && empty($r['session']['stock_msg']),
+    'Dish form, log fails: error shown, nothing saved', json_encode([$f, $r['session'] ?? null]));
 
 // 5. Refused: nothing saved
 [$r, $j, $after] = $grid([['id' => '@1A', 'key' => 'q', 'old' => '0.25', 'new' => '0.3'], ['id' => '@2C', 'key' => 'y', 'old' => '100', 'new' => '150']]);

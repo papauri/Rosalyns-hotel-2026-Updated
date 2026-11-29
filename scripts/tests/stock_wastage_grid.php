@@ -89,6 +89,20 @@ if (count($mine) === 4) {
     check(count($back) === 3 && (float)($back[$mine['B']['id']]['q'] ?? 0) === 2.5 && ($back[$mine['B']['id']]['reason'] ?? '') === 'Burnt',
         'Grid file: back to Grid view, the typed rows come back as the same amounts and reasons', json_encode($back));
     $lines = ['ingredient_id' => array_column($got, 0), 'quantity' => array_column($got, 1), 'reason' => array_column($got, 2)];
+
+    // Estimated cost in the review list (owner 2026-11-29): amount x the item's current cost per unit (5), 2 decimals.
+    $cur = (string)($data['currency'] ?? '');
+    check($cur !== '' && $cur === (string)getSetting('currency_symbol') && (float)($mine['A']['cpu'] ?? -1) === 5.0,
+        'Grid data: carries each item\'s current cost per unit and the hotel currency', json_encode([$cur, $mine['A']['cpu'] ?? null]));
+    $wantEst = ['ws-review-est:Estimated cost ' . $cur . ' 25.00', 'ws-review-est:Estimated cost ' . $cur . ' 12.50', 'ws-review-est:Estimated cost ' . $cur . ' 20.00'];
+    check(($js['estimates'] ?? null) === $wantEst, 'Review list: each line shows its estimated cost (A 5 x 5 = 25.00, B 2.5 x 5 = 12.50, C 4 x 5 = 20.00)', json_encode($js['estimates'] ?? null));
+    $tot = (array)($js['totals'] ?? []);
+    check(($tot[0] ?? '') === 'ws-review-total:Estimated total ' . $cur . ' 57.50' && strpos((string)($tot[1] ?? ''), 'ws-review-why:Estimated from each item') === 0
+        && strpos((string)($tot[1] ?? ''), 'stock batches used') !== false, 'Review list: total 57.50 at the bottom, labelled an estimate (the saved cost comes from the batches)', json_encode($tot));
+    check(($js['swapped']['reviews'] ?? 0) === 2 && ($js['swapped']['added'] ?? -1) === 0,
+        'Review list: estimates are matched to each line by item; lines in another order get none (nothing misplaced)', json_encode($js['swapped'] ?? null));
+    check(($js['pure'] ?? null) ===['per' => [0.33, 0.01, 0], 'total' => 0.34],
+        'Estimate: each line rounded to 2 decimals, total = the lines as shown; a missing cost counts 0', json_encode($js['pure'] ?? null));
 }
 
 // 3. All three lines in one save (what the grid sends)

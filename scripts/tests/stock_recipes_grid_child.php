@@ -11,6 +11,21 @@ if (PHP_SAPI !== 'cli') { http_response_code(403); exit("CLI only.\n"); }
  *   grid: POST action=grid_save, rows_json from "rows" (JSON list; id "@1A" = Dish1's line for A, "@2C" = Dish2's for C)
  *   form: POST action=save_recipe for dish "dish" (1|2) with the form's own arrays from "form" (ingredient "@A".."@C")
  */
+if ((string)($_POST['logfail'] ?? '') === '1') {
+    // Test only: the value change log cannot write. Defined before the page loads, so its require of
+    // admin/includes/value-change-log.php keeps these (that file only defines its functions when they are missing).
+    if (function_exists('rh_value_log_record')) {
+        echo "logfail: the real value log was already loaded\n";
+    } else {
+        function rh_value_log_details(): ?string { return null; }
+        function rh_value_log_parse(string $d): ?array { return null; }
+        function rh_value_log_sentence(string $d): string { return ''; }
+        function rh_value_log_record($pdo, array $changes, array $who = [], ?callable $sink = null): array
+        {
+            return ['written' => 0, 'same' => 0, 'failed' => count($changes)];
+        }
+    }
+}
 $sc = (string)($_POST['scenario'] ?? '');
 $run = (string)($_POST['run'] ?? 'X');
 $csrfTok = (string)($_POST['csrf_token_override'] ?? ($_POST['csrf_token'] ?? ''));

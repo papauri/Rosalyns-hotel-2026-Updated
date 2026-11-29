@@ -107,16 +107,68 @@
         return cur;
     }
 
-    /* The lines to save, in the page's item order: [{id, name, q, reason}] for every item with an amount above 0. */
+    /* The lines to save, in the page's item order: [{id, name, q, reason, cpu}] for every item with an amount above 0. */
     function lines() {
         var cur = current();
         var out = [];
         (state.data.rows || []).forEach(function (r) {
             var v = cur[String(r.id)];
             if (!v || !positive(v.q)) return;
-            out.push({ id: r.id, name: r.name, q: qNorm(v.q), reason: v.reason || defaultReason() });
+            out.push({ id: r.id, name: r.name, q: qNorm(v.q), reason: v.reason || defaultReason(), cpu: r.cpu });
         });
         return out;
+    }
+
+    /* Estimated cost of each line: amount x the item's current cost per unit (the figure the save first records, before
+       the stock batches' own cost replaces it), at 2 decimals; total = the sum of the lines as shown. Estimate only. */
+    function estimate(list) {
+        var cents = 0;
+        var per = list.map(function (l) {
+            var c = Number(l.cpu), q = Number(l.q);
+            var e = isFinite(c) && isFinite(q) ? Math.round(q * c * 100) : 0;
+            cents += e;
+            return e / 100;
+        });
+        return { per: per, total: cents / 100 };
+    }
+
+    /* "MWK 1,234.50": the hotel currency, 2 decimals, thousands separators. */
+    function money(v) {
+        var x = Number(v);
+        var p = Math.abs(x).toFixed(2).split('.');
+        var s = p[0].replace(/\B(?=(\d{3})+(?!\d))/g, ',') + '.' + p[1];
+        var cur = state && state.data && state.data.currency ? String(state.data.currency) + ' ' : '';
+        return (x < 0 && s !== '0.00' ? '-' : '') + cur + s;
+    }
+
+    /* Adds each line's estimated cost and the total under the shared review list. The list keeps the lines in this
+       order (none is a price); if its shape is not as expected nothing is added and the review works as before. */
+    function addEstimates(handle, list) {
+        var box = handle && handle.el;
+        if (!box || !box.querySelectorAll || !box.querySelector) return;
+        var items = box.querySelectorAll('.rh-review__item');
+        var ul = box.querySelector('.rh-review__list');
+        if (!ul || !ul.parentNode || items.length !== list.length) return;
+        // Each line must be the same item (by its name in the list) before its estimate is added; otherwise add none.
+        for (var k = 0; k < items.length; k++) {
+            var nm = items[k].querySelector ? items[k].querySelector('.rh-review__name') : null;
+            if (!nm || String(nm.textContent).trim() !== String(list[k].name).trim()) return;
+        }
+        var est = estimate(list);
+        for (var i = 0; i < items.length; i++) {
+            var s = document.createElement('span');
+            s.className = 'ws-review-est';
+            s.textContent = 'Estimated cost ' + money(est.per[i]);
+            items[i].appendChild(s);
+        }
+        var tot = document.createElement('p');
+        tot.className = 'ws-review-total';
+        tot.textContent = 'Estimated total ' + money(est.total);
+        var why = document.createElement('p');
+        why.className = 'ws-review-why';
+        why.textContent = 'Estimated from each item\'s current cost per unit. The cost saved is worked out from the stock batches used, oldest first, so it can differ.';
+        ul.parentNode.insertBefore(tot, ul.nextSibling);
+        ul.parentNode.insertBefore(why, tot.nextSibling);
     }
 
     /* Write the lines into the form as the page's own rows ("Add row"); no lines = one empty row, as the page starts. */
@@ -170,7 +222,7 @@
             if (window.console) console.error('Wastage grid:', err);
             return;
         }
-        window.RhSheetReview.open({
+        var handle = window.RhSheetReview.open({
             title: 'Check the wastage before saving',
             changes: list.map(function (l) {
                 return { item: l.name, field: 'Wasted (' + l.reason + ')', old: '', new: l.q, kind: 'number', decimals: Q_DECIMALS };
@@ -186,6 +238,11 @@
                 return true;
             }
         });
+        try {
+            addEstimates(handle, list);
+        } catch (err) {
+            if (window.console) console.error('Wastage grid estimate:', err);
+        }
     }
 
     function create(map) {
@@ -305,7 +362,7 @@
         }
     }
 
-    window.RhStockWastageGrid = { boot: boot, _qNorm: qNorm };
+    window.RhStockWastageGrid = { boot: boot, _qNorm: qNorm, _estimate: estimate };
     window.addEventListener('beforeunload', onBeforeUnload);
     document.addEventListener('rh:content-updated', boot);
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot, { once: true });

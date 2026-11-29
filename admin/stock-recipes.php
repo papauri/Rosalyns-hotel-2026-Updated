@@ -11,6 +11,7 @@ require_once 'admin-init.php';
 require_once '../includes/alert.php';
 require_once __DIR__ . '/../includes/form-validation.php';
 require_once __DIR__ . '/includes/menu-recipe-lib.php';
+require_once __DIR__ . '/includes/value-change-log.php'; // recipe amounts: each change old -> new (owner 2026-11-29)
 
 $user = [
     'id' => $_SESSION['admin_user_id'],
@@ -94,7 +95,9 @@ if (!function_exists('rh_recipe_validate_lines')) {
     /**
      * save_recipe's write, moved here unchanged (SHEET_VIEW_PLAN S8): find or create the dish's recipe, replace all its
      * lines, remove the recipe when no line is left. The caller holds the 'stock_recipe' lock and the transaction.
-     * Returns the number of lines saved (0 = the recipe was removed).
+     * Every amount that really changed is logged here, in the same transaction, for both the dish form and the grid
+     * (rh_recipe_amount_log). Returns the number of lines saved (0 = the recipe was removed).
+     * @throws RuntimeException when the change log cannot be written (the caller rolls the whole save back)
      */
     function rh_recipe_write(PDO $pdo, int $itemId, string $type, int $portions, array $lines, $userId, bool $drink): int
     {
@@ -102,6 +105,12 @@ if (!function_exists('rh_recipe_validate_lines')) {
         $rs = $pdo->prepare("SELECT id FROM stock_recipes WHERE menu_item_id = ? AND menu_type = ?");
         $rs->execute([$itemId, $type]);
         $recipeId = (int)($rs->fetchColumn() ?: 0);
+        $oldAmounts = [];
+        if ($recipeId > 0) {
+            $oa = $pdo->prepare("SELECT ingredient_id, quantity_per_portion FROM stock_recipe_ingredients WHERE recipe_id = ?");
+            $oa->execute([$recipeId]);
+            foreach ($oa->fetchAll(PDO::FETCH_ASSOC) as $r) { $oldAmounts[(int)$r['ingredient_id']] = (float)$r['quantity_per_portion']; }
+        }
         if ($recipeId === 0) {
             $ins = $pdo->prepare("INSERT INTO stock_recipes (menu_item_id, menu_type, portions_per_recipe, created_by) VALUES (?, ?, ?, ?)");
             $ins->execute([$itemId, $type, $portions, $userId]);
@@ -127,7 +136,50 @@ if (!function_exists('rh_recipe_validate_lines')) {
             // Empty recipe → delete it altogether
             $pdo->prepare("DELETE FROM stock_recipes WHERE id = ?")->execute([$recipeId]);
         }
+
+        $newAmounts = [];
+        foreach ($lines as $ln) { $newAmounts[(int)$ln[0]] = (float)$ln[1]; }
+        rh_recipe_amount_log($pdo, $itemId, $oldAmounts, $newAmounts);
         return $saved;
+    }
+
+    /**
+     * Value change log for recipe amounts (owner 2026-11-29): one "value_change" row per ingredient whose amount per
+     * portion really changed (compared at 6 decimals, as saved). Item = the dish, field = "Amount of <ingredient>",
+     * kind number. A line added reads "none -> 0.25", a line removed "0.25 -> removed". Runs inside the caller's
+     * transaction; a failed log write throws, so the recipe and its log are saved together or not at all.
+     * $old / $new: [ingredient_id => quantity per portion].
+     * @throws RuntimeException
+     */
+    function rh_recipe_amount_log(PDO $pdo, int $itemId, array $old, array $new): void
+    {
+        $fmt = static fn(float $q): string => number_format(round($q, 6), 6, '.', '');
+        $ids = [];
+        foreach (array_unique(array_merge(array_keys($old), array_keys($new))) as $iid) {
+            $o = isset($old[$iid]) ? $fmt($old[$iid]) : null;
+            $n = isset($new[$iid]) ? $fmt($new[$iid]) : null;
+            if ($o !== $n) $ids[(int)$iid] = [$o, $n];
+        }
+        if (!$ids) return;
+        $ph = implode(',', array_fill(0, count($ids), '?'));
+        $ns = $pdo->prepare("SELECT id, name FROM stock_ingredients WHERE id IN ($ph)");
+        $ns->execute(array_keys($ids));
+        $names = [];
+        foreach ($ns->fetchAll(PDO::FETCH_ASSOC) as $r) { $names[(int)$r['id']] = (string)$r['name']; }
+        $ds = $pdo->prepare("SELECT item_name FROM menu_items WHERE id = ?");
+        $ds->execute([$itemId]);
+        $dish = (string)($ds->fetchColumn() ?: '');
+        $changes = [];
+        foreach ($ids as $iid => [$o, $n]) {
+            $changes[] = ['page' => 'stock-recipes.php', 'item' => $dish, 'id' => $itemId,
+                'field' => 'Amount of ' . ($names[$iid] ?? 'item #' . $iid), 'kind' => 'number',
+                'old' => $o ?? 'none', 'new' => $n ?? 'removed'];
+        }
+        usort($changes, static fn($a, $b) => strcmp($a['field'], $b['field']));
+        $logged = rh_value_log_record($pdo, $changes);
+        if ($logged['failed'] > 0) {
+            throw new RuntimeException('Nothing was saved: the recipe change log could not be written. Please try again.');
+        }
     }
 
     /** A stored yield as the recipe form shows and posts it: 0 / blank (old rows) count as 100 %, as every deduction does. */
