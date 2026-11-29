@@ -13,6 +13,7 @@ require_once '../includes/alert.php';
 require_once 'includes/procurement-schema.php';
 require_once 'includes/stock-budget-lib.php';
 require_once __DIR__ . '/../includes/form-validation.php';
+require_once __DIR__ . '/includes/value-change-log.php'; // receive: a price on the invoice that differs from the order, old -> new (SHEET_VIEW_PLAN S9)
 
 $user = [
     'id' => $_SESSION['admin_user_id'],
@@ -576,6 +577,7 @@ if (!$error && $_SERVER['REQUEST_METHOD'] === 'POST') {
                 }
                 $lineSel = $pdo->prepare("SELECT * FROM stock_purchase_order_items WHERE id = ? AND purchase_order_id = ? FOR UPDATE");
                 $received = 0;
+                $priceLog = []; // invoice prices that differ from the order (per unit, 4 decimals): logged old -> new below
                 $n = is_array($lineIds) ? count($lineIds) : 0;
                 for ($k = 0; $k < $n; $k++) {
                     $lid = (int)($lineIds[$k] ?? 0);
@@ -617,6 +619,14 @@ if (!$error && $_SERVER['REQUEST_METHOD'] === 'POST') {
                     if (isset($recvCosts[$k]) && trim((string)$recvCosts[$k]) !== '') {
                         $typedCost = rh_po_number($recvCosts[$k], 'Price');
                         $cost = $costIn === 'pack' ? round($typedCost / $lnPackSize, 4) : round($typedCost, 4);
+                        $orderPrice4 = number_format((float)$line['unit_cost'], 4, '.', '');
+                        $invoicePrice4 = number_format($cost, 4, '.', '');
+                        if ($orderPrice4 !== $invoicePrice4) {
+                            $priceLog[] = ['page' => 'purchase-orders.php', 'item' => (string)($line['description'] ?? ''),
+                                'id' => (int)($line['ingredient_id'] ?? 0),
+                                'field' => 'Price per ' . (trim((string)($line['unit'] ?? '')) !== '' ? (string)$line['unit'] : 'unit') . ' on invoice (PO ' . (string)$po['reference'] . ')',
+                                'old' => $orderPrice4, 'new' => $invoicePrice4, 'kind' => 'number'];
+                        }
                     } else {
                         $cost = (float)$line['unit_cost'];
                     }
@@ -659,6 +669,15 @@ if (!$error && $_SERVER['REQUEST_METHOD'] === 'POST') {
                 }
 
                 if ($received === 0) throw new RuntimeException('Enter a quantity to receive on at least one line.');
+
+                /* Invoice prices that differ from the order (value change log, SHEET_VIEW_PLAN S9): written in THIS
+                 * transaction, so the receipt and its log are saved together or not at all. Stock and money are unchanged. */
+                if ($priceLog) {
+                    $logged = rh_value_log_record($pdo, $priceLog);
+                    if ($logged['failed'] > 0) {
+                        throw new RuntimeException('Nothing was received: the invoice price change log could not be written. Please try again.');
+                    }
+                }
 
                 // Recompute PO status line by line: received only when EVERY line has arrived in full
                 // (an over-delivered line must not hide a short one).
@@ -744,6 +763,34 @@ if (!$error && $viewId <= 0) {
 $csrf_token = generateCsrfToken();
 $isEditable = $po && $po['status'] === 'draft';
 $canReceive = $po && in_array($po['status'], ['sent', 'partial'], true);
+
+/* Receive sheet view (SHEET_VIEW_PLAN S9, owner FEATURE 2026-11-26): what js/po-receive-grid.js shows next to the receive
+ * inputs (which stay the only thing posted). Read-only facts per line, by line id; quantities and prices come from the
+ * inputs themselves. */
+$rcGridData = null;
+if ($canReceive && $lines) {
+    $rcGridRows = [];
+    foreach ($lines as $ln) {
+        $isPack = ($ln['order_in'] ?? 'unit') === 'pack' && (float)($ln['pack_size_snapshot'] ?? 0) > 0;
+        $out = max(0.0, (float)$ln['ordered_qty'] - (float)$ln['received_qty']);
+        $rcGridRows[] = [
+            'id' => (int)$ln['id'],
+            'name' => (string)$ln['description'] . (!empty($ln['unit']) ? ' (' . (string)$ln['unit'] . ')' : ''),
+            'unit' => trim((string)($ln['unit'] ?? '')) !== '' ? (string)$ln['unit'] : 'unit',
+            'ordered' => $isPack
+                ? rh_pack_describe((float)$ln['ordered_qty'], (string)($ln['unit'] ?? ''), 'pack', (float)$ln['pack_size_snapshot'], (string)($ln['pack_name_snapshot'] ?? ''))
+                : number_format((float)$ln['ordered_qty'], 3, '.', ''),
+            'received' => round((float)$ln['received_qty'], 3),
+            'out' => round($out, 6),
+            'pack' => $isPack ? (float)$ln['pack_size_snapshot'] : 0,
+            'pack_name' => $isPack ? (string)($ln['pack_name_snapshot'] ?: 'pack') : '',
+            'unit_cost' => number_format((float)$ln['unit_cost'], 4, '.', ''),
+            'non_stock' => empty($ln['ingredient_id']),
+        ];
+    }
+    $rcGridData = ['rows' => $rcGridRows, 'currency' => (string)$currency_symbol, 'reference' => (string)$po['reference'],
+        'readOnly' => function_exists('rh_view_only_reason') && rh_view_only_reason() !== ''];
+}
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -755,6 +802,7 @@ $canReceive = $po && in_array($po['status'], ['sent', 'partial'], true);
     <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@400;500;600&family=Jost:wght@300;400;500;600&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="css/admin-styles.css?v=<?php echo @filemtime(__DIR__ . '/css/admin-styles.css'); ?>">
     <link rel="stylesheet" href="css/admin-components.css?v=<?php echo @filemtime(__DIR__ . '/css/admin-components.css'); ?>">
+    <?php if ($rcGridData): ?><link rel="stylesheet" href="css/sheet-grid.css?v=<?php echo @filemtime(__DIR__ . '/css/sheet-grid.css'); ?>"><?php endif; ?>
     <style>
         .po-table { width:100%; border-collapse:collapse; background:#fff; border:1px solid #e6e0d6; }
         .po-table th, .po-table td { padding:10px 14px; border-bottom:1px solid #efeae1; font-size:.88rem; text-align:left; }
@@ -811,6 +859,16 @@ $canReceive = $po && in_array($po['status'], ['sent', 'partial'], true);
             .po-table.po-receive.mobile-enhanced tbody tr > td.rc-cell .recv-out, .po-table.po-receive.mobile-enhanced tbody tr > td.rc-cell .rc-note { grid-column:1 / -1; margin-top:0; white-space:normal; text-align:left; }
         }
         @media (max-width:640px){ .po-bud-table th, .po-bud-table td { padding:7px 5px; font-size:.74rem; } .po-bud-table th { font-size:.62rem; letter-spacing:0; } .po-bud .badge { padding:2px 7px; font-size:.64rem; } }
+        /* Receive sheet view (SHEET_VIEW_PLAN S9): Grid view / List view switch; in Grid view the receive table is hidden
+           (its inputs are still what is posted) and "Receive stock" stays. */
+        .rc-viewbar { display:flex; justify-content:flex-end; align-items:center; flex-wrap:wrap; gap:10px; margin:0 0 12px; }
+        .rc-viewbar[hidden], .rc-grid-host[hidden], .rc-grid-note[hidden] { display:none; }
+        .rc-grid-note, .rc-grid-hint { font-size:13px; color:#5f6b7a; }
+        .rc-grid-host { margin:0 0 12px; }
+        #receiveForm[data-rc-grid] .po-receive-wrap { display:none; }
+        @media (pointer:coarse){
+            .po-receive .rc-cell input:not([type="hidden"]), .po-receive .rc-cell select, #receiveForm .po-actions .btn, .rc-viewbar button { min-height:44px; box-sizing:border-box; }
+        }
     </style>
 </head>
 
@@ -910,11 +968,16 @@ $canReceive = $po && in_array($po['status'], ['sent', 'partial'], true);
             </div>
 
             <!-- Lines / Receiving -->
+            <?php if ($rcGridData): ?>
+            <div class="rc-viewbar" id="rcViewBar" hidden><span class="rc-grid-note" id="rcGridNote" role="status" hidden></span></div>
+            <div class="rc-grid-host" id="rcGridHost" hidden></div>
+            <script type="application/json" id="rcGridData"><?php echo json_encode($rcGridData, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE); ?></script>
+            <?php endif; ?>
             <form method="POST" id="receiveForm" onsubmit="rcPackLines(this)">
                 <input type="hidden" name="csrf_token" value="<?php echo $csrf_token; ?>">
                 <input type="hidden" name="action" value="receive">
                 <input type="hidden" name="po_id" value="<?php echo (int)$po['id']; ?>">
-                <div style="overflow-x:auto;"><table class="po-table po-receive">
+                <div class="po-receive-wrap" style="overflow-x:auto;"><table class="po-table po-receive">
                     <thead>
                         <tr>
                             <th>Item</th>
@@ -1005,7 +1068,7 @@ $canReceive = $po && in_array($po['status'], ['sent', 'partial'], true);
                 </table></div>
                 <?php if ($canReceive): ?>
                     <div class="po-actions">
-                        <button class="btn btn-primary" onclick="return confirm('Receive the entered quantities into stock?');"><i class="fas fa-truck-ramp-box"></i> Receive stock</button>
+                        <button class="btn btn-primary" id="rcReceiveBtn" onclick="return confirm('Receive the entered quantities into stock?');"><i class="fas fa-truck-ramp-box"></i> Receive stock</button>
                     </div>
                 <?php endif; ?>
             </form>
@@ -1230,6 +1293,11 @@ $canReceive = $po && in_array($po['status'], ['sent', 'partial'], true);
             p.textContent = txt; p.hidden = false;
         }
     </script>
+    <?php if ($rcGridData): ?>
+    <script src="js/sheet-grid.js?v=<?php echo @filemtime(__DIR__ . '/js/sheet-grid.js'); ?>"></script>
+    <script src="js/sheet-review.js?v=<?php echo @filemtime(__DIR__ . '/js/sheet-review.js'); ?>"></script>
+    <script src="js/po-receive-grid.js?v=<?php echo @filemtime(__DIR__ . '/js/po-receive-grid.js'); ?>"></script>
+    <?php endif; ?>
 
     <?php require_once 'includes/admin-footer.php'; ?>
 </body>

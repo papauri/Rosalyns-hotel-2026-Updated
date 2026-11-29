@@ -27,6 +27,265 @@ if (!ensureStockTablesExist()) {
     $error = 'Stock tables not yet created. Please run admin/migrations/015_stock_management.php first.';
 }
 
+if (!function_exists('rh_recipe_validate_lines')) {
+    /**
+     * save_recipe's line checks, moved here unchanged (SHEET_VIEW_PLAN S8) so the grid save uses the very same ones:
+     * ingredient exists and is not archived, quantity/yield numeric and in range, no ingredient twice, a drink measure
+     * worked out into the stock unit here (never taken from the screen). Blank lines and lines marked for deletion are
+     * skipped. Returns [[ingredient_id, qty, yield, [entry_measure, entry_qty, entry_ml]], ...].
+     * @throws RuntimeException naming the problem
+     */
+    function rh_recipe_validate_lines(PDO $pdo, array $ingIds, array $qtys, array $yields, $delim, array $measures, bool $drink): array
+    {
+        // Validate every kept line up front: ingredient exists, quantity/yield numeric and in range,
+        // and the same ingredient is not repeated.
+        $lines = [];
+        $seenIng = [];
+        $dmList = $drink ? rh_drink_measures_list() : [];
+        $ingNameStmt = $pdo->prepare("SELECT name, unit, is_archived" . ($drink ? rh_drink_ing_cols('') : '') . " FROM stock_ingredients WHERE id = ?");
+        $count = count($ingIds);
+        for ($k = 0; $k < $count; $k++) {
+            if (!empty($delim[$k])) continue;
+            $iid = (int)($ingIds[$k] ?? 0);
+            $qRaw = trim((string)($qtys[$k] ?? ''));
+            if ($qRaw === '' || ($qRaw !== '' && is_numeric($qRaw) && (float)$qRaw == 0.0 && $iid <= 0)) continue; // blank line
+            if ($iid <= 0) throw new RuntimeException('Choose an ingredient for every recipe line that has a quantity.');
+            if (!is_numeric($qRaw) || (float)$qRaw <= 0 || (float)$qRaw > 99999999) {
+                throw new RuntimeException('Each ingredient quantity must be a number greater than zero.');
+            }
+            $yRaw = trim((string)($yields[$k] ?? '100'));
+            if ($yRaw === '') $yRaw = '100';
+            if (!is_numeric($yRaw) || (float)$yRaw <= 0 || (float)$yRaw > 100) {
+                throw new RuntimeException('Yield percent must be above 0 and at most 100.');
+            }
+            $ingNameStmt->execute([$iid]);
+            $ingRow = $ingNameStmt->fetch(PDO::FETCH_ASSOC);
+            if (!$ingRow) throw new RuntimeException('A selected ingredient no longer exists.');
+            $ingName = (string)$ingRow['name'];
+            if ((int)$ingRow['is_archived'] === 1) {
+                // An archived item must not move stock: a recipe line would deduct it on every sale.
+                throw new RuntimeException('"' . $ingName . '" is archived, so it cannot be used in a recipe. Remove that line or choose another ingredient (or restore the item on the Ingredients page first).');
+            }
+            if (isset($seenIng[$iid])) {
+                throw new RuntimeException('"' . $ingName . '" appears more than once in this recipe. Combine the quantities into one line.');
+            }
+            $seenIng[$iid] = true;
+            $qty = (float)$qRaw;
+            $entry = [null, null, null];
+            $mRaw = trim((string)($measures[$k] ?? ''));
+            if ($mRaw !== '') {
+                // Typed as a drink measure: the stock figure is worked out here, never taken from the screen.
+                if (!$drink) {
+                    throw new RuntimeException($ingName . ': drink measures are not set up yet. Type the amount in ' . $ingRow['unit'] . '.');
+                }
+                try {
+                    $conv = rh_drink_measure_to_stock((float)$qRaw, $mRaw, $ingRow, $dmList);
+                } catch (RuntimeException $ce) {
+                    throw new RuntimeException($ingName . ': ' . $ce->getMessage());
+                }
+                $qty = $conv['qty'];
+                $entry = [$conv['name'], round((float)$qRaw, 4), $conv['ml'] !== null ? round((float)$conv['ml'], 4) : null];
+            }
+            $lines[] = [$iid, $qty, (float)$yRaw, $entry];
+        }
+        return $lines;
+    }
+
+    /**
+     * save_recipe's write, moved here unchanged (SHEET_VIEW_PLAN S8): find or create the dish's recipe, replace all its
+     * lines, remove the recipe when no line is left. The caller holds the 'stock_recipe' lock and the transaction.
+     * Returns the number of lines saved (0 = the recipe was removed).
+     */
+    function rh_recipe_write(PDO $pdo, int $itemId, string $type, int $portions, array $lines, $userId, bool $drink): int
+    {
+        // Find or create recipe (one recipe per menu item + type)
+        $rs = $pdo->prepare("SELECT id FROM stock_recipes WHERE menu_item_id = ? AND menu_type = ?");
+        $rs->execute([$itemId, $type]);
+        $recipeId = (int)($rs->fetchColumn() ?: 0);
+        if ($recipeId === 0) {
+            $ins = $pdo->prepare("INSERT INTO stock_recipes (menu_item_id, menu_type, portions_per_recipe, created_by) VALUES (?, ?, ?, ?)");
+            $ins->execute([$itemId, $type, $portions, $userId]);
+            $recipeId = (int)$pdo->lastInsertId();
+        } else {
+            $upd = $pdo->prepare("UPDATE stock_recipes SET portions_per_recipe = ?, updated_at = NOW() WHERE id = ?");
+            $upd->execute([$portions, $recipeId]);
+        }
+
+        // Wipe all ingredients then re-insert (simple & atomic)
+        $pdo->prepare("DELETE FROM stock_recipe_ingredients WHERE recipe_id = ?")->execute([$recipeId]);
+
+        $insIng = $drink
+            ? $pdo->prepare("INSERT INTO stock_recipe_ingredients (recipe_id, ingredient_id, quantity_per_portion, yield_percent, entry_measure, entry_qty, entry_ml) VALUES (?, ?, ?, ?, ?, ?, ?)")
+            : $pdo->prepare("INSERT INTO stock_recipe_ingredients (recipe_id, ingredient_id, quantity_per_portion, yield_percent) VALUES (?, ?, ?, ?)");
+        $saved = 0;
+        foreach ($lines as $ln) {
+            $insIng->execute($drink ? [$recipeId, $ln[0], $ln[1], $ln[2], $ln[3][0], $ln[3][1], $ln[3][2]] : [$recipeId, $ln[0], $ln[1], $ln[2]]);
+            $saved++;
+        }
+
+        if ($saved === 0) {
+            // Empty recipe → delete it altogether
+            $pdo->prepare("DELETE FROM stock_recipes WHERE id = ?")->execute([$recipeId]);
+        }
+        return $saved;
+    }
+
+    /** A stored yield as the recipe form shows and posts it: 0 / blank (old rows) count as 100 %, as every deduction does. */
+    function rh_recipe_grid_yield($v): float
+    {
+        return ($v === null || (float)$v <= 0) ? 100.0 : (float)$v;
+    }
+
+    /**
+     * Grid save (SHEET_VIEW_PLAN S8): quantity per portion ('q') and yield % ('y') changed on recipe lines of any number of
+     * dishes, all or none. $changes = [{id: stock_recipe_ingredients.id, key: 'q'|'y', old, new}]. Each touched dish is
+     * rebuilt exactly as its recipe form would post it (every line, untouched ones as saved, a line typed as a drink
+     * measure posted in that measure again) and goes through save_recipe's own checks and write
+     * (rh_recipe_validate_lines + rh_recipe_write), under the same lock, in ONE transaction. Stale check: every "old"
+     * must still be the saved figure (6 decimals for quantity, 2 for yield). Changes only future sales.
+     * Returns ['ok' => bool, 'saved' => dishes saved, 'lines' => lines changed, 'errors' => [text]].
+     */
+    function rh_recipe_grid_save(PDO $pdo, array $changes, array $user): array
+    {
+        $refuse = static fn(array $errors): array => ['ok' => false, 'saved' => 0, 'lines' => 0, 'errors' => $errors];
+        if (!$changes) return $refuse(['There were no changes to save.']);
+        if (count($changes) > 3000) return $refuse(['Too many changes in one save. Save them in smaller groups.']);
+        $want = [];
+        foreach ($changes as $c) {
+            if (!is_array($c) || !isset($c['id'], $c['key']) || !is_numeric($c['id']) || (int)$c['id'] <= 0 || !in_array($c['key'], ['q', 'y'], true)
+                || (isset($c['old']) && !is_scalar($c['old'])) || (isset($c['new']) && !is_scalar($c['new']))) {
+                return $refuse(['The changes were not sent correctly. Reload the page and try again.']);
+            }
+            $lid = (int)$c['id'];
+            if (isset($want[$lid][$c['key']])) return $refuse(['The same recipe line was sent twice. Reload the page and try again.']);
+            $want[$lid][$c['key']] = ['old' => isset($c['old']) ? trim((string)$c['old']) : '', 'new' => isset($c['new']) ? trim((string)$c['new']) : ''];
+        }
+        $drink = rh_stock_drink_ready($pdo);
+        $dmList = $drink ? rh_drink_measures_list() : [];
+        $userId = $user['id'] ?? 0;
+
+        return rh_with_create_lock($pdo, 'stock_recipe', static function () use ($pdo, $want, $drink, $dmList, $userId, $refuse): array {
+            $pdo->beginTransaction();
+            try {
+                $ids = array_keys($want);
+                $ph = implode(',', array_fill(0, count($ids), '?'));
+                $own = $pdo->prepare("SELECT id, recipe_id FROM stock_recipe_ingredients WHERE id IN ($ph) FOR UPDATE");
+                $own->execute($ids);
+                $recipeOf = [];
+                foreach ($own->fetchAll(PDO::FETCH_ASSOC) as $r) { $recipeOf[(int)$r['id']] = (int)$r['recipe_id']; }
+                $gone = array_diff($ids, array_keys($recipeOf));
+                if ($gone) {
+                    $pdo->rollBack();
+                    return $refuse([count($gone) . ' changed recipe ' . (count($gone) === 1 ? 'line was' : 'lines were') . ' removed or replaced since the page was opened. Nothing was saved. Reload the page and type the changes again.']);
+                }
+                $recSel = $pdo->prepare("SELECT sr.id, sr.menu_item_id, sr.menu_type, sr.portions_per_recipe, mi.item_name FROM stock_recipes sr LEFT JOIN menu_items mi ON mi.id = sr.menu_item_id WHERE sr.id = ? FOR UPDATE");
+                $lockLines = $pdo->prepare("SELECT id FROM stock_recipe_ingredients WHERE recipe_id = ? FOR UPDATE");
+                $lineSel = $pdo->prepare("SELECT sri.*, i.name AS ingredient_name, i.unit, i.cost_per_unit" . ($drink ? rh_drink_ing_cols('i') : '') . "
+                    FROM stock_recipe_ingredients sri INNER JOIN stock_ingredients i ON i.id = sri.ingredient_id WHERE sri.recipe_id = ? ORDER BY i.name");
+                $errors = [];
+                $plan = [];
+                $changedLines = 0;
+                foreach (array_unique(array_values($recipeOf)) as $rid) {
+                    $recSel->execute([$rid]);
+                    $rec = $recSel->fetch(PDO::FETCH_ASSOC);
+                    $dish = $rec && $rec['item_name'] !== null ? (string)$rec['item_name'] : 'Recipe #' . $rid;
+                    try {
+                        if (!$rec || $rec['item_name'] === null) throw new RuntimeException('the menu item no longer exists.');
+                        $type = rh_menu_item_slug($pdo, (int)$rec['menu_item_id']);
+                        if ($type !== (string)$rec['menu_type']) throw new RuntimeException('the dish has moved to another menu category since this recipe was saved. Open it in List view.');
+                        $lockLines->execute([$rid]);
+                        $lineSel->execute([$rid]);
+                        $all = $lineSel->fetchAll(PDO::FETCH_ASSOC);
+                        $ingIds = []; $qtys = []; $yields = []; $measures = [];
+                        foreach ($all as $ln) {
+                            $lid = (int)$ln['id'];
+                            $ing = $ln + ['name' => (string)$ln['ingredient_name']];
+                            $entry = $drink ? rh_drink_line_entry($ln, $ing, $dmList) : null;
+                            $savedQ = number_format((float)$ln['quantity_per_portion'], 6, '.', '');
+                            $savedY = number_format(rh_recipe_grid_yield($ln['yield_percent']), 2, '.', '');
+                            $q = $entry !== null ? (string)$entry['qty'] : $savedQ;
+                            $m = $entry !== null ? (string)$entry['measure'] : '';
+                            $y = $savedY;
+                            foreach ($want[$lid] ?? [] as $key => $ch) {
+                                $label = '"' . (string)$ln['ingredient_name'] . '"';
+                                $saved = $key === 'q' ? $savedQ : $savedY;
+                                $dec = $key === 'q' ? 6 : 2;
+                                if (!is_numeric(str_replace(',', '', $ch['old'])) || number_format((float)str_replace(',', '', $ch['old']), $dec, '.', '') !== $saved) {
+                                    throw new RuntimeException($label . ' was changed by someone else since the page was opened (now ' . rtrim(rtrim($saved, '0'), '.') . '). Reload the page.');
+                                }
+                                if ($ch['new'] === '') {
+                                    throw new RuntimeException($label . ': type ' . ($key === 'q' ? 'a quantity above 0' : 'a yield above 0 and at most 100') . '. To take an ingredient out of the recipe, use List view.');
+                                }
+                                if ($key === 'q') {
+                                    if ($entry !== null) throw new RuntimeException($label . ' is typed as a drink measure (' . $entry['measure'] . '). Change it in List view.');
+                                    $q = $ch['new'];
+                                } else {
+                                    $y = $ch['new'];
+                                }
+                                $changedLines++;
+                            }
+                            $ingIds[] = (string)$ln['ingredient_id']; $qtys[] = $q; $yields[] = $y; $measures[] = $m;
+                        }
+                        $lines = rh_recipe_validate_lines($pdo, $ingIds, $qtys, $yields, [], $measures, $drink);
+                        if (count($lines) !== count($all)) throw new RuntimeException('a line would be dropped. Open it in List view.');
+                        $plan[] = [(int)$rec['menu_item_id'], $type, max(1, (int)$rec['portions_per_recipe']), $lines];
+                    } catch (PDOException $e) {
+                        throw $e;
+                    } catch (RuntimeException $e) {
+                        $errors[] = $dish . ': ' . $e->getMessage();
+                    }
+                }
+                if ($errors) {
+                    $pdo->rollBack();
+                    return $refuse($errors);
+                }
+                foreach ($plan as [$itemId, $type, $portions, $lines]) {
+                    rh_recipe_write($pdo, $itemId, $type, $portions, $lines, $userId, $drink);
+                }
+                $pdo->commit();
+                return ['ok' => true, 'saved' => count($plan), 'lines' => $changedLines, 'errors' => []];
+            } catch (Throwable $e) {
+                if ($pdo->inTransaction()) $pdo->rollBack();
+                throw $e;
+            }
+        });
+    }
+}
+
+/* Grid save (SHEET_VIEW_PLAN S8, owner FEATURE 2026-11-26): recipe line amounts changed in the grid, JSON in and out.
+ * Same page permission, same checks and write as Save recipe, all or none. */
+if (!$error && $_SERVER['REQUEST_METHOD'] === 'POST' && (string)($_POST['action'] ?? '') === 'grid_save') {
+    $gsOut = ['ok' => false, 'saved' => 0, 'lines' => 0, 'errors' => []];
+    if (!validateCsrfToken((string)($_POST['csrf_token'] ?? ''))) {
+        $gsOut['errors'][] = 'Security token invalid. Please reload the page.';
+        http_response_code(403);
+    } else {
+        $gsRows = json_decode((string)($_POST['rows_json'] ?? ''), true);
+        if (!is_array($gsRows) || ($gsRows && array_keys($gsRows) !== range(0, count($gsRows) - 1))) {
+            $gsOut['errors'][] = 'The changes were not sent correctly. Reload the page and try again.';
+        } else {
+            try {
+                $gsOut = rh_recipe_grid_save($pdo, $gsRows, $user);
+                if ($gsOut['ok']) {
+                    $_SESSION['stock_msg'] = $gsOut['saved'] . ' ' . ($gsOut['saved'] === 1 ? 'recipe' : 'recipes') . ' saved from the grid.';
+                    rh_clear_stock_dashboard_cache();
+                }
+            } catch (Throwable $e) {
+                error_log('stock-recipes grid save: ' . $e->getMessage());
+                $gsOut = ['ok' => false, 'saved' => 0, 'lines' => 0, 'errors' => [$e instanceof RuntimeException && !($e instanceof PDOException)
+                    ? $e->getMessage() : 'The changes could not be saved. Nothing was saved. Reload the page and try again.']];
+            }
+        }
+    }
+    if (empty($gsOut['ok']) && http_response_code() < 400) {
+        http_response_code(409); // refused: nothing saved
+    }
+    header('Content-Type: application/json; charset=utf-8');
+    header('Cache-Control: no-store');
+    echo json_encode($gsOut, JSON_UNESCAPED_UNICODE);
+    exit;
+}
+
 // AJAX endpoint: get a recipe by menu item
 if (isset($_GET['ajax']) && $_GET['ajax'] === 'get_recipe') {
     header('Content-Type: application/json');
@@ -112,89 +371,14 @@ if (!$error && $_SERVER['REQUEST_METHOD'] === 'POST') {
                 $miChk->execute([$itemId]);
                 if ((int)$miChk->fetchColumn() === 0) throw new RuntimeException('Menu item not found.');
 
-                // Validate every kept line up front: ingredient exists, quantity/yield numeric and in range,
-                // and the same ingredient is not repeated.
-                $lines = [];
-                $seenIng = [];
+                // Validate every kept line up front (rh_recipe_validate_lines, shared with the grid save).
                 $drink = rh_stock_drink_ready($pdo);
-                $dmList = $drink ? rh_drink_measures_list() : [];
-                $ingNameStmt = $pdo->prepare("SELECT name, unit, is_archived" . ($drink ? rh_drink_ing_cols('') : '') . " FROM stock_ingredients WHERE id = ?");
-                $count = count($ingIds);
-                for ($k = 0; $k < $count; $k++) {
-                    if (!empty($delim[$k])) continue;
-                    $iid = (int)($ingIds[$k] ?? 0);
-                    $qRaw = trim((string)($qtys[$k] ?? ''));
-                    if ($qRaw === '' || ($qRaw !== '' && is_numeric($qRaw) && (float)$qRaw == 0.0 && $iid <= 0)) continue; // blank line
-                    if ($iid <= 0) throw new RuntimeException('Choose an ingredient for every recipe line that has a quantity.');
-                    if (!is_numeric($qRaw) || (float)$qRaw <= 0 || (float)$qRaw > 99999999) {
-                        throw new RuntimeException('Each ingredient quantity must be a number greater than zero.');
-                    }
-                    $yRaw = trim((string)($yields[$k] ?? '100'));
-                    if ($yRaw === '') $yRaw = '100';
-                    if (!is_numeric($yRaw) || (float)$yRaw <= 0 || (float)$yRaw > 100) {
-                        throw new RuntimeException('Yield percent must be above 0 and at most 100.');
-                    }
-                    $ingNameStmt->execute([$iid]);
-                    $ingRow = $ingNameStmt->fetch(PDO::FETCH_ASSOC);
-                    if (!$ingRow) throw new RuntimeException('A selected ingredient no longer exists.');
-                    $ingName = (string)$ingRow['name'];
-                    if ((int)$ingRow['is_archived'] === 1) {
-                        // An archived item must not move stock: a recipe line would deduct it on every sale.
-                        throw new RuntimeException('"' . $ingName . '" is archived, so it cannot be used in a recipe. Remove that line or choose another ingredient (or restore the item on the Ingredients page first).');
-                    }
-                    if (isset($seenIng[$iid])) {
-                        throw new RuntimeException('"' . $ingName . '" appears more than once in this recipe. Combine the quantities into one line.');
-                    }
-                    $seenIng[$iid] = true;
-                    $qty = (float)$qRaw;
-                    $entry = [null, null, null];
-                    $mRaw = trim((string)($measures[$k] ?? ''));
-                    if ($mRaw !== '') {
-                        // Typed as a drink measure: the stock figure is worked out here, never taken from the screen.
-                        if (!$drink) {
-                            throw new RuntimeException($ingName . ': drink measures are not set up yet. Type the amount in ' . $ingRow['unit'] . '.');
-                        }
-                        try {
-                            $conv = rh_drink_measure_to_stock((float)$qRaw, $mRaw, $ingRow, $dmList);
-                        } catch (RuntimeException $ce) {
-                            throw new RuntimeException($ingName . ': ' . $ce->getMessage());
-                        }
-                        $qty = $conv['qty'];
-                        $entry = [$conv['name'], round((float)$qRaw, 4), $conv['ml'] !== null ? round((float)$conv['ml'], 4) : null];
-                    }
-                    $lines[] = [$iid, $qty, (float)$yRaw, $entry];
-                }
+                $lines = rh_recipe_validate_lines($pdo, $ingIds, $qtys, $yields, $delim, $measures, $drink);
 
                 rh_with_create_lock($pdo, 'stock_recipe', function () use ($pdo, $itemId, $type, $portions, $lines, $user, $drink, &$message) {
                     $pdo->beginTransaction();
-                    // Find or create recipe (one recipe per menu item + type)
-                    $rs = $pdo->prepare("SELECT id FROM stock_recipes WHERE menu_item_id = ? AND menu_type = ?");
-                    $rs->execute([$itemId, $type]);
-                    $recipeId = (int)($rs->fetchColumn() ?: 0);
-                    if ($recipeId === 0) {
-                        $ins = $pdo->prepare("INSERT INTO stock_recipes (menu_item_id, menu_type, portions_per_recipe, created_by) VALUES (?, ?, ?, ?)");
-                        $ins->execute([$itemId, $type, $portions, $user['id']]);
-                        $recipeId = (int)$pdo->lastInsertId();
-                    } else {
-                        $upd = $pdo->prepare("UPDATE stock_recipes SET portions_per_recipe = ?, updated_at = NOW() WHERE id = ?");
-                        $upd->execute([$portions, $recipeId]);
-                    }
-
-                    // Wipe all ingredients then re-insert (simple & atomic)
-                    $pdo->prepare("DELETE FROM stock_recipe_ingredients WHERE recipe_id = ?")->execute([$recipeId]);
-
-                    $insIng = $drink
-                        ? $pdo->prepare("INSERT INTO stock_recipe_ingredients (recipe_id, ingredient_id, quantity_per_portion, yield_percent, entry_measure, entry_qty, entry_ml) VALUES (?, ?, ?, ?, ?, ?, ?)")
-                        : $pdo->prepare("INSERT INTO stock_recipe_ingredients (recipe_id, ingredient_id, quantity_per_portion, yield_percent) VALUES (?, ?, ?, ?)");
-                    $saved = 0;
-                    foreach ($lines as $ln) {
-                        $insIng->execute($drink ? [$recipeId, $ln[0], $ln[1], $ln[2], $ln[3][0], $ln[3][1], $ln[3][2]] : [$recipeId, $ln[0], $ln[1], $ln[2]]);
-                        $saved++;
-                    }
-
+                    $saved = rh_recipe_write($pdo, $itemId, $type, $portions, $lines, $user['id'], $drink);
                     if ($saved === 0) {
-                        // Empty recipe → delete it altogether
-                        $pdo->prepare("DELETE FROM stock_recipes WHERE id = ?")->execute([$recipeId]);
                         $message = 'Recipe removed (no ingredients).';
                     } else {
                         $message = "Recipe saved with {$saved} ingredient(s).";
@@ -271,6 +455,58 @@ if (!$error || strpos($error, 'not yet') === false) {
 }
 
 $csrf_token = generateCsrfToken();
+
+/* Recipes sheet view (SHEET_VIEW_PLAN S8, owner FEATURE 2026-11-26): one grid row per recipe line of every dish listed on
+ * the left, for js/stock-recipes-grid.js. Only quantity per portion and yield % can be changed; the grid posts them to
+ * grid_save above (Save recipe's own checks and write, all or none). Costs are shown only. */
+$rgGridData = null;
+if (!$error && $menuItems) {
+    try {
+        $rgDrink = rh_stock_drink_ready($pdo);
+        $rgDm = $rgDrink ? rh_drink_measures_list() : [];
+        $rgSaleCost = [];
+        foreach ($menuItems as $m) {
+            if ($m['recipe_id']) $rgSaleCost[(int)$m['recipe_id']] = round((float)$m['recipe_cost'], 4);
+        }
+        $rgStmt = $pdo->query("
+            SELECT sri.id, sri.recipe_id, sri.ingredient_id, sri.quantity_per_portion, sri.yield_percent" . ($rgDrink ? ", sri.entry_measure, sri.entry_qty" : '') . ",
+                   i.name AS ingredient_name, i.name, i.unit, i.cost_per_unit, i.is_archived" . ($rgDrink ? rh_drink_ing_cols('i') : '') . ",
+                   mi.item_name AS dish, mi.price, mc.slug AS menu_type
+            FROM stock_recipe_ingredients sri
+            INNER JOIN stock_recipes sr ON sr.id = sri.recipe_id
+            INNER JOIN menu_items mi ON mi.id = sr.menu_item_id
+            INNER JOIN menu_categories mc ON mc.id = mi.category_id AND mc.slug = sr.menu_type
+            INNER JOIN stock_ingredients i ON i.id = sri.ingredient_id
+            WHERE mc.is_active = 1
+            ORDER BY mc.sort_order ASC, mi.item_name ASC, i.name ASC
+        ");
+        $rgRows = [];
+        foreach ($rgStmt->fetchAll(PDO::FETCH_ASSOC) as $ln) {
+            $entry = $rgDrink ? rh_drink_line_entry($ln, $ln, $rgDm) : null;
+            $rgRows[] = [
+                'id' => (int)$ln['id'],
+                'recipe' => (int)$ln['recipe_id'],
+                'dish' => (string)$ln['dish'],
+                'type' => ucfirst((string)$ln['menu_type']),
+                'ingredient' => (string)$ln['ingredient_name'] . ((int)$ln['is_archived'] === 1 ? ' (archived)' : ''),
+                'unit' => (string)$ln['unit'],
+                'q' => number_format((float)$ln['quantity_per_portion'], 6, '.', ''),
+                'measure' => $entry !== null ? rh_stock_qty_fmt((float)$entry['qty'], 0, '') . ' ' . rh_drink_plural((string)$entry['measure'], (float)$entry['qty']) : '',
+                'y' => number_format(rh_recipe_grid_yield($ln['yield_percent']), 2, '.', ''),
+                'cpu' => number_format((float)$ln['cost_per_unit'], 4, '.', ''),
+                'price' => number_format((float)$ln['price'], 2, '.', ''),
+                'sale_cost' => number_format($rgSaleCost[(int)$ln['recipe_id']] ?? 0, 4, '.', ''),
+            ];
+        }
+        if ($rgRows) {
+            $rgGridData = ['rows' => $rgRows, 'currency' => (string)$currency_symbol, 'csrf' => $csrf_token,
+                'readOnly' => function_exists('rh_view_only_reason') && rh_view_only_reason() !== ''];
+        }
+    } catch (Throwable $e) {
+        error_log('stock-recipes grid data: ' . $e->getMessage());
+        $rgGridData = null; // the page works as before without the grid
+    }
+}
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -283,6 +519,7 @@ $csrf_token = generateCsrfToken();
     <link rel="stylesheet" href="css/admin-styles.css?v=<?php echo @filemtime(__DIR__ . '/css/admin-styles.css'); ?>">
     <link rel="stylesheet" href="css/admin-components.css?v=<?php echo @filemtime(__DIR__ . '/css/admin-components.css'); ?>">
     <link rel="stylesheet" href="css/stock-recipes.css?v=<?php echo @filemtime(__DIR__ . '/css/stock-recipes.css'); ?>">
+    <?php if ($rgGridData): ?><link rel="stylesheet" href="css/sheet-grid.css?v=<?php echo @filemtime(__DIR__ . '/css/sheet-grid.css'); ?>"><?php endif; ?>
 </head>
 
 <body>
@@ -309,6 +546,11 @@ $csrf_token = generateCsrfToken();
                 Open each recipe and remove or replace that ingredient.</p>
         <?php endif; ?>
 
+        <?php if ($rgGridData): ?>
+        <div class="rg-viewbar" id="rgViewBar" hidden><span class="rg-grid-note" id="rgGridNote" role="status" hidden></span></div>
+        <div class="rg-grid-host" id="rgGridHost" hidden></div>
+        <script type="application/json" id="rgGridData"><?php echo json_encode($rgGridData, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE); ?></script>
+        <?php endif; ?>
         <div class="recipe-layout">
             <div class="menu-list">
                 <input type="text" id="menu-search" placeholder="Search menu items..." oninput="filterMenu()">
@@ -825,5 +1067,10 @@ $csrf_token = generateCsrfToken();
             document.getElementById('deleteRecipeForm').submit();
         }
     </script>
+    <?php if ($rgGridData): ?>
+    <script src="js/sheet-grid.js?v=<?php echo @filemtime(__DIR__ . '/js/sheet-grid.js'); ?>"></script>
+    <script src="js/sheet-review.js?v=<?php echo @filemtime(__DIR__ . '/js/sheet-review.js'); ?>"></script>
+    <script src="js/stock-recipes-grid.js?v=<?php echo @filemtime(__DIR__ . '/js/stock-recipes-grid.js'); ?>"></script>
+    <?php endif; ?>
     <?php require_once 'includes/admin-footer.php'; ?>
 

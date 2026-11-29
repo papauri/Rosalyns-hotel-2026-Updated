@@ -1,0 +1,102 @@
+// Drives the REAL admin/js/stock-wastage-grid.js (no browser) for scripts/tests/stock_wastage_grid.php.
+// Usage: node scripts/tests/stock_wastage_grid_js.mjs <page.html> <changes.json>
+// Reads #wsGridData from the rendered Wastage page, boots the grid file with a stand-in grid that reports the given
+// changes and a stand-in form (the page's own "Add row" fields), presses "Save wastage", confirms the review list and
+// prints what the form would post: {"review":[...],"blockedFirst":bool,"sent":bool,"post":{ingredient_id,quantity,reason}}.
+// Also checks: Grid -> List writes the same lines into the typed rows; List -> Grid takes them back unchanged.
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { dirname, join } from 'node:path';
+import vm from 'node:vm';
+
+const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+const html = readFileSync(process.argv[2], 'utf8');
+const changes = JSON.parse(readFileSync(process.argv[3], 'utf8'));
+const m = /<script type="application\/json" id="wsGridData">([\s\S]*?)<\/script>/.exec(html);
+if (!m) { console.log(JSON.stringify({ error: 'no wsGridData' })); process.exit(0); }
+const data = JSON.parse(m[1]);
+const ingIds = new Set(data.rows.map((r) => String(r.id)));
+
+// A field that keeps only values it offers (a <select>) or anything (an <input>).
+const field = (name, allowed) => {
+    let v = '';
+    return { name, get value() { return v; }, set value(x) { x = String(x); if (!allowed || allowed(x)) v = x; } };
+};
+const rowsEl = {
+    children: [],
+    get firstChild() { return this.children[0] || null; },
+    get lastElementChild() { return this.children[this.children.length - 1] || null; },
+    removeChild(c) { this.children.splice(this.children.indexOf(c), 1); },
+    querySelectorAll(sel) { return sel === '.form-row' ? this.children.slice() : []; }
+};
+function addRow() {
+    const f = {
+        'select[name="ingredient_id[]"]': field('ingredient_id[]', (x) => x === '' || ingIds.has(x)),
+        'input[name="quantity[]"]': field('quantity[]'),
+        'select[name="reason[]"]': field('reason[]', (x) => data.reasons.includes(x))
+    };
+    f['select[name="reason[]"]'].value = data.reasons[0];
+    rowsEl.children.push({ querySelector: (s) => f[s] || null, f });
+}
+const posted = () => {
+    const out = { ingredient_id: [], quantity: [], reason: [] };
+    rowsEl.children.forEach((r) => {
+        out.ingredient_id.push(r.f['select[name="ingredient_id[]"]'].value);
+        out.quantity.push(r.f['input[name="quantity[]"]'].value);
+        out.reason.push(r.f['select[name="reason[]"]'].value);
+    });
+    return out;
+};
+
+const stub = (extra) => Object.assign({ hidden: true, isConnected: true, textContent: '', appendChild() {}, setAttribute() {}, removeAttribute() {} }, extra || {});
+const clicks = [];
+const form = stub({ addEventListener: (t, f) => { if (t === 'click') clicks.push(f); }, removeEventListener() {} });
+const els = { wsGridHost: stub(), wsViewBar: stub(), wsGridNote: stub(), wastageForm: form, rows: rowsEl, wsGridData: stub({ textContent: m[1] }) };
+let current = changes.slice();
+const grid = { toolbar: stub(), getChanges: () => current.slice(), commit: () => true, clearChanges() { current = []; }, destroy() {},
+    setRows(rows) { grid.lastRows = rows; } };
+let sw = null;
+const reviews = [];
+const timers = [];
+const window = {
+    RhSheetGrid: { create: (h, o) => { grid.lastRows = o.rows; return grid; }, viewSwitch: (k, cb) => { sw = cb; return { el: stub({ querySelector: () => null }), destroy() {} }; } },
+    RhSheetReview: { open: (o) => reviews.push(o) },
+    addRow,
+    addEventListener() {},
+    console
+};
+const document = {
+    readyState: 'complete',
+    getElementById: (id) => els[id] || null,
+    addEventListener() {}, removeEventListener() {},
+    createElement: () => stub()
+};
+vm.runInNewContext(readFileSync(join(root, 'admin/js/stock-wastage-grid.js'), 'utf8'), { window, document, console, JSON, Number, Object, String, Math, isFinite, Array,
+    setTimeout: (f) => timers.push(f), Error });
+addRow(); // the page starts with one empty row
+sw.onGrid();
+
+let sent = false;
+const btn = { isConnected: true, closest: (s) => (s === '#wastageSaveBtn' ? btn : null) };
+const press = () => {
+    const ev = { target: btn, prevented: false, preventDefault() { this.prevented = true; }, stopPropagation() {} };
+    clicks.forEach((f) => f(ev));
+    return ev;
+};
+btn.click = () => { if (!press().prevented) sent = true; };
+const first = press();
+const review = reviews.length ? reviews[0].changes : [];
+if (reviews.length) reviews[0].onConfirm();
+while (timers.length) timers.shift()();
+const post = posted();
+
+// Grid -> List writes the lines as typed rows; List -> Grid takes them back (no change marks, same amounts).
+const sentAgain = sent;
+current = changes.slice();
+sw.onList();
+const listRows = posted();
+sw.onGrid();
+const back = {};
+(grid.lastRows || []).forEach((r) => { if (r.cells.q !== null) back[r.id] = { q: r.cells.q, reason: r.cells.reason }; });
+
+console.log(JSON.stringify({ blockedFirst: first.prevented, review, sent: sentAgain, post, listRows, back }));

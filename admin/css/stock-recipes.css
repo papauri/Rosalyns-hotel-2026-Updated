@@ -403,3 +403,13 @@
         grid-template-rows: auto auto;
     }
 }
+
+/* Recipes sheet view (SHEET_VIEW_PLAN S8): Grid view / List view switch; in Grid view the dish list and editor are hidden. */
+.rg-viewbar { display: flex; justify-content: flex-end; align-items: center; flex-wrap: wrap; gap: 10px; margin: 0 0 12px; }
+.rg-viewbar[hidden], .rg-grid-host[hidden], .rg-grid-note[hidden] { display: none; }
+.rg-grid-note, .rg-grid-hint { font-size: 13px; color: #5f6b7a; }
+.rg-grid-host { margin: 0 0 14px; }
+.stock-recipes-page[data-rg-grid] .recipe-layout { display: none; }
+@media (pointer: coarse) {
+    .rg-viewbar button { min-height: 44px; }
+}

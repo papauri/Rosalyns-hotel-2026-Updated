@@ -202,7 +202,7 @@ $topWastedItems = [];
 
 if (!$error || strpos($error, 'not yet') === false) {
     try {
-        $ingredients = $pdo->query("SELECT id, name, unit, cost_per_unit FROM stock_ingredients WHERE is_archived = 0 ORDER BY name")->fetchAll(PDO::FETCH_ASSOC);
+        $ingredients = $pdo->query("SELECT id, name, unit, cost_per_unit, current_quantity FROM stock_ingredients WHERE is_archived = 0 ORDER BY name")->fetchAll(PDO::FETCH_ASSOC);
 
         $entries = $pdo->query("
             SELECT w.*, i.name AS ingredient_name, i.unit, u.full_name AS recorded_by_name
@@ -245,6 +245,19 @@ $wastageMonthDeltaPct = $totalLastMonth > 0
     : null;
 
 $csrf_token = generateCsrfToken();
+
+/* Sheet view (SHEET_VIEW_PLAN S7, owner FEATURE 2026-11-26): one grid row per stock item for js/stock-wastage-grid.js. The
+ * grid only fills the form below (one line per item with an amount); the form posts to the save above as it always has
+ * (same checks, one transaction). "In stock" is shown, never changed here. */
+$wsGridData = null;
+if (!$error && $ingredients) {
+    $wsGridData = [
+        'rows' => array_map(static fn($i) => ['id' => (int)$i['id'], 'name' => (string)$i['name'], 'unit' => (string)$i['unit'],
+            'on_hand' => round((float)($i['current_quantity'] ?? 0), 3)], $ingredients),
+        'reasons' => ['Spoiled', 'Breakage', 'Over-prepared', 'Customer return', 'Trim/peel waste', 'Burnt', 'Spilled', 'Other'],
+        'readOnly' => function_exists('rh_view_only_reason') && rh_view_only_reason() !== ''
+    ];
+}
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -257,6 +270,7 @@ $csrf_token = generateCsrfToken();
     <link rel="stylesheet" href="css/admin-styles.css?v=<?php echo @filemtime(__DIR__ . '/css/admin-styles.css'); ?>">
     <link rel="stylesheet" href="css/admin-components.css?v=<?php echo @filemtime(__DIR__ . '/css/admin-components.css'); ?>">
     <link rel="stylesheet" href="css/stock-wastage.css?v=<?php echo @filemtime(__DIR__ . '/css/stock-wastage.css'); ?>">
+    <?php if ($wsGridData): ?><link rel="stylesheet" href="css/sheet-grid.css?v=<?php echo @filemtime(__DIR__ . '/css/sheet-grid.css'); ?>"><?php endif; ?>
 </head>
 
 <body>
@@ -386,7 +400,12 @@ $csrf_token = generateCsrfToken();
 
         <div class="wastage-card wastage-entry-card" id="wastage-entry-section">
             <h3 class="wastage-section-title">Record wastage</h3>
-            <form method="POST" class="wastage-entry-form">
+            <?php if ($wsGridData): ?>
+            <div class="ws-viewbar" id="wsViewBar" hidden><span class="ws-grid-note" id="wsGridNote" role="status" hidden></span></div>
+            <div class="ws-grid-host" id="wsGridHost" hidden></div>
+            <script type="application/json" id="wsGridData"><?php echo json_encode($wsGridData, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE); ?></script>
+            <?php endif; ?>
+            <form method="POST" class="wastage-entry-form" id="wastageForm">
                 <input type="hidden" name="csrf_token" value="<?php echo $csrf_token; ?>">
                 <div class="wastage-date-field">
                     <label for="wastage-recorded-date">Date</label>
@@ -395,7 +414,7 @@ $csrf_token = generateCsrfToken();
                 <div id="rows"></div>
                 <div class="wastage-form-actions">
                     <button type="button" class="btn-secondary" onclick="addRow()"><i class="fas fa-plus"></i> Add row</button>
-                    <button type="submit" class="btn-primary"><i class="fas fa-save"></i> Save wastage</button>
+                    <button type="submit" class="btn-primary" id="wastageSaveBtn"><i class="fas fa-save"></i> Save wastage</button>
                 </div>
             </form>
         </div>
@@ -540,6 +559,11 @@ $csrf_token = generateCsrfToken();
         window.closeStockWastageInsight = closeStockWastageInsight;
         addRow();
     </script>
+    <?php if ($wsGridData): ?>
+    <script src="js/sheet-grid.js?v=<?php echo @filemtime(__DIR__ . '/js/sheet-grid.js'); ?>"></script>
+    <script src="js/sheet-review.js?v=<?php echo @filemtime(__DIR__ . '/js/sheet-review.js'); ?>"></script>
+    <script src="js/stock-wastage-grid.js?v=<?php echo @filemtime(__DIR__ . '/js/stock-wastage-grid.js'); ?>"></script>
+    <?php endif; ?>
 </body>
 
 </html>

@@ -255,3 +255,19 @@
         right: 0.22rem;
     }
 }
+
+/* Sheet view (SHEET_VIEW_PLAN S7): Grid view / List view switch and the grid. In Grid view the typed rows and "Add row"
+   are hidden; the date and "Save wastage" stay, and the grid's lines go into the form when it is saved. */
+.ws-viewbar { display: flex; justify-content: flex-end; align-items: center; flex-wrap: wrap; gap: 10px; margin: 0 0 12px; }
+.ws-viewbar[hidden], .ws-grid-host[hidden], .ws-grid-note[hidden] { display: none; }
+.ws-grid-note, .ws-grid-hint { font-size: 13px; color: #5f6b7a; }
+.ws-grid-host { margin: 0 0 14px; }
+.wastage-entry-form[data-ws-grid] #rows,
+.wastage-entry-form[data-ws-grid] .wastage-form-actions .btn-secondary { display: none; }
+
+@media (pointer: coarse) {
+    .wastage-entry-form input,
+    .wastage-entry-form select,
+    .wastage-entry-form button,
+    .ws-viewbar button { min-height: 44px; }
+}
