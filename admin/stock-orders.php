@@ -15,6 +15,7 @@ require_once __DIR__ . '/includes/pos-order-close.php';
 require_once __DIR__ . '/../includes/printing.php';
 require_once __DIR__ . '/includes/bulk-actions.php';
 require_once __DIR__ . '/../includes/station-hours.php';
+require_once __DIR__ . '/includes/log-pager.php'; // shared pager: rows per page 10 / 25 / 50 / All
 
 $user = [
     'id' => $_SESSION['admin_user_id'],
@@ -351,16 +352,37 @@ function reconcileRestaurantOrder(PDO $pdo, int $orderId, array $user): array
 }
 
 // AJAX: order items viewer (used by the Items modal on this page)
+/* Always answers JSON: anything printed before this point is dropped, a database error is a JSON error, and an item
+ * name or note that is not valid UTF-8 (pasted or imported text) is shown with a replacement mark instead of making
+ * json_encode() return false, which used to send an empty reply the popup could not read. */
 if (!$error && !empty($_GET['ajax']) && $_GET['ajax'] === 'order_items') {
-    $oid = (int)($_GET['id'] ?? 0);
-    header('Content-Type: application/json; charset=utf-8');
-    if ($oid > 0) {
-        $stmt = $pdo->prepare("SELECT item_name, menu_type, quantity, unit_price, line_total, kds_status, station, notes FROM stock_order_items WHERE order_id = ? ORDER BY id");
-        $stmt->execute([$oid]);
-        echo json_encode($stmt->fetchAll(PDO::FETCH_ASSOC));
-    } else {
-        echo '[]';
+    while (ob_get_level() > 0) {
+        ob_end_clean();
     }
+    header('Content-Type: application/json; charset=utf-8');
+    header('Cache-Control: no-store');
+    $oid = (int)($_GET['id'] ?? 0);
+    $soItemsOut = [];
+    if ($oid > 0) {
+        try {
+            $stmt = $pdo->prepare("SELECT item_name, menu_type, quantity, unit_price, line_total, kds_status, station, notes FROM stock_order_items WHERE order_id = ? ORDER BY id");
+            $stmt->execute([$oid]);
+            $soItemsOut = $stmt->fetchAll(PDO::FETCH_ASSOC);
+        } catch (Throwable $e) {
+            error_log('stock-orders order_items #' . $oid . ': ' . $e->getMessage());
+            http_response_code(500);
+            echo json_encode(['error' => 'The items could not be read. Try again; if it keeps happening, tell the system administrator.']);
+            exit;
+        }
+    }
+    $soItemsJson = json_encode($soItemsOut, JSON_INVALID_UTF8_SUBSTITUTE);
+    if ($soItemsJson === false) {
+        error_log('stock-orders order_items #' . $oid . ' json: ' . json_last_error_msg());
+        http_response_code(500);
+        echo json_encode(['error' => 'The items could not be shown.']);
+        exit;
+    }
+    echo $soItemsJson;
     exit;
 }
 
@@ -1370,55 +1392,90 @@ $soReviewHref = 'stock-orders.php?' . http_build_query(array_merge(
 
         <!-- Today's shift bar (anti-cheat: visible totals = manager can reconcile drawer).
              Each card is a clickable filter that scopes the orders list below. -->
+        <?php
+        /* Every card here is label + "?" + value + at most one short line. The long explanations (and the extra
+           figures) live in that card's "?" tip, so cards keep one height and no figure wraps. */
+        $soMoney = static function ($v) use ($currency_symbol): string {
+            return $currency_symbol . ' ' . number_format((float)$v, 2);
+        };
+        $soTipAttr = static function (string $t): string {
+            return htmlspecialchars($t, ENT_QUOTES, 'UTF-8');
+        };
+        $soYdayOrders = (int)($yesterday['orders_yesterday'] ?? 0);
+        $soYdayRev    = (float)($yesterday['revenue_yesterday'] ?? 0);
+
+        $soTipGross = "Money from orders paid in today's trading window plus orders charged to a guest's room, before refunds and voids come off. Uses the same figures as the till end-of-shift report. Tap to open the accounting dashboard.";
+        if ((int)($shift['room_charge_n'] ?? 0) > 0) {
+            $soTipGross .= ' Includes charged to room: ' . (int)$shift['room_charge_n'] . ' order(s), ' . $soMoney($shift['room_charge_amt'] ?? 0) . ' (on guest bills, not in a drawer).';
+        }
+        if ((float)($shift['refund_amount'] ?? 0) > 0.004) {
+            $soTipGross .= ' Refunds paid out: ' . $soMoney($shift['refund_amount']) . '. Net: ' . $soMoney((float)($shift['revenue_today'] ?? 0) - (float)$shift['refund_amount']) . '.';
+        }
+        if ((int)($shift['earlier_tabs_n'] ?? 0) > 0) {
+            $soTipGross .= ' Settled from earlier tabs: ' . (int)$shift['earlier_tabs_n'] . ' order(s), ' . $soMoney($shift['earlier_tabs_amt'] ?? 0) . '.';
+        }
+
+        /* The drawer figures the old detail popups showed: payouts, what should be left after them, and the share of till sales. */
+        $soTillRev = (float)($shift['till_revenue_today'] ?? 0);
+        $soPayoutLine = static function (string $amtKey, string $refundKey) use ($shift, $soMoney, $soTillRev): string {
+            $amt = (float)($shift[$amtKey] ?? 0);
+            $out = (float)($shift[$refundKey] ?? 0);
+            return ' Refund and void payouts: ' . $soMoney($out) . '. Expected after payouts: ' . $soMoney($amt - $out) . '.'
+                . ' Share of till sales: ' . ($soTillRev > 0 ? number_format($amt / $soTillRev * 100, 1) : '0.0') . '%.';
+        };
+        $soTipCash = "Cash taken for orders paid in today's trading window, cash tips included (tips paid another way are on that method's card). Tap to list them: each order shows its cash part and any cash tip, which together make this figure. Refund and void payouts are not taken off here." . $soPayoutLine('cash_today', 'refund_cash') . ' All tips today, every method: ' . $soMoney($shift['tips_today'] ?? 0) . '.';
+        [$r86n, $r86a] = rh_so_ref86_for_tender($soRef86Rows ?? [], 'cash');
+        if (rh_so_has_amount($r86a)) {
+            $soTipCash .= " Includes 86'd items paid then refunded: " . $soMoney($r86a) . '.';
+        }
+        $soTipMobile = "Mobile money taken for orders paid in today's trading window, tips included. Tap to list them: each order shows its mobile-money part and any tip, which together make this figure. Refund and void payouts are not taken off here." . $soPayoutLine('mobile_today', 'refund_mobile');
+        [$r86n, $r86a] = rh_so_ref86_for_tender($soRef86Rows ?? [], 'mobile_money');
+        if (rh_so_has_amount($r86a)) {
+            $soTipMobile .= " Includes 86'd items paid then refunded: " . $soMoney($r86a) . '.';
+        }
+        $soTipCard = "Card payments taken for orders paid in today's trading window, tips included. Tap to list them: each order shows its card part and any tip, which together make this figure. Refund and void payouts are not taken off here." . $soPayoutLine('card_today', 'refund_card');
+        [$r86n, $r86a] = rh_so_ref86_for_tender($soRef86Rows ?? [], 'card');
+        if (rh_so_has_amount($r86a)) {
+            $soTipCard .= " Includes 86'd items paid then refunded: " . $soMoney($r86a) . '.';
+        }
+        ?>
         <div class="shift-bar">
             <a class="shift-card<?php echo ($filterDate === 'today' && !$filterMethod && !$filterOrderType && $filterHour === '' && !$filterStatus && $filterHealth !== 'review' && !$filterKitchenStatus && !$filterFolio) ? ' active' : ''; ?>" href="stock-orders.php?date=today" title="Show today's orders">
                 <div class="lbl">Orders Today <i class="help" aria-label="About orders today" data-tip="Orders started in today&#x27;s trading window, including any since cancelled or voided. Tap to list them.">?</i></div>
                 <div class="val"><?php echo (int)($shift['orders_today'] ?? 0); ?></div>
+                <div class="shift-card__sub">Yesterday: <?php echo $soYdayOrders; ?></div>
             </a>
             <a class="shift-card" href="accounting-dashboard.php" title="Open accounting dashboard">
-                <div class="lbl">Gross Sales Today <i class="help" aria-label="About gross sales today" data-tip="Money from orders paid in today&#x27;s trading window plus orders charged to a guest&#x27;s room, before refunds and voids come off. Uses the same figures as the till end-of-shift report.">?</i></div>
-                <div class="val"><?php echo $currency_symbol . ' ' . number_format((float)($shift['revenue_today'] ?? 0), 2); ?></div>
-                <div class="shift-card__sub">By payment time, before refunds and voids</div>
-                <?php if ((int)($shift['room_charge_n'] ?? 0) > 0): ?>
-                    <div class="shift-card__sub">Incl. charged to room: <?php echo (int)$shift['room_charge_n']; ?> &middot; <?php echo $currency_symbol . ' ' . number_format((float)$shift['room_charge_amt'], 2); ?> (on guest bills, not in a drawer)</div>
-                <?php endif; ?>
-                <?php if ((float)($shift['refund_amount'] ?? 0) > 0.004): ?>
-                    <div class="shift-card__sub">Refunds paid out: <?php echo $currency_symbol . ' ' . number_format((float)$shift['refund_amount'], 2); ?> &middot; Net: <?php echo $currency_symbol . ' ' . number_format((float)($shift['revenue_today'] ?? 0) - (float)$shift['refund_amount'], 2); ?></div>
-                <?php endif; ?>
-                <?php if ((int)($shift['earlier_tabs_n'] ?? 0) > 0): ?>
-                    <div class="shift-card__sub">Settled from earlier tabs: <?php echo (int)$shift['earlier_tabs_n']; ?> &middot; <?php echo $currency_symbol . ' ' . number_format((float)$shift['earlier_tabs_amt'], 2); ?></div>
-                <?php endif; ?>
+                <div class="lbl">Gross Sales Today <i class="help" aria-label="About gross sales today" data-tip="<?php echo $soTipAttr($soTipGross); ?>">?</i></div>
+                <div class="val"><?php echo $soMoney($shift['revenue_today'] ?? 0); ?></div>
+                <div class="shift-card__sub">Yesterday: <?php echo $soMoney($soYdayRev); ?></div>
             </a>
-            <a class="shift-card<?php echo ($filterMethod === 'cash') ? ' active' : ''; ?>" href="stock-orders.php?date=today&payment_method=cash" title="Today's cash taken (sales settled today, cash tips included). Refund/void payouts are shown in the detail view.">
-                <div class="lbl">Cash <i class="help" aria-label="About cash" data-tip="Cash taken for orders paid in today&#x27;s trading window, cash tips included (tips paid another way are on that method&#x27;s card). Tap to list them: each order shows its cash part and any cash tip, which together make this figure. Refund and void payouts are not taken off here.">?</i></div>
-                <div class="val"><?php echo $currency_symbol . ' ' . number_format((float)($shift['cash_today'] ?? 0), 2); ?></div>
-                <div class="shift-card__sub">By payment time</div>
-                <div class="shift-card__sub">Incl. cash tips only &middot; all tips today, every method: <?php echo $currency_symbol . ' ' . number_format((float)($shift['tips_today'] ?? 0), 2); ?></div>
-                <?php [$r86n, $r86a] = rh_so_ref86_for_tender($soRef86Rows ?? [], 'cash'); if (rh_so_has_amount($r86a)): ?><div class="shift-card__sub">Includes 86'd items paid then refunded: <?php echo $currency_symbol . ' ' . number_format($r86a, 2); ?></div><?php endif; ?>
+            <a class="shift-card<?php echo ($filterMethod === 'cash') ? ' active' : ''; ?>" href="stock-orders.php?date=today&payment_method=cash" title="List today's cash orders">
+                <div class="lbl">Cash <i class="help" aria-label="About cash" data-tip="<?php echo $soTipAttr($soTipCash); ?>">?</i></div>
+                <div class="val"><?php echo $soMoney($shift['cash_today'] ?? 0); ?></div>
+                <div class="shift-card__sub">By payment time, incl. cash tips</div>
             </a>
-            <a class="shift-card<?php echo ($filterMethod === 'mobile_money') ? ' active' : ''; ?>" href="stock-orders.php?date=today&payment_method=mobile_money" title="Today's mobile-money orders">
-                <div class="lbl">Mobile Money <i class="help" aria-label="About mobile money" data-tip="Mobile money taken for orders paid in today&#x27;s trading window, tips included. Tap to list them: each order shows its mobile-money part and any tip, which together make this figure. Refund and void payouts are not taken off here.">?</i></div>
-                <div class="val"><?php echo $currency_symbol . ' ' . number_format((float)($shift['mobile_today'] ?? 0), 2); ?></div>
-                <div class="shift-card__sub">By payment time &middot; incl. tips</div>
-                <?php [$r86n, $r86a] = rh_so_ref86_for_tender($soRef86Rows ?? [], 'mobile_money'); if (rh_so_has_amount($r86a)): ?><div class="shift-card__sub">Includes 86'd items paid then refunded: <?php echo $currency_symbol . ' ' . number_format($r86a, 2); ?></div><?php endif; ?>
+            <a class="shift-card<?php echo ($filterMethod === 'mobile_money') ? ' active' : ''; ?>" href="stock-orders.php?date=today&payment_method=mobile_money" title="List today's mobile-money orders">
+                <div class="lbl">Mobile Money <i class="help" aria-label="About mobile money" data-tip="<?php echo $soTipAttr($soTipMobile); ?>">?</i></div>
+                <div class="val"><?php echo $soMoney($shift['mobile_today'] ?? 0); ?></div>
+                <div class="shift-card__sub">By payment time, incl. tips</div>
             </a>
-            <a class="shift-card<?php echo ($filterMethod === 'card') ? ' active' : ''; ?>" href="stock-orders.php?date=today&payment_method=card" title="Today's card orders">
-                <div class="lbl">Card <i class="help" aria-label="About card" data-tip="Card payments taken for orders paid in today&#x27;s trading window, tips included. Tap to list them: each order shows its card part and any tip, which together make this figure. Refund and void payouts are not taken off here.">?</i></div>
-                <div class="val"><?php echo $currency_symbol . ' ' . number_format((float)($shift['card_today'] ?? 0), 2); ?></div>
-                <div class="shift-card__sub">By payment time &middot; incl. tips</div>
-                <?php [$r86n, $r86a] = rh_so_ref86_for_tender($soRef86Rows ?? [], 'card'); if (rh_so_has_amount($r86a)): ?><div class="shift-card__sub">Includes 86'd items paid then refunded: <?php echo $currency_symbol . ' ' . number_format($r86a, 2); ?></div><?php endif; ?>
+            <a class="shift-card<?php echo ($filterMethod === 'card') ? ' active' : ''; ?>" href="stock-orders.php?date=today&payment_method=card" title="List today's card orders">
+                <div class="lbl">Card <i class="help" aria-label="About card" data-tip="<?php echo $soTipAttr($soTipCard); ?>">?</i></div>
+                <div class="val"><?php echo $soMoney($shift['card_today'] ?? 0); ?></div>
+                <div class="shift-card__sub">By payment time, incl. tips</div>
             </a>
-            <a class="shift-card<?php echo ((int)($shift['void_count_today'] ?? 0) > 0) ? ' warn' : ''; ?><?php echo ($filterStatus === 'voided') ? ' active' : ''; ?>" href="stock-orders.php?date=today&status=voided" title="Today's voided orders">
+            <a class="shift-card<?php echo ((int)($shift['void_count_today'] ?? 0) > 0) ? ' warn' : ''; ?><?php echo ($filterStatus === 'voided') ? ' active' : ''; ?>" href="stock-orders.php?date=today&status=voided" title="List today's voided orders">
                 <div class="lbl">Voids <i class="help" aria-label="About voids" data-tip="Orders voided in today&#x27;s trading window, paid or not: how many, and what they were worth.">?</i></div>
-                <div class="val"><?php echo (int)($shift['void_count_today'] ?? 0); ?> · <?php echo $currency_symbol . ' ' . number_format((float)($shift['voided_today'] ?? 0), 2); ?></div>
+                <div class="val"><?php echo (int)($shift['void_count_today'] ?? 0); ?> &middot; <?php echo $soMoney($shift['voided_today'] ?? 0); ?></div>
             </a>
-            <a class="shift-card<?php echo ((int)$healthSummary['unbalanced'] > 0) ? ' warn' : ''; ?><?php echo ($filterHealth === 'review') ? ' active' : ''; ?>" href="<?php echo htmlspecialchars($soReviewHref, ENT_QUOTES, 'UTF-8'); ?>" title="Orders that need manager review">
+            <a class="shift-card<?php echo ((int)$healthSummary['unbalanced'] > 0) ? ' warn' : ''; ?><?php echo ($filterHealth === 'review') ? ' active' : ''; ?>" href="<?php echo htmlspecialchars($soReviewHref, ENT_QUOTES, 'UTF-8'); ?>" title="List orders that need manager review">
                 <div class="lbl">Needs Review <i class="help" aria-label="About orders needing review" data-tip="Orders in the list below whose items, payments or room charges do not agree with each other. Tap to see them.">?</i></div>
                 <div class="val"><?php echo (int)$healthSummary['unbalanced']; ?></div>
             </a>
-            <a href="stock-count.php" class="shift-card" style="background:#fff7e6; border-color:#ffc107;" title="Run end-of-shift stock count">
-                <div class="lbl"><i class="fas fa-clipboard-check"></i> End-of-Shift</div>
-                <div class="val" style="font-size:14px;">Run Count &rarr;</div>
+            <a href="stock-count.php" class="shift-card" title="Run the end-of-shift stock count">
+                <div class="lbl">End of Shift <i class="help" aria-label="About end of shift" data-tip="Opens the stock count to run at the end of the shift.">?</i></div>
+                <div class="val">Run Count &rarr;</div>
             </a>
         </div>
 
@@ -1492,15 +1549,7 @@ $soReviewHref = 'stock-orders.php?' . http_build_query(array_merge(
         <section aria-label="Stock orders operational insights" id="ops-insights">
 
             <?php
-            // Pre-compute deltas and helpers before rendering
-            $revToday  = (float)($shift['revenue_today'] ?? 0);
-            $revYday   = (float)($yesterday['revenue_yesterday'] ?? 0);
-            $revDelta  = $revYday > 0 ? round((($revToday - $revYday) / $revYday) * 100, 1) : null;
-
-            $ordToday  = (int)($shift['orders_today'] ?? 0);
-            $ordYday   = (int)($yesterday['orders_yesterday'] ?? 0);
-            $ordDelta  = $ordYday > 0 ? round((($ordToday - $ordYday) / $ordYday) * 100, 1) : null;
-
+            // Helpers for the panels below. The sales, cash, mobile money, card and void figures live in the cards at the top.
             $totalChannelRevenue = array_sum(array_column($orderTypeSplit, 'revenue')) ?: 1;
             $totalPaymentRevenue = (float)($shift['till_revenue_today'] ?? 0) ?: 1; // the payment mix is till tenders only
 
@@ -1516,161 +1565,62 @@ $soReviewHref = 'stock-orders.php?' . http_build_query(array_merge(
             // $voidReasonsToday is only the top-5 reason breakdown.
             $totalVoidedToday = (int)($shift['void_count_today'] ?? 0);
             $totalVoidedAmt   = (float)($shift['voided_today'] ?? 0);
-
-            function insightsDelta(?float $delta): string
-            {
-                if ($delta === null) return '<span style="font-size:11px;color:#aaa;">No prior data</span>';
-                $color = $delta >= 0 ? '#155724' : '#721c24';
-                $arrow = $delta >= 0 ? '▲' : '▼';
-                return '<span style="font-size:11px;color:' . $color . ';font-weight:600;">'
-                    . $arrow . ' ' . abs($delta) . '% vs yesterday</span>';
-            }
             ?>
 
             <!-- ── Insights header ─────────────────────────────────── -->
-            <div style="display:flex;align-items:center;gap:12px;margin:8px 0 16px;flex-wrap:wrap;">
-                <h3 style="margin:0;flex:1;">Operational Insights</h3>
+            <div class="so-head-row">
+                <h3>Operational Insights</h3>
                 <span id="insight-refresh-timer" style="display:none;"></span>
-                <button onclick="window.location.href=window.location.href.split('#')[0]+'#ops-insights'"
-                    style="background:#7E684B;color:#fff;border:none;padding:6px 14px;border-radius:6px;font-size:13px;cursor:pointer;display:flex;align-items:center;gap:6px;"
-                    title="Refresh page and return to insights">
+                <button type="button" class="mini-action" onclick="window.location.href=window.location.href.split('#')[0]+'#ops-insights'" title="Refresh page and return to insights">
                     <i class="fas fa-rotate-right"></i> Refresh
                 </button>
             </div>
 
-            <!-- ── KPI Row with yesterday deltas ──────────────────── -->
-            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));gap:10px;margin-bottom:16px;">
+            <!-- ── Insight cards (the sales and payment figures are in the top cards) ── -->
+            <div class="so-kpi-row">
 
                 <div class="shift-card shift-card--interactive js-stock-orders-insight-trigger"
-                    style="flex-direction:column;align-items:flex-start;"
-                    role="button"
-                    tabindex="0"
-                    data-insight-key="revenue-today"
-                    data-insight-title="Revenue Today Breakdown"
-                    aria-label="Open revenue today breakdown">
-                    <div class="lbl">Gross Sales Today <i class="help" aria-label="About gross sales today" data-tip="Money from orders paid in today&#x27;s trading window, before refunds and voids. The arrow compares with all of yesterday&#x27;s trading window, counted the same way.">?</i></div>
-                    <div class="val" style="font-size:22px;"><?php echo $currency_symbol . ' ' . number_format($revToday, 2); ?></div>
-                    <?php echo insightsDelta($revDelta); ?>
-                    <div style="font-size:11px;color:#6c757d;margin-top:3px;">Yesterday: <?php echo $currency_symbol . ' ' . number_format($revYday, 2); ?></div>
-                    <div class="shift-card__hint"><i class="fas fa-table-list"></i> Open detail</div>
-                </div>
-
-                <div class="shift-card shift-card--interactive js-stock-orders-insight-trigger"
-                    style="flex-direction:column;align-items:flex-start;"
-                    role="button"
-                    tabindex="0"
-                    data-insight-key="orders-today"
-                    data-insight-title="Orders Today Throughput"
-                    aria-label="Open orders today throughput">
-                    <div class="lbl">Orders Today <i class="help" aria-label="About orders today" data-tip="Orders started in today&#x27;s trading window, including any since cancelled or voided. The arrow compares with all of yesterday&#x27;s trading window, counted the same way.">?</i></div>
-                    <div class="val" style="font-size:22px;"><?php echo $ordToday; ?></div>
-                    <?php echo insightsDelta($ordDelta); ?>
-                    <div style="font-size:11px;color:#6c757d;margin-top:3px;">Yesterday: <?php echo $ordYday; ?></div>
-                    <div class="shift-card__hint"><i class="fas fa-table-list"></i> Open detail</div>
-                </div>
-
-                <div class="shift-card shift-card--interactive js-stock-orders-insight-trigger"
-                    style="flex-direction:column;align-items:flex-start;"
                     role="button"
                     tabindex="0"
                     data-insight-key="avg-ticket"
                     data-insight-title="Average Ticket Quality"
                     aria-label="Open average ticket quality">
                     <div class="lbl">Avg Ticket <i class="help" aria-label="About average ticket" data-tip="Gross sales today divided by the number of orders paid in today&#x27;s trading window.">?</i></div>
-                    <div class="val" style="font-size:22px;"><?php echo $currency_symbol . ' ' . number_format((float)($operationsSnapshot['avg_ticket_today'] ?? 0), 2); ?></div>
-                    <div style="font-size:11px;color:#6c757d;margin-top:3px;">Gross, across <?php echo (int)($operationsSnapshot['settled_today'] ?? 0); ?> settled today</div>
+                    <div class="val"><?php echo $currency_symbol . ' ' . number_format((float)($operationsSnapshot['avg_ticket_today'] ?? 0), 2); ?></div>
+                    <div class="shift-card__sub">Across <?php echo (int)($operationsSnapshot['settled_today'] ?? 0); ?> settled today</div>
                     <div class="shift-card__hint"><i class="fas fa-table-list"></i> Open detail</div>
                 </div>
 
                 <div class="shift-card<?php echo ((int)($operationsSnapshot['awaiting_payment'] ?? 0) > 0) ? ' warn' : ''; ?>"
-                    style="flex-direction:column;align-items:flex-start;cursor:pointer;"
+                    style="cursor:pointer;"
                     onclick="window.location.href='stock-orders.php?status=placed'"
                     role="link" tabindex="0"
                     title="View all open orders">
                     <div class="lbl">Live Open Orders <i class="help" aria-label="About live open orders" data-tip="Orders still open (not yet paid or closed), from any day. Walk-in and room-service counts are shown underneath.">?</i></div>
-                    <div class="val" style="font-size:22px;"><?php echo (int)($operationsSnapshot['open_orders'] ?? 0); ?></div>
-                    <div style="font-size:11px;color:#6c757d;margin-top:3px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                    <div class="val"><?php echo (int)($operationsSnapshot['open_orders'] ?? 0); ?></div>
+                    <div class="so-sub-row">
                         <a href="stock-orders.php?status=placed&order_type=non_room_service"
-                            style="color:inherit;text-decoration:none;white-space:nowrap;"
                             title="View walk-in / dine-in orders"
                             onclick="event.stopPropagation();">
-                            <i class="fas <?php echo isRestaurantEnabled() ? 'fa-utensils' : 'fa-receipt'; ?>" style="font-size:9px;"></i>
+                            <i class="fas <?php echo isRestaurantEnabled() ? 'fa-utensils' : 'fa-receipt'; ?>"></i>
                             Walk-in: <strong><?php echo (int)($operationsSnapshot['open_walk_in'] ?? 0); ?></strong>
                         </a>
-                        <span style="color:#ced4da;">&middot;</span>
+                        <span>&middot;</span>
                         <a href="stock-orders.php?status=placed&order_type=room_service"
-                            style="color:inherit;text-decoration:none;white-space:nowrap;"
                             title="View room service orders"
                             onclick="event.stopPropagation();">
-                            <i class="fas fa-bed" style="font-size:9px;"></i>
+                            <i class="fas fa-bed"></i>
                             Room svc: <strong><?php echo (int)($operationsSnapshot['open_room_service'] ?? 0); ?></strong>
                         </a>
                     </div>
-                    <div style="font-size:10px;color:#adb5bd;margin-top:2px;">
+                    <div class="shift-card__sub">
                         <?php echo (int)($operationsSnapshot['active_tables'] ?? 0); ?> tables &middot;
                         <?php echo (int)($operationsSnapshot['active_rooms'] ?? 0); ?> rooms occupied
                     </div>
                 </div>
 
-                <div class="shift-card shift-card--interactive js-stock-orders-insight-trigger"
-                    style="flex-direction:column;align-items:flex-start;"
-                    role="button"
-                    tabindex="0"
-                    data-insight-key="cash-collected"
-                    data-insight-title="Cash Collection Summary"
-                    aria-label="Open cash collection summary">
-                    <div class="lbl">Cash Taken (incl. tips) <i class="help" aria-label="About cash taken" data-tip="Cash taken for orders paid in today&#x27;s trading window, cash tips included (tips paid another way are on that method&#x27;s card). It is not the drawer count: refund and void payouts are not taken off and the opening float is not added. Each cashier&#x27;s drawer total is on their shift close.">?</i></div>
-                    <div class="val" style="font-size:22px;"><?php echo $currency_symbol . ' ' . number_format((float)($shift['cash_today'] ?? 0), 2); ?></div>
-                    <div style="font-size:11px;color:#6c757d;margin-top:3px;">By payment time, before payouts</div>
-                    <div class="shift-card__hint"><i class="fas fa-table-list"></i> Open detail</div>
-                </div>
-
-                <div class="shift-card shift-card--interactive js-stock-orders-insight-trigger"
-                    style="flex-direction:column;align-items:flex-start;"
-                    role="button"
-                    tabindex="0"
-                    data-insight-key="mobile-money"
-                    data-insight-title="Mobile Money Collection"
-                    aria-label="Open mobile money collection">
-                    <div class="lbl">Mobile Money <i class="help" aria-label="About mobile money" data-tip="Mobile money taken for orders paid in today&#x27;s trading window. Refund and void payouts are not taken off here.">?</i></div>
-                    <div class="val" style="font-size:22px;"><?php echo $currency_symbol . ' ' . number_format((float)($shift['mobile_today'] ?? 0), 2); ?></div>
-                    <div style="font-size:11px;color:#6c757d;margin-top:3px;">Today's mobile transactions</div>
-                    <div class="shift-card__hint"><i class="fas fa-table-list"></i> Open detail</div>
-                </div>
-
-                <div class="shift-card shift-card--interactive js-stock-orders-insight-trigger"
-                    style="flex-direction:column;align-items:flex-start;"
-                    role="button"
-                    tabindex="0"
-                    data-insight-key="card-payments"
-                    data-insight-title="Card Payments Summary"
-                    aria-label="Open card payments summary">
-                    <div class="lbl">Card Payments <i class="help" aria-label="About card payments" data-tip="Card payments taken for orders paid in today&#x27;s trading window. Refund and void payouts are not taken off here.">?</i></div>
-                    <div class="val" style="font-size:22px;"><?php echo $currency_symbol . ' ' . number_format((float)($shift['card_today'] ?? 0), 2); ?></div>
-                    <div style="font-size:11px;color:#6c757d;margin-top:3px;">Card manual + POS</div>
-                    <div class="shift-card__hint"><i class="fas fa-table-list"></i> Open detail</div>
-                </div>
-
-                <div class="shift-card shift-card--interactive js-stock-orders-insight-trigger<?php echo $totalVoidedToday > 0 ? ' warn' : ''; ?>"
-                    style="flex-direction:column;align-items:flex-start;"
-                    role="button"
-                    tabindex="0"
-                    data-insight-key="voids-today"
-                    data-insight-title="Voids Monitoring"
-                    aria-label="Open voids monitoring">
-                    <div class="lbl">Voids Today <i class="help" aria-label="About voids today" data-tip="Every order voided in today&#x27;s trading window, paid or not: how many, and what they were worth. Same figure as Voids in the bar at the top.">?</i></div>
-                    <div class="val" style="font-size:22px;"><?php echo $totalVoidedToday; ?></div>
-                    <div style="font-size:11px;color:#6c757d;margin-top:3px;">
-                        <?php echo $totalVoidedToday > 0
-                            ? $currency_symbol . ' ' . number_format($totalVoidedAmt, 2) . ' lost'
-                            : 'No voids — clean shift'; ?>
-                    </div>
-                    <div class="shift-card__hint"><i class="fas fa-table-list"></i> Open detail</div>
-                </div>
-
                 <?php if ($peakHour): ?>
                     <div class="shift-card shift-card--interactive js-stock-orders-insight-trigger"
-                        style="flex-direction:column;align-items:flex-start;background:#fff7e6;border-color:#ffc107;"
                         role="button"
                         tabindex="0"
                         data-insight-key="peak-hour"
@@ -1681,36 +1631,30 @@ $soReviewHref = 'stock-orders.php?' . http_build_query(array_merge(
                         $ph = (int)$peakHour['hour'];
                         $phLabel = $ph === 0 ? '12am' : ($ph < 12 ? $ph . 'am' : ($ph === 12 ? '12pm' : ($ph - 12) . 'pm'));
                         ?>
-                        <div class="val" style="font-size:22px;"><?php echo htmlspecialchars($phLabel); ?></div>
-                        <div style="font-size:11px;color:#6c757d;margin-top:3px;">
-                            <?php echo (int)$peakHour['orders_count']; ?> orders started &middot;
-                            <?php echo $currency_symbol . ' ' . number_format((float)$peakHour['revenue'], 2); ?> paid or completed
-                        </div>
+                        <div class="val"><?php echo htmlspecialchars($phLabel); ?></div>
+                        <div class="shift-card__sub"><?php echo (int)$peakHour['orders_count']; ?> orders &middot; <?php echo $currency_symbol . ' ' . number_format((float)$peakHour['revenue'], 2); ?></div>
                         <div class="shift-card__hint"><i class="fas fa-table-list"></i> Open detail</div>
                     </div>
                 <?php endif; ?>
 
                 <?php if (!empty($cashierStats)): ?>
                     <div class="shift-card shift-card--interactive js-stock-orders-insight-trigger"
-                        style="flex-direction:column;align-items:flex-start;min-width:180px;"
                         role="button"
                         tabindex="0"
                         data-insight-key="cashier-performance"
                         data-insight-title="Cashier Performance Snapshot"
                         aria-label="Open cashier performance snapshot">
-                        <div class="lbl"><i class="fas fa-user-check" style="color:#7E684B;font-size:11px;"></i> Revenue by Cashier <i class="help" aria-label="About revenue by cashier" data-tip="Money from today&#x27;s paid orders, credited to the person who took the payment. Open orders stay with whoever started them.">?</i></div>
-                        <div style="margin-top:6px;width:100%;display:flex;flex-direction:column;gap:5px;">
+                        <div class="lbl">Revenue by Cashier <i class="help" aria-label="About revenue by cashier" data-tip="Money from today&#x27;s paid orders, credited to the person who took the payment. Open orders stay with whoever started them.">?</i></div>
+                        <div class="so-cashier-list">
                             <?php foreach ($cashierStats as $cs):
                                 if ((float)($cs['revenue'] ?? 0) == 0 && (int)($cs['orders_open'] ?? 0) == 0) continue;
                             ?>
-                                <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
-                                    <span style="font-size:12px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:110px;" title="<?php echo htmlspecialchars($cs['cashier']); ?>">
-                                        <?php echo htmlspecialchars($cs['cashier']); ?>
-                                    </span>
-                                    <span style="font-size:11px;white-space:nowrap;color:#495057;">
+                                <div>
+                                    <span class="so-cashier-name" title="<?php echo htmlspecialchars($cs['cashier']); ?>"><?php echo htmlspecialchars($cs['cashier']); ?></span>
+                                    <span class="so-cashier-amt">
                                         <?php echo $currency_symbol . ' ' . number_format((float)($cs['revenue'] ?? 0), 0); ?>
                                         <?php if ((int)($cs['orders_open'] ?? 0) > 0): ?>
-                                            <span style="color:#dc3545;font-size:10px;" title="Open orders"> · <?php echo (int)$cs['orders_open']; ?> open</span>
+                                            <span style="color:#c82333;" title="Open orders"> &middot; <?php echo (int)$cs['orders_open']; ?> open</span>
                                         <?php endif; ?>
                                     </span>
                                 </div>
@@ -1723,7 +1667,7 @@ $soReviewHref = 'stock-orders.php?' . http_build_query(array_merge(
             </div>
 
             <!-- ── Order Pipeline ─────────────────────────────────── -->
-            <div class="ops-panel ops-panel--pipeline" style="margin:0 0 14px;padding:16px 20px;">
+            <div class="ops-panel ops-panel--pipeline" style="margin:0 0 14px;">
                 <div class="ops-panel__header">
                     <strong class="ops-panel__header-title">
                         <i class="fas fa-arrow-right-arrow-left" style="color:#7E684B;"></i>
@@ -1731,14 +1675,14 @@ $soReviewHref = 'stock-orders.php?' . http_build_query(array_merge(
                     </strong>
                     <span class="ops-panel__header-note">Click any stage to filter the orders list</span>
                 </div>
-                <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:6px;align-items:center;">
+                <div class="so-pipeline">
                     <?php
                     $pipeline = [
-                        ['label' => 'Awaiting Prep',     'val' => (int)($operationsSnapshot['awaiting_prep'] ?? 0),    'icon' => 'fa-hourglass-start', 'color' => '#6c757d', 'link' => 'stock-orders.php?status=placed&kitchen_status=awaiting_prep',  'stage_key' => 'awaiting_prep'],
-                        ['label' => 'In Progress',       'val' => (int)($operationsSnapshot['in_progress'] ?? 0),      'icon' => 'fa-fire',            'color' => '#fd7e14', 'link' => 'stock-orders.php?status=placed&kitchen_status=in_progress_all', 'stage_key' => 'in_progress_all'],
-                        ['label' => 'Ready to Serve',    'val' => (int)($operationsSnapshot['ready_to_serve'] ?? 0),   'icon' => 'fa-bell',            'color' => '#0d6efd', 'link' => 'stock-orders.php?status=placed&kitchen_status=ready_all',        'stage_key' => 'ready_all'],
-                        ['label' => 'Awaiting Payment',  'val' => (int)($operationsSnapshot['awaiting_payment'] ?? 0), 'icon' => 'fa-credit-card',     'color' => '#dc3545', 'link' => 'stock-orders.php?status=placed&kitchen_status=served',            'stage_key' => 'served'],
-                        ['label' => 'Settled Today',     'val' => (int)($operationsSnapshot['settled_today'] ?? 0),    'icon' => 'fa-circle-check',    'color' => '#198754', 'link' => 'stock-orders.php?date=today&status=sold',                        'stage_key' => 'settled'],
+                        ['label' => 'Awaiting Prep',     'val' => (int)($operationsSnapshot['awaiting_prep'] ?? 0),    'icon' => 'fa-hourglass-start', 'link' => 'stock-orders.php?status=placed&kitchen_status=awaiting_prep',  'stage_key' => 'awaiting_prep'],
+                        ['label' => 'In Progress',       'val' => (int)($operationsSnapshot['in_progress'] ?? 0),      'icon' => 'fa-fire',            'link' => 'stock-orders.php?status=placed&kitchen_status=in_progress_all', 'stage_key' => 'in_progress_all'],
+                        ['label' => 'Ready to Serve',    'val' => (int)($operationsSnapshot['ready_to_serve'] ?? 0),   'icon' => 'fa-bell',            'link' => 'stock-orders.php?status=placed&kitchen_status=ready_all',        'stage_key' => 'ready_all'],
+                        ['label' => 'Awaiting Payment',  'val' => (int)($operationsSnapshot['awaiting_payment'] ?? 0), 'icon' => 'fa-credit-card',     'link' => 'stock-orders.php?status=placed&kitchen_status=served',            'stage_key' => 'served'],
+                        ['label' => 'Settled Today',     'val' => (int)($operationsSnapshot['settled_today'] ?? 0),    'icon' => 'fa-circle-check',    'link' => 'stock-orders.php?date=today&status=sold',                        'stage_key' => 'settled'],
                     ];
                     foreach ($pipeline as $idx => $stage):
                         $warn = ($stage['label'] === 'Awaiting Payment' && $stage['val'] > 0);
@@ -1749,34 +1693,27 @@ $soReviewHref = 'stock-orders.php?' . http_build_query(array_merge(
                             ($stage['stage_key'] === 'served'          && $filterKitchenStatus === 'served') ||
                             ($stage['stage_key'] === 'settled'         && $filterDate === 'today' && $filterStatus === 'sold' && !$filterMethod)
                         );
-                        $bgColor     = $isActiveStage ? '#e8f4fd' : ($warn ? '#fff3cd' : '#f8f9fa');
-                        $borderColor = $isActiveStage ? '#0d6efd' : ($warn ? '#ffc107' : '#dee2e6');
-                        $borderWidth = $isActiveStage ? '2px' : '1px';
                     ?>
                         <a href="<?php echo htmlspecialchars($stage['link'], ENT_QUOTES, 'UTF-8'); ?>"
                             title="View <?php echo htmlspecialchars($stage['label']); ?> orders"
-                            style="text-align:center;padding:10px 8px;background:<?php echo $bgColor; ?>;border-radius:8px;border:<?php echo $borderWidth; ?> solid <?php echo $borderColor; ?>;text-decoration:none;display:block;transition:transform .15s,box-shadow .15s;"
-                            onmouseover="this.style.transform='translateY(-2px)';this.style.boxShadow='0 4px 12px rgba(0,0,0,.12)'"
-                            onmouseout="this.style.transform='';this.style.boxShadow=''">
-                            <i class="fas <?php echo $stage['icon']; ?>" style="color:<?php echo $stage['color']; ?>;font-size:18px;"></i>
-                            <div style="font-size:24px;font-weight:700;color:<?php echo $stage['color']; ?>;line-height:1.2;margin-top:4px;">
-                                <?php echo $stage['val']; ?>
-                            </div>
-                            <div style="font-size:11px;color:#6c757d;line-height:1.3;"><?php echo htmlspecialchars($stage['label']); ?><?php $pipeTips = ['awaiting_prep' => 'Open orders the kitchen or bar has not started yet.', 'in_progress_all' => 'Open orders being prepared now.', 'ready_all' => 'Open orders ready to be taken to the guest.', 'served' => 'Open orders already served, waiting for the guest to pay.', 'settled' => "Orders paid in today's trading window, counted as the till end-of-shift report counts them (one later refunded or voided still counts)."]; if (isset($pipeTips[$stage['stage_key']])): ?> <i class="help" aria-label="About <?php echo htmlspecialchars($stage['label']); ?>" data-tip="<?php echo htmlspecialchars($pipeTips[$stage['stage_key']]); ?>">?</i><?php endif; ?></div>
-                            <?php if ($isActiveStage): ?><div style="font-size:9px;margin-top:3px;color:#0d6efd;font-weight:700;">● Active Filter</div><?php endif; ?>
+                            class="so-stage<?php echo $isActiveStage ? ' so-stage--active' : ($warn ? ' so-stage--warn' : ''); ?>">
+                            <i class="fas <?php echo $stage['icon']; ?> so-stage__icon"></i>
+                            <div class="so-stage__val"><?php echo $stage['val']; ?></div>
+                            <div class="so-stage__lbl"><?php echo htmlspecialchars($stage['label']); ?><?php $pipeTips = ['awaiting_prep' => 'Open orders the kitchen or bar has not started yet.', 'in_progress_all' => 'Open orders being prepared now.', 'ready_all' => 'Open orders ready to be taken to the guest.', 'served' => 'Open orders already served, waiting for the guest to pay.', 'settled' => "Orders paid in today's trading window, counted as the till end-of-shift report counts them (one later refunded or voided still counts)."]; if (isset($pipeTips[$stage['stage_key']])): ?> <i class="help" aria-label="About <?php echo htmlspecialchars($stage['label']); ?>" data-tip="<?php echo htmlspecialchars($pipeTips[$stage['stage_key']]); ?>">?</i><?php endif; ?></div>
+                            <?php if ($isActiveStage): ?><div class="so-stage__flag">Active filter</div><?php endif; ?>
                         </a>
                         <?php if ($idx < count($pipeline) - 1): ?>
-                            <div style="text-align:center;font-size:20px;color:#ced4da;">&rarr;</div>
+                            <div class="so-pipeline__arrow" aria-hidden="true">&rarr;</div>
                         <?php endif; ?>
                     <?php endforeach; ?>
                 </div>
             </div>
 
-            <!-- ── Three-column row: Station Queue | Payment Mix | Channel Split ── -->
-            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:12px;margin:0 0 14px;">
+            <!-- ── Station Queue (full width), then Payment Mix | Channel Split ── -->
+            <div class="so-ops-grid">
 
                 <!-- Station Queue with load bars -->
-                <div class="ops-panel ops-panel--station-queue" style="margin:0;">
+                <div class="ops-panel ops-panel--station-queue">
                     <div class="ops-panel__header">
                         <strong class="ops-panel__header-title"><i class="fas fa-layer-group" style="color:#7E684B;"></i> Station Queue</strong>
                         <a class="ops-panel__header-link" href="stock-orders.php?status=placed#rh-results">View open orders</a>
@@ -1847,9 +1784,9 @@ $soReviewHref = 'stock-orders.php?' . http_build_query(array_merge(
                                             <?php echo (int)($sq['ready_lines'] ?? 0); ?>
                                         </td>
                                         <td data-label="Served" style="text-align:center;color:#198754;"><?php echo (int)($sq['served_lines'] ?? 0); ?></td>
-                                        <td data-label="Load" style="min-width:60px;">
+                                        <td data-label="Load" class="so-load-cell">
                                             <div style="height:8px;background:#e9ecef;border-radius:4px;overflow:hidden;">
-                                                <div style="width:<?php echo $loadPct; ?>%;height:100%;background:<?php echo $loadColor; ?>;border-radius:4px;transition:width .4s;"></div>
+                                                <div style="width:<?php echo $loadPct; ?>%;height:100%;background:<?php echo $loadColor; ?>;border-radius:4px;"></div>
                                             </div>
                                             <span style="font-size:10px;color:<?php echo $loadColor; ?>;">
                                                 <?php echo $activeLines; ?> active / <?php echo $stationTotalLines; ?> total<?php if ($stationVoidLines > 0): ?> &middot; <?php echo $stationVoidLines; ?> void<?php endif; ?>
@@ -1876,13 +1813,13 @@ $soReviewHref = 'stock-orders.php?' . http_build_query(array_merge(
                     </div>
                 </div>
 
-                <!-- Payment Mix with visual bars -->
-                <div class="ops-panel ops-panel--payment-mix" style="margin:0;">
+                <!-- Payment Mix -->
+                <div class="ops-panel ops-panel--payment-mix">
                     <div class="ops-panel__header">
-                        <strong class="ops-panel__header-title"><i class="fas fa-wallet" style="color:#7E684B;"></i> Payment Mix Today</strong>
+                        <strong class="ops-panel__header-title"><i class="fas fa-wallet" style="color:#7E684B;"></i> Payment Mix Today <i class="help" tabindex="0" role="button" aria-label="About payment mix" data-tip="Till payments taken in today&#x27;s trading window, by method, as a share of till sales. Click a method to filter the orders list.">?</i></strong>
                         <span class="ops-panel__header-note">Click a payment method to filter the orders list</span>
                     </div>
-                    <div style="margin-top:12px;display:flex;flex-direction:column;gap:10px;">
+                    <div class="so-metric-list">
                         <?php foreach ($paymentMixToday as $mix):
                             $methodKey   = (string)($mix['payment_method'] ?? 'unassigned');
                             $methodLabel = match ($methodKey) {
@@ -1908,35 +1845,27 @@ $soReviewHref = 'stock-orders.php?' . http_build_query(array_merge(
                             <a class="ops-panel__metric-link<?php echo $isMixActive ? ' ops-panel__metric-link--active' : ''; ?>"
                                 href="<?php echo htmlspecialchars($mixHref, ENT_QUOTES, 'UTF-8'); ?>"
                                 title="Filter orders paid with <?php echo htmlspecialchars($methodLabel); ?>">
-                                <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
-                                    <span style="font-size:13px;font-weight:600;">
-                                        <i class="fas <?php echo $methodIcon; ?>" style="color:#7E684B;width:16px;"></i>
-                                        <?php echo htmlspecialchars($methodLabel); ?>
-                                    </span>
-                                    <span style="font-size:12px;color:#6c757d;">
-                                        <?php echo (int)($mix['orders_count'] ?? 0); ?> orders &middot;
-                                        <?php echo $currency_symbol . ' ' . number_format($mixAmt, 2); ?>
-                                    </span>
+                                <div class="so-metric__row">
+                                    <span class="so-metric__name"><i class="fas <?php echo $methodIcon; ?>"></i> <?php echo htmlspecialchars($methodLabel); ?></span>
+                                    <span class="so-metric__figs"><?php echo (int)($mix['orders_count'] ?? 0); ?> orders &middot; <?php echo $currency_symbol . ' ' . number_format($mixAmt, 2); ?></span>
                                 </div>
-                                <div style="height:10px;background:#e9ecef;border-radius:5px;overflow:hidden;" title="<?php echo number_format($share, 1); ?>% of today's revenue">
-                                    <div style="width:<?php echo number_format($share, 1); ?>%;height:100%;background:#7E684B;border-radius:5px;transition:width .4s;"></div>
-                                </div>
-                                <div style="font-size:11px;color:#7E684B;font-weight:600;margin-top:2px;"><?php echo number_format($share, 1); ?>%</div>
+                                <div class="so-bar" title="<?php echo number_format($share, 1); ?>% of today's revenue"><span style="width:<?php echo number_format($share, 1); ?>%;"></span></div>
+                                <div class="so-metric__pct"><?php echo number_format($share, 1); ?>%</div>
                             </a>
                         <?php endforeach; ?>
                         <?php if (empty($paymentMixToday)): ?>
-                            <p style="color:#6c757d;font-size:13px;text-align:center;padding:16px 0;">No settled payments today yet.</p>
+                            <p class="so-empty">No settled payments today yet.</p>
                         <?php endif; ?>
                     </div>
                 </div>
 
                 <!-- Order Channel / Type Split -->
-                <div class="ops-panel ops-panel--channel-split" style="margin:0;">
+                <div class="ops-panel ops-panel--channel-split">
                     <div class="ops-panel__header">
                         <strong class="ops-panel__header-title"><i class="fas <?php echo isRestaurantEnabled() ? 'fa-utensils' : 'fa-cash-register'; ?>" style="color:#7E684B;"></i> Order Channels Today <i class="help" tabindex="0" role="button" aria-label="About order channels" data-tip="Orders started in today&#x27;s trading window, by channel. The money is the value of those orders that are now paid or completed, so it will not add up to Gross Sales, which counts by payment time.">?</i></strong>
                         <span class="ops-panel__header-note">Value of orders started today, paid or completed &middot; click a channel to list them</span>
                     </div>
-                    <div style="margin-top:12px;display:flex;flex-direction:column;gap:10px;">
+                    <div class="so-metric-list">
                         <?php foreach ($orderTypeSplit as $ch):
                             $chType  = (string)($ch['order_type'] ?? 'restaurant');
                             $chLabel = match ($chType) {
@@ -1964,25 +1893,16 @@ $soReviewHref = 'stock-orders.php?' . http_build_query(array_merge(
                             <a class="ops-panel__metric-link<?php echo $isChannelActive ? ' ops-panel__metric-link--active' : ''; ?>"
                                 href="<?php echo htmlspecialchars($chHref, ENT_QUOTES, 'UTF-8'); ?>"
                                 title="Filter orders for <?php echo htmlspecialchars($chLabel); ?>">
-                                <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
-                                    <span style="font-size:13px;font-weight:600;">
-                                        <i class="fas <?php echo $chIcon; ?>" style="color:#7E684B;width:16px;"></i>
-                                        <?php echo htmlspecialchars($chLabel); ?>
-                                    </span>
-                                    <span style="font-size:12px;color:#6c757d;">
-                                        <?php echo (int)($ch['orders_count'] ?? 0); ?> orders &middot;
-                                        <?php echo $currency_symbol . ' ' . number_format($chRev, 2); ?> paid or completed &middot;
-                                        <?php echo (int)($ch['active_count'] ?? 0); ?> active
-                                    </span>
+                                <div class="so-metric__row">
+                                    <span class="so-metric__name"><i class="fas <?php echo $chIcon; ?>"></i> <?php echo htmlspecialchars($chLabel); ?></span>
+                                    <span class="so-metric__figs"><?php echo (int)($ch['orders_count'] ?? 0); ?> orders &middot; <?php echo $currency_symbol . ' ' . number_format($chRev, 2); ?> paid or completed &middot; <?php echo (int)($ch['active_count'] ?? 0); ?> active</span>
                                 </div>
-                                <div style="height:10px;background:#e9ecef;border-radius:5px;overflow:hidden;" title="<?php echo number_format($chPct, 1); ?>% of the value of orders started today that are paid or completed">
-                                    <div style="width:<?php echo number_format($chPct, 1); ?>%;height:100%;background:#8F6A35;border-radius:5px;transition:width .4s;"></div>
-                                </div>
-                                <div style="font-size:11px;color:#8F6A35;font-weight:600;margin-top:2px;"><?php echo number_format($chPct, 1); ?>%</div>
+                                <div class="so-bar so-bar--alt" title="<?php echo number_format($chPct, 1); ?>% of the value of orders started today that are paid or completed"><span style="width:<?php echo number_format($chPct, 1); ?>%;"></span></div>
+                                <div class="so-metric__pct"><?php echo number_format($chPct, 1); ?>%</div>
                             </a>
                         <?php endforeach; ?>
                         <?php if (empty($orderTypeSplit)): ?>
-                            <p style="color:#6c757d;font-size:13px;text-align:center;padding:16px 0;">No orders recorded today yet.</p>
+                            <p class="so-empty">No orders recorded today yet.</p>
                         <?php endif; ?>
                     </div>
                 </div>
@@ -1990,10 +1910,10 @@ $soReviewHref = 'stock-orders.php?' . http_build_query(array_merge(
             </div>
 
             <!-- ── Hourly Chart + Void Analysis ─────────────────── -->
-            <div style="display:grid;grid-template-columns:2fr 1fr;gap:12px;margin:0 0 14px;">
+            <div class="so-split">
 
                 <!-- Hourly Activity Bar Chart -->
-                <div class="ops-panel ops-panel--hourly-activity" style="margin:0;">
+                <div class="ops-panel ops-panel--hourly-activity">
                     <div class="ops-panel__header">
                         <strong class="ops-panel__header-title"><i class="fas fa-chart-bar" style="color:#7E684B;"></i> Hourly Activity Today <i class="help" tabindex="0" role="button" aria-label="About hourly activity" data-tip="Orders by the hour they were started in today&#x27;s trading window. Bar height is the value of orders started that hour that are now paid or completed, so the bars will not add up to Gross Sales, which counts by payment time.">?</i></strong>
                         <span class="ops-panel__header-note">By the hour each order was started &middot; click an hour bar to list it</span>
@@ -2031,7 +1951,7 @@ $soReviewHref = 'stock-orders.php?' . http_build_query(array_merge(
                 </div>
 
                 <!-- Void Analysis -->
-                <div class="ops-panel ops-panel--void-analysis<?php echo $totalVoidedToday > 0 ? ' ops-panel--warn' : ''; ?>" style="margin:0;">
+                <div class="ops-panel ops-panel--void-analysis<?php echo $totalVoidedToday > 0 ? ' ops-panel--warn' : ''; ?>">
                     <div class="ops-panel__header">
                         <strong class="ops-panel__header-title">
                             <i class="fas fa-ban" style="color:<?php echo $totalVoidedToday > 0 ? '#721c24' : '#155724'; ?>;"></i>
@@ -2143,18 +2063,21 @@ $soReviewHref = 'stock-orders.php?' . http_build_query(array_merge(
             var REVIEW_CAN_RECONCILE = <?php echo (!empty($canReconcile)) ? 'true' : 'false'; ?>;
             var REVIEW_CURRENCY = <?php echo json_encode($currency_symbol ?? 'MWK'); ?>;
 
+            function esc(v) {
+                return String(v === null || v === undefined ? '' : v)
+                    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+                    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+            }
+
+            // Title must be trusted HTML (callers escape their own text).
             function showFallbackOverlay(title, html, options) {
                 var opts = options || {};
                 var overlay = document.createElement('div');
-                var alignItems = opts.alignTop ? 'flex-start' : 'center';
-                var maxWidth = opts.maxWidth || '800px';
-                var padding = opts.alignTop ? '30px 16px' : '20px';
-
-                overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:9999;display:flex;align-items:' + alignItems + ';justify-content:center;padding:' + padding + ';overflow-y:auto;';
+                overlay.className = 'so-fb-overlay' + (opts.alignTop ? ' so-fb-overlay--top' : '');
                 overlay.setAttribute('data-fallback-overlay', '1');
-                overlay.innerHTML = '<div style="background:#fff;border-radius:8px;max-width:' + maxWidth + ';width:100%;max-height:90vh;overflow:auto;padding:24px;position:relative;">' +
-                    '<button type="button" data-fallback-overlay-close style="position:absolute;top:12px;right:12px;background:none;border:none;font-size:20px;cursor:pointer;color:#6c757d;">&times;</button>' +
-                    '<h3 style="margin:0 0 16px;font-size:16px;">' + title + '</h3>' +
+                overlay.innerHTML = '<div class="so-fb-card" role="dialog" aria-modal="true" style="max-width:' + (opts.maxWidth || '800px') + ';">' +
+                    '<button type="button" class="so-fb-close" data-fallback-overlay-close aria-label="Close">&times;</button>' +
+                    '<h3>' + title + '</h3>' +
                     html + '</div>';
 
                 function closeOverlay() {
@@ -2202,54 +2125,37 @@ $soReviewHref = 'stock-orders.php?' . http_build_query(array_merge(
                 var html = '';
 
                 if (kdsScreen) {
-                    html += '<p style="margin:0 0 12px;"><a href="' + kdsScreen + '" target="_blank" style="color:#0d6efd;font-weight:600;"><i class="fas fa-tv"></i> Open ' + stationLabel + ' Display Screen</a></p>';
+                    html += '<p style="margin:0 0 12px;"><a href="' + kdsScreen + '" target="_blank" rel="noopener" style="color:#7E684B;font-weight:600;"><i class="fas fa-tv"></i> Open ' + esc(stationLabel) + ' Display Screen</a></p>';
                 }
 
                 if (items.length === 0) {
-                    html += '<p style="color:#6c757d;text-align:center;padding:20px 0;"><i class="fas fa-check-circle" style="color:#198754;"></i> No active items in queue for this station.</p>';
+                    html += '<p class="so-modal-msg"><i class="fas fa-check-circle" style="color:#198754;"></i> No active items in queue for this station.</p>';
                 } else {
-                    html += '<div style="overflow-x:auto;"><table style="width:100%;border-collapse:collapse;font-size:13px;">';
-                    html += '<thead><tr style="background:#f8f9fa;">' +
-                        '<th style="padding:8px 10px;text-align:left;border-bottom:1px solid #dee2e6;">Order</th>' +
-                        '<th style="padding:8px 10px;text-align:left;border-bottom:1px solid #dee2e6;">Item</th>' +
-                        '<th style="padding:8px 6px;text-align:center;border-bottom:1px solid #dee2e6;">Qty</th>' +
-                        '<th style="padding:8px 10px;text-align:left;border-bottom:1px solid #dee2e6;">Status</th>' +
-                        '<th style="padding:8px 10px;text-align:left;border-bottom:1px solid #dee2e6;">Table / Type</th>' +
-                        '<th style="padding:8px 10px;text-align:left;border-bottom:1px solid #dee2e6;">Notes</th>' +
-                        '</tr></thead><tbody>';
-                    items.forEach(function(item, idx) {
-                        var rowBg = idx % 2 === 0 ? '#fff' : '#f8f9fa';
-                        var statusStr = (item.kds_status || 'pending').replace(/_/g, ' ');
+                    html += '<div style="overflow-x:auto;"><table class="so-modal-table">' +
+                        '<thead><tr><th>Order</th><th>Item</th><th class="ctr">Qty</th><th>Status</th><th>Table / Type</th><th>Notes</th></tr></thead><tbody>';
+                    items.forEach(function(item) {
+                        var statusStr = String(item.kds_status || 'pending').replace(/_/g, ' ');
                         var statusColor = statusColors[item.kds_status] || '#6c757d';
-                        var orderTypeLabel = (item.order_type || 'walk_in').replace(/_/g, ' ');
+                        var orderTypeLabel = String(item.order_type || 'walk_in').replace(/_/g, ' ');
                         orderTypeLabel = orderTypeLabel.charAt(0).toUpperCase() + orderTypeLabel.slice(1);
-                        var orderHref = 'order-lifecycle.php?id=' + item.order_id;
+                        var orderHref = 'order-lifecycle.php?id=' + encodeURIComponent(item.order_id);
                         var tableInfo = item.order_type === 'room_service' ?
-                            '<i class="fas fa-bed" style="color:#7E684B;"></i> Room ' + (item.table_number || '—') :
-                            (item.table_number ? '<i class="fas fa-chair" style="color:#7E684B;"></i> ' + item.table_number : orderTypeLabel);
-                        html += '<tr style="background:' + rowBg + ';border-bottom:1px solid #f0f0f0;">' +
-                            '<td style="padding:7px 10px;font-size:12px;color:#6c757d;font-family:monospace;"><a href="' + orderHref + '" target="_blank" rel="noopener" style="color:#7E684B;text-decoration:none;font-weight:600;">' + (item.order_reference || '#' + item.order_id) + '</a></td>' +
-                            '<td style="padding:7px 10px;font-weight:600;">' + (item.item_name || '—') + '</td>' +
-                            '<td style="padding:7px 6px;text-align:center;">' + (item.quantity || 1) + '</td>' +
-                            '<td style="padding:7px 10px;"><span style="color:' + statusColor + ';font-weight:600;text-transform:capitalize;">' + statusStr + '</span></td>' +
-                            '<td style="padding:7px 10px;font-size:12px;">' + tableInfo + '</td>' +
-                            '<td style="padding:7px 10px;font-size:12px;color:#6c757d;">' + (item.notes ? item.notes : '<em>—</em>') + '</td>' +
+                            '<i class="fas fa-bed" style="color:#7E684B;"></i> Room ' + esc(item.table_number || '-') :
+                            (item.table_number ? '<i class="fas fa-chair" style="color:#7E684B;"></i> ' + esc(item.table_number) : esc(orderTypeLabel));
+                        html += '<tr>' +
+                            '<td><a href="' + orderHref + '" target="_blank" rel="noopener" style="color:#7E684B;text-decoration:none;font-weight:600;">' + esc(item.order_reference || '#' + item.order_id) + '</a></td>' +
+                            '<td><strong>' + esc(item.item_name || '-') + '</strong></td>' +
+                            '<td class="ctr">' + esc(item.quantity || 1) + '</td>' +
+                            '<td><span style="color:' + statusColor + ';font-weight:600;text-transform:capitalize;">' + esc(statusStr) + '</span></td>' +
+                            '<td>' + tableInfo + '</td>' +
+                            '<td>' + (item.notes ? esc(item.notes) : '<em>-</em>') + '</td>' +
                             '</tr>';
                     });
                     html += '</tbody></table></div>';
-                    html += '<p style="margin:10px 0 0;font-size:12px;color:#999;">' + items.length + ' active item(s) in queue</p>';
+                    html += '<p style="margin:10px 0 0;font-size:12px;color:#6c757d;">' + items.length + ' active item(s) in queue</p>';
                 }
 
-                if (typeof Modal !== 'undefined' && Modal.showMessage) {
-                    Modal.showMessage({
-                        title: stationLabel + ' — Active Queue',
-                        message: html
-                    });
-                } else {
-                    showFallbackOverlay(stationLabel + ' — Active Queue', html, {
-                        maxWidth: '800px'
-                    });
-                }
+                showFallbackOverlay(esc(stationLabel) + ' - Active Queue', html, { maxWidth: '800px' });
             }
 
             // ── Payment Review Modal ─────────────────────────────────────────────
@@ -2446,7 +2352,7 @@ $soReviewHref = 'stock-orders.php?' . http_build_query(array_merge(
             <?php endif; ?>
             <?php adminBulkButton('export', 'Export', 'fa-file-csv', '', 'btn-secondary'); ?>
         <?php adminBulkBarEnd(); ?>
-        <div class="table-responsive">
+        <div class="table-responsive so-orders-wrap" data-disable-auto-pagination>
             <table class="order-list" id="soOrdersTable">
                 <thead>
                     <tr>
@@ -2464,16 +2370,15 @@ $soReviewHref = 'stock-orders.php?' . http_build_query(array_merge(
                         <th>Health <i class="help" tabindex="0" role="button" aria-label="About order health" data-tip="Balanced means the items, payments and room charges agree with the order total. Review means something does not match.">?</i></th>
                         <th>Opened by <i class="help" tabindex="0" role="button" aria-label="About opened by" data-tip="The person who started the order. It is not always the person who took the payment: Revenue by Cashier on the cards credits whoever took the payment instead.">?</i></th>
                         <th>Created</th>
-                        <th>Actions</th>
+                        <th class="so-actions-head">Actions</th>
                     </tr>
                 </thead>
                 <tbody>
                     <?php
-                    $orders_per_page    = 10;
-                    $orders_page        = max(1, (int)($_GET['orders_page'] ?? 1));
+                    // Rows per page: shared pager state (10 / 25 / 50 / 100 / All, default 10). The client auto-pager is switched off on this table.
+                    $soPg               = rh_lp_clamp(rh_lp_parse($_GET, 'orders', 2000), count($orders), PHP_INT_MAX);
                     $orders_total       = count($orders);
-                    $orders_total_pages = $orders_total > 0 ? (int)ceil($orders_total / $orders_per_page) : 1;
-                    $orders_display     = array_slice($orders, ($orders_page - 1) * $orders_per_page, $orders_per_page);
+                    $orders_display     = array_slice($orders, $soPg['offset'], $soPg['size']);
                     ?>
                     <?php foreach ($orders_display as $o):
                         $health = $orderHealth[(int)$o['id']] ?? ['is_balanced' => true, 'issues' => []];
@@ -2549,17 +2454,17 @@ $soReviewHref = 'stock-orders.php?' . http_build_query(array_merge(
                             <td><?php echo htmlspecialchars($tableLabel); ?></td>
                             <td>
                                 <span class="table-status-pill <?php echo htmlspecialchars($tableStatusClass); ?>"><?php echo htmlspecialchars($tableStatusLabel); ?></span>
-                                <div style="font-size:11px; color:#6c757d;"><?php echo htmlspecialchars($tableStatusMeta); ?></div>
+                                <div class="so-meta"><?php echo htmlspecialchars($tableStatusMeta); ?></div>
                             </td>
                             <td style="font-size:12px;">
                                 <?php if ($o['order_type'] === 'room_service'): ?>
                                     <?php $roomText = $o['room_number'] ?: $o['booking_room_number'] ?: preg_replace('/^Room\s+/i', '', (string)$o['table_number']); ?>
                                     <strong><?php echo $roomText ? 'Room ' . htmlspecialchars($roomText) : 'No room link'; ?></strong>
                                     <?php if (!empty($o['booking_reference'])): ?>
-                                        <div style="font-size:11px;color:#6c757d;">Folio <?php echo htmlspecialchars($o['booking_reference']); ?></div>
+                                        <div class="so-meta">Folio <?php echo htmlspecialchars($o['booking_reference']); ?></div>
                                     <?php endif; ?>
                                     <?php if (!empty($o['folio_posted_at'])): ?>
-                                        <div style="font-size:10px;color:#155724;">Posted <?php echo date('Y-m-d H:i', strtotime($o['folio_posted_at'])); ?></div>
+                                        <div class="so-meta so-meta--ok">Posted <?php echo date('Y-m-d H:i', strtotime($o['folio_posted_at'])); ?></div>
                                     <?php endif; ?>
                                 <?php else: ?>
                                     <span style="color:#6c757d;">—</span>
@@ -2569,7 +2474,7 @@ $soReviewHref = 'stock-orders.php?' . http_build_query(array_merge(
                             <td style="text-align:right;font-weight:600;">
                                 <?php if (isset($soTenderLegs[(int)$o['id']])): ?>
                                     <?php echo $currency_symbol . ' ' . number_format($soTenderLegs[(int)$o['id']], 2); ?>
-                                    <div style="font-size:10px;font-weight:400;color:#6c757d;">Part paid by this method, of total <?php echo $currency_symbol . ' ' . number_format((float)$o['total_amount'], 2); ?></div>
+                                    <div class="so-meta">Part paid by this method, of <?php echo $currency_symbol . ' ' . number_format((float)$o['total_amount'], 2); ?></div>
                                 <?php else: ?>
                                     <?php echo $currency_symbol . ' ' . number_format((float)$o['total_amount'], 2); ?>
                                 <?php endif; ?>
@@ -2577,19 +2482,19 @@ $soReviewHref = 'stock-orders.php?' . http_build_query(array_merge(
                                 // Tender cards include tips: in a tender-filtered list show this row's tip so the rows add up to the card.
                                 $soRowTip = $filterMethod === '' ? 0.0 : (isset($soTenderLegs[(int)$o['id']]) ? (float)($soTenderLegTips[(int)$o['id']] ?? 0) : ((int)($o['split_count'] ?? 1) > 1 ? 0.0 : (float)($o['tip_amount'] ?? 0)));
                                 if (rh_so_has_amount($soRowTip)): ?>
-                                    <div style="font-size:10px;font-weight:600;color:#155724;">+ tip <?php echo $currency_symbol . ' ' . number_format($soRowTip, 2); ?></div>
+                                    <div class="so-meta so-meta--tip">+ tip <?php echo $currency_symbol . ' ' . number_format($soRowTip, 2); ?></div>
                                 <?php endif; ?>
                             </td>
                             <td style="font-size:12px;">
                                 <?php echo htmlspecialchars($methodLabel); ?>
                                 <?php if ($o['payment_method'] === 'cash' && $o['change_due'] !== null && (float)$o['change_due'] > 0): ?>
-                                    <div style="font-size:10px;color:#6c757d;">Change <?php echo $currency_symbol . ' ' . number_format((float)$o['change_due'], 2); ?></div>
+                                    <div class="so-meta">Change <?php echo $currency_symbol . ' ' . number_format((float)$o['change_due'], 2); ?></div>
                                 <?php endif; ?>
                                 <?php if ($o['payment_method'] === 'mobile_money' && $o['mobile_wallet_reference']): ?>
-                                    <div style="font-size:10px;color:#6c757d;"><?php echo htmlspecialchars($o['mobile_wallet_provider']); ?>: <?php echo htmlspecialchars($o['mobile_wallet_reference']); ?></div>
+                                    <div class="so-meta"><?php echo htmlspecialchars($o['mobile_wallet_provider']); ?>: <?php echo htmlspecialchars($o['mobile_wallet_reference']); ?></div>
                                 <?php endif; ?>
                                 <?php if ($o['payment_method'] === 'card_manual' && $o['card_last4']): ?>
-                                    <div style="font-size:10px;color:#6c757d;">···· <?php echo htmlspecialchars($o['card_last4']); ?> · <?php echo htmlspecialchars($o['card_auth_code']); ?></div>
+                                    <div class="so-meta">····<?php echo htmlspecialchars($o['card_last4']); ?> · <?php echo htmlspecialchars($o['card_auth_code']); ?></div>
                                 <?php endif; ?>
                             </td>
                             <td>
@@ -2600,11 +2505,9 @@ $soReviewHref = 'stock-orders.php?' . http_build_query(array_merge(
                                     <span class="health-pill ok">Balanced</span>
                                 <?php else: ?>
                                     <span class="health-pill bad">Review</span>
-                                    <ul class="health-list" style="margin:5px 0 0;padding-left:16px;">
-                                        <?php foreach (array_slice($health['issues'], 0, 3) as $issue): ?>
-                                            <li><?php echo htmlspecialchars($issue); ?></li>
-                                        <?php endforeach; ?>
-                                    </ul>
+                                    <?php $soIssues = array_values($health['issues'] ?? []); if ($soIssues): ?>
+                                        <div class="so-health-note" title="<?php echo htmlspecialchars(implode('; ', $soIssues), ENT_QUOTES, 'UTF-8'); ?>"><?php echo htmlspecialchars((string)$soIssues[0]); ?><?php echo count($soIssues) > 1 ? ' (+' . (count($soIssues) - 1) . ' more)' : ''; ?></div>
+                                    <?php endif; ?>
                                 <?php endif; ?>
                             </td>
                             <td style="font-size:12px;"><?php echo htmlspecialchars($o['created_by_name'] ?: '—'); ?></td>
@@ -2707,21 +2610,11 @@ $soReviewHref = 'stock-orders.php?' . http_build_query(array_merge(
                 The card for this method also includes <?php echo $currency_symbol . ' ' . number_format($soR86a, 2); ?> paid for <?php echo (int)$soR86n; ?> item<?php echo $soR86n === 1 ? '' : 's'; ?> 86'd after payment (refunded separately as REF86 refunds). The order rows above show the lowered totals, so that amount is not on them.
             </p>
         <?php endif; endif; ?>
-        <?php if ($orders_total_pages > 1): ?>
-            <nav style="display:flex;align-items:center;justify-content:center;gap:6px;padding:16px 0;flex-wrap:wrap;">
-                <?php
-                $pgBase = array_filter($soFilters ?? [], fn($v) => $v !== ''); // every filter, folio included
-                for ($pg = 1; $pg <= $orders_total_pages; $pg++):
-                    $pgHref   = 'stock-orders.php?' . http_build_query(array_merge($pgBase, ['orders_page' => $pg]));
-                    $pgActive = ($pg === $orders_page);
-                ?>
-                    <a href="<?php echo htmlspecialchars($pgHref, ENT_QUOTES, 'UTF-8'); ?>"
-                        style="padding:6px 12px;border:1px solid <?php echo $pgActive ? 'var(--color-primary,#766550)' : '#dee2e6'; ?>;background:<?php echo $pgActive ? 'var(--color-primary,#766550)' : '#fff'; ?>;color:<?php echo $pgActive ? '#fff' : '#374151'; ?>;border-radius:4px;font-size:13px;text-decoration:none;"><?php echo $pg; ?></a>
-                <?php endfor; ?>
-                <span style="padding:6px 8px;font-size:12px;color:#888;">
-                    Showing <?php echo (($orders_page - 1) * $orders_per_page) + 1; ?>–<?php echo min($orders_page * $orders_per_page, $orders_total); ?> of <?php echo $orders_total; ?>
-                </span>
-            </nav>
+        <?php
+        // Shared pager (10 / 25 / 50 / 100 / All): ?orders_page= and ?orders_size=, every filter kept, picker change = page 1.
+        $soPagerHtml = rh_lp_render('stock-orders.php', $_GET, $soPg, count($orders_display), 'rh-results', 'Recent orders pages');
+        if ($soPagerHtml !== ''): ?>
+            <div class="so-pager-wrap"><?php echo $soPagerHtml; ?></div>
         <?php endif; ?>
         </div><?php /* /#soLive */ ?>
 
@@ -2739,36 +2632,6 @@ $soReviewHref = 'stock-orders.php?' . http_build_query(array_merge(
             </div>
         </div>
 
-        <template id="stock-orders-insight-template-revenue-today">
-            <p class="stock-insight-note">Revenue today compares gross sales (by payment time, before refunds and voids) against the whole of yesterday&#039;s trading window to show shift momentum.</p>
-            <table class="stock-insight-table">
-                <tbody>
-                    <tr><th>Revenue today</th><td><?php echo $currency_symbol . ' ' . number_format($revToday, 2); ?></td></tr>
-                    <tr><th>Revenue yesterday</th><td><?php echo $currency_symbol . ' ' . number_format($revYday, 2); ?></td></tr>
-                    <tr><th>Delta vs yesterday</th><td><?php echo $revDelta === null ? 'No prior data' : (($revDelta >= 0 ? '+' : '-') . number_format(abs($revDelta), 1) . '%'); ?></td></tr>
-                </tbody>
-            </table>
-            <div class="stock-insight-actions">
-                <a href="stock-orders.php?date=today&status=sold" class="btn btn-primary">Open today's sales</a>
-                <a href="accounting-dashboard.php" class="btn btn-secondary">Open accounting dashboard</a>
-            </div>
-        </template>
-
-        <template id="stock-orders-insight-template-orders-today">
-            <p class="stock-insight-note">Orders throughput compares orders started today against orders started in the whole of yesterday&#039;s trading window to flag operational acceleration or slowdown.</p>
-            <table class="stock-insight-table">
-                <tbody>
-                    <tr><th>Orders today</th><td><?php echo number_format($ordToday); ?></td></tr>
-                    <tr><th>Orders yesterday</th><td><?php echo number_format($ordYday); ?></td></tr>
-                    <tr><th>Delta vs yesterday</th><td><?php echo $ordDelta === null ? 'No prior data' : (($ordDelta >= 0 ? '+' : '-') . number_format(abs($ordDelta), 1) . '%'); ?></td></tr>
-                    <tr><th>Revenue today</th><td><?php echo $currency_symbol . ' ' . number_format($revToday, 2); ?></td></tr>
-                </tbody>
-            </table>
-            <div class="stock-insight-actions">
-                <a href="stock-orders.php?date=today" class="btn btn-primary">Open today's queue</a>
-            </div>
-        </template>
-
         <template id="stock-orders-insight-template-avg-ticket">
             <p class="stock-insight-note">Average ticket tracks spend-per-order efficiency based on settled transactions.</p>
             <table class="stock-insight-table">
@@ -2780,73 +2643,6 @@ $soReviewHref = 'stock-orders.php?' . http_build_query(array_merge(
             </table>
             <div class="stock-insight-actions">
                 <a href="stock-orders.php?date=today&status=sold" class="btn btn-primary">Open settled orders</a>
-            </div>
-        </template>
-
-        <template id="stock-orders-insight-template-cash-collected">
-            <p class="stock-insight-note">Counted by payment time (not order created date): a tab opened earlier and paid today counts today. Supports drawer reconciliation and should align with cash settlement records.</p>
-            <table class="stock-insight-table">
-                <tbody>
-                    <tr><th>Cash taken today (incl. tips)</th><td><?php echo $currency_symbol . ' ' . number_format((float)($shift['cash_today'] ?? 0), 2); ?></td></tr>
-                    <tr><th>of which tips</th><td><?php echo $currency_symbol . ' ' . number_format((float)($shift['tips_today'] ?? 0), 2); ?></td></tr>
-                    <tr><th>Settled from earlier tabs</th><td><?php echo (int)($shift['earlier_tabs_n'] ?? 0); ?> &middot; <?php echo $currency_symbol . ' ' . number_format((float)($shift['earlier_tabs_amt'] ?? 0), 2); ?></td></tr>
-                    <tr><th>Refund / void payouts</th><td>-<?php echo $currency_symbol . ' ' . number_format((float)($shift['refund_cash'] ?? 0), 2); ?></td></tr>
-                    <tr><th>Expected after payouts</th><td><?php echo $currency_symbol . ' ' . number_format((float)($shift['cash_today'] ?? 0) - (float)($shift['refund_cash'] ?? 0), 2); ?></td></tr>
-                    <tr><th>Sales paid at the till today</th><td><?php echo $currency_symbol . ' ' . number_format((float)($shift['till_revenue_today'] ?? 0), 2); ?></td></tr>
-                    <tr><th>Cash share of till sales</th><td><?php echo (float)($shift['till_revenue_today'] ?? 0) > 0 ? number_format(((float)($shift['cash_today'] ?? 0) / (float)$shift['till_revenue_today']) * 100, 1) . '%' : '0.0%'; ?></td></tr>
-                </tbody>
-            </table>
-            <div class="stock-insight-actions">
-                <a href="stock-orders.php?date=today&payment_method=cash" class="btn btn-primary">Open cash orders</a>
-            </div>
-        </template>
-
-        <template id="stock-orders-insight-template-mobile-money">
-            <p class="stock-insight-note">Mobile money totals should match provider references and cashier closure sheets.</p>
-            <table class="stock-insight-table">
-                <tbody>
-                    <tr><th>Mobile money today</th><td><?php echo $currency_symbol . ' ' . number_format((float)($shift['mobile_today'] ?? 0), 2); ?></td></tr>
-                    <tr><th>Refund / void payouts</th><td>-<?php echo $currency_symbol . ' ' . number_format((float)($shift['refund_mobile'] ?? 0), 2); ?></td></tr>
-                    <tr><th>Expected after payouts</th><td><?php echo $currency_symbol . ' ' . number_format((float)($shift['mobile_today'] ?? 0) - (float)($shift['refund_mobile'] ?? 0), 2); ?></td></tr>
-                    <tr><th>Sales paid at the till today</th><td><?php echo $currency_symbol . ' ' . number_format((float)($shift['till_revenue_today'] ?? 0), 2); ?></td></tr>
-                    <tr><th>Mobile share of till sales</th><td><?php echo (float)($shift['till_revenue_today'] ?? 0) > 0 ? number_format(((float)($shift['mobile_today'] ?? 0) / (float)$shift['till_revenue_today']) * 100, 1) . '%' : '0.0%'; ?></td></tr>
-                </tbody>
-            </table>
-            <div class="stock-insight-actions">
-                <a href="stock-orders.php?date=today&payment_method=mobile_money" class="btn btn-primary">Open mobile money orders</a>
-            </div>
-        </template>
-
-        <template id="stock-orders-insight-template-card-payments">
-            <p class="stock-insight-note">Card totals include manual and POS card settlements and should be reviewed with slips or gateway reports.</p>
-            <table class="stock-insight-table">
-                <tbody>
-                    <tr><th>Card payments today</th><td><?php echo $currency_symbol . ' ' . number_format((float)($shift['card_today'] ?? 0), 2); ?></td></tr>
-                    <tr><th>Refund / void payouts</th><td>-<?php echo $currency_symbol . ' ' . number_format((float)($shift['refund_card'] ?? 0), 2); ?></td></tr>
-                    <tr><th>Expected after payouts</th><td><?php echo $currency_symbol . ' ' . number_format((float)($shift['card_today'] ?? 0) - (float)($shift['refund_card'] ?? 0), 2); ?></td></tr>
-                    <tr><th>Sales paid at the till today</th><td><?php echo $currency_symbol . ' ' . number_format((float)($shift['till_revenue_today'] ?? 0), 2); ?></td></tr>
-                    <tr><th>Card share of till sales</th><td><?php echo (float)($shift['till_revenue_today'] ?? 0) > 0 ? number_format(((float)($shift['card_today'] ?? 0) / (float)$shift['till_revenue_today']) * 100, 1) . '%' : '0.0%'; ?></td></tr>
-                </tbody>
-            </table>
-            <div class="stock-insight-actions">
-                <a href="stock-orders.php?date=today&payment_method=card" class="btn btn-primary">Open card orders</a>
-                <a href="stock-orders.php?date=today&payment_method=card_manual" class="btn btn-secondary">Open manual card orders</a>
-                <a href="stock-orders.php?date=today&payment_method=card_pos" class="btn btn-secondary">Open POS card orders</a>
-            </div>
-        </template>
-
-        <template id="stock-orders-insight-template-voids-today">
-            <p class="stock-insight-note">Void activity highlights leakage risk and exceptions that need manager review and reason quality checks.</p>
-            <table class="stock-insight-table">
-                <tbody>
-                    <tr><th>Voids today</th><td><?php echo number_format($totalVoidedToday); ?></td></tr>
-                    <tr><th>Voided amount</th><td><?php echo $currency_symbol . ' ' . number_format($totalVoidedAmt, 2); ?></td></tr>
-                    <tr><th>Needs-review orders</th><td><?php echo number_format((int)($healthSummary['unbalanced'] ?? 0)); ?></td></tr>
-                </tbody>
-            </table>
-            <div class="stock-insight-actions">
-                <a href="stock-orders.php?date=today&status=voided" class="btn btn-primary">Open voided orders</a>
-                <a href="<?php echo htmlspecialchars($soReviewHref, ENT_QUOTES, 'UTF-8'); ?>" class="btn btn-secondary">Open review queue</a>
             </div>
         </template>
 
@@ -3467,59 +3263,75 @@ $soReviewHref = 'stock-orders.php?' . http_build_query(array_merge(
 
         // ── Order Items Viewer ─────────────────────────────────────────────
         function showOrderItems(orderId, ref) {
-            var url = 'stock-orders.php?ajax=order_items&id=' + orderId;
-            fetch(url)
-                .then(function(r) { return r.json(); })
-                .then(function(items) {
-                    var html = '';
-                    if (!items || items.length === 0) {
-                        html = '<p style="text-align:center;color:#6c757d;padding:24px 0;"><i class="fas fa-inbox" style="font-size:28px;display:block;margin-bottom:8px;"></i>No items found for this order.</p>';
-                    } else {
-                        var statusColors = { pending: '#6c757d', in_progress: '#fd7e14', preparing: '#fd7e14', ready: '#0d6efd', collection: '#0d6efd', served: '#198754', void: '#dc3545' };
-                        var stationLabels = { kitchen: 'Kitchen', bar: 'Bar', coffee_bar: 'Coffee Bar' };
-                        html = '<div style="overflow-x:auto;"><table style="width:100%;border-collapse:collapse;font-size:13px;">';
-                        html += '<thead><tr style="background:#f8f9fa;">' +
-                            '<th style="padding:8px 10px;text-align:left;border-bottom:2px solid #dee2e6;">Item</th>' +
-                            '<th style="padding:8px 6px;text-align:center;border-bottom:2px solid #dee2e6;">Type</th>' +
-                            '<th style="padding:8px 6px;text-align:center;border-bottom:2px solid #dee2e6;">Qty</th>' +
-                            '<th style="padding:8px 10px;text-align:right;border-bottom:2px solid #dee2e6;">Unit</th>' +
-                            '<th style="padding:8px 10px;text-align:right;border-bottom:2px solid #dee2e6;">Line Total</th>' +
-                            '<th style="padding:8px 8px;text-align:center;border-bottom:2px solid #dee2e6;">Station</th>' +
-                            '<th style="padding:8px 8px;text-align:center;border-bottom:2px solid #dee2e6;">Status</th>' +
-                            '</tr></thead><tbody>';
-                        var lineTotal = 0;
-                        items.forEach(function(item, idx) {
-                            var rowBg = idx % 2 === 0 ? '#fff' : '#f9fafb';
-                            var statusColor = statusColors[item.kds_status] || '#6c757d';
-                            var stationLabel = stationLabels[item.station] || (item.station || '—');
-                            var lt = parseFloat(item.line_total) || 0;
-                            lineTotal += lt;
-                            html += '<tr style="background:' + rowBg + ';border-bottom:1px solid #f0f0f0;">' +
-                                '<td style="padding:8px 10px;font-weight:600;">' + (item.item_name || '—') +
-                                (item.notes ? '<div style="font-size:11px;color:#7E684B;font-weight:400;">' + item.notes + '</div>' : '') + '</td>' +
-                                '<td style="padding:8px 6px;text-align:center;"><span style="background:#f3ece4;color:#7E684B;border-radius:4px;padding:2px 7px;font-size:11px;font-weight:600;">' + (item.menu_type || '') + '</span></td>' +
-                                '<td style="padding:8px 6px;text-align:center;font-weight:700;">' + (item.quantity || '') + '</td>' +
-                                '<td style="padding:8px 10px;text-align:right;">' + (REVIEW_CURRENCY || '') + ' ' + Number(item.unit_price || 0).toFixed(2) + '</td>' +
-                                '<td style="padding:8px 10px;text-align:right;font-weight:600;">' + (REVIEW_CURRENCY || '') + ' ' + lt.toFixed(2) + '</td>' +
-                                '<td style="padding:8px 8px;text-align:center;font-size:12px;">' + stationLabel + '</td>' +
-                                '<td style="padding:8px 8px;text-align:center;"><span style="color:' + statusColor + ';font-weight:600;text-transform:capitalize;">' + (item.kds_status || '—').replace(/_/g, ' ') + '</span></td>' +
-                                '</tr>';
-                        });
-                        html += '</tbody><tfoot><tr style="background:#f8f9fa;font-weight:700;border-top:2px solid #dee2e6;">' +
-                            '<td colspan="4" style="padding:8px 10px;text-align:right;">Order Total</td>' +
-                            '<td style="padding:8px 10px;text-align:right;">' + (REVIEW_CURRENCY || '') + ' ' + lineTotal.toFixed(2) + '</td>' +
-                            '<td colspan="2"></td></tr></tfoot></table></div>';
-                        html += '<p style="margin:10px 0 0;font-size:12px;color:#6c757d;">' + items.length + ' line item' + (items.length !== 1 ? 's' : '') + '</p>';
-                    }
-                    if (typeof Modal !== 'undefined' && Modal.showMessage) {
-                        Modal.showMessage({ title: '<i class="fas fa-list-ul" style="color:#7E684B;"></i> Items — ' + ref, message: html });
-                    } else {
-                        showFallbackOverlay('Items — ' + ref, html, { maxWidth: '780px' });
-                    }
+            var url = 'stock-orders.php?ajax=order_items&id=' + encodeURIComponent(orderId);
+            var title = '<i class="fas fa-list-ul"></i> Items - ' + esc(ref);
+            var sessionMsg = 'Your session has ended. Sign in again, then open Items again.';
+            function showErr(msg) {
+                showFallbackOverlay(title, '<p class="so-modal-msg so-modal-msg--err">' + esc(msg) + '</p>', { maxWidth: '520px' });
+            }
+            fetch(url, {
+                credentials: 'same-origin',
+                headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' }
+            })
+                .then(function(r) {
+                    var expired = r.redirected || /login\.php/i.test(r.url || '') || r.status === 401 || r.status === 403;
+                    return r.text().then(function(text) {
+                        var data = null;
+                        try { data = JSON.parse(text); } catch (e) { data = null; }
+                        if (expired || (data === null && /<html|<!doctype/i.test(text))) {
+                            showErr(sessionMsg);
+                            return;
+                        }
+                        if (!r.ok || data === null || !Array.isArray(data)) {
+                            var extra = (data && data.error) ? ' ' + data.error : '';
+                            showErr('Could not load the items (HTTP ' + r.status + ').' + extra);
+                            return;
+                        }
+                        try {
+                            renderOrderItems(title, data);
+                        } catch (e) {
+                            console.error('Items popup:', e);
+                            showErr('The items could not be shown. Refresh the page and try again.');
+                        }
+                    });
                 })
-                .catch(function() {
-                    showFallbackOverlay('Error', '<p style="color:#c82333;padding:16px 0;">Could not load order items. Please try again.</p>', {});
+                .catch(function(e) {
+                    console.error('Items request:', e);
+                    showErr('Could not reach the server. Check the connection and try again.');
                 });
+        }
+
+        function renderOrderItems(title, items) {
+            var html = '';
+            if (!items || items.length === 0) {
+                html = '<p class="so-modal-msg"><i class="fas fa-inbox"></i><br>No items found for this order.</p>';
+            } else {
+                var statusColors = { pending: '#6c757d', in_progress: '#fd7e14', preparing: '#fd7e14', ready: '#0d6efd', collection: '#0d6efd', served: '#198754', void: '#dc3545' };
+                var stationLabels = { kitchen: 'Kitchen', bar: 'Bar', coffee_bar: 'Coffee Bar' };
+                var cur = esc(REVIEW_CURRENCY || '');
+                html = '<div style="overflow-x:auto;"><table class="so-modal-table">' +
+                    '<thead><tr><th>Item</th><th class="ctr">Type</th><th class="ctr">Qty</th><th class="num">Unit</th><th class="num">Line Total</th><th class="ctr">Station</th><th class="ctr">Status</th></tr></thead><tbody>';
+                var lineTotal = 0;
+                items.forEach(function(item) {
+                    var statusColor = statusColors[item.kds_status] || '#6c757d';
+                    var stationLabel = stationLabels[item.station] || (item.station || '-');
+                    var lt = parseFloat(item.line_total) || 0;
+                    lineTotal += lt;
+                    html += '<tr>' +
+                        '<td><strong>' + esc(item.item_name || '-') + '</strong>' +
+                        (item.notes ? '<div style="font-size:11px;color:#7E684B;">' + esc(item.notes) + '</div>' : '') + '</td>' +
+                        '<td class="ctr"><span class="so-type-chip">' + esc(item.menu_type || '') + '</span></td>' +
+                        '<td class="ctr"><strong>' + esc(item.quantity || '') + '</strong></td>' +
+                        '<td class="num">' + cur + ' ' + Number(item.unit_price || 0).toFixed(2) + '</td>' +
+                        '<td class="num"><strong>' + cur + ' ' + lt.toFixed(2) + '</strong></td>' +
+                        '<td class="ctr">' + esc(stationLabel) + '</td>' +
+                        '<td class="ctr"><span style="color:' + statusColor + ';font-weight:600;text-transform:capitalize;">' + esc(String(item.kds_status || '-').replace(/_/g, ' ')) + '</span></td>' +
+                        '</tr>';
+                });
+                html += '</tbody><tfoot><tr><td colspan="4" class="num">Order Total</td><td class="num">' + cur + ' ' + lineTotal.toFixed(2) + '</td><td colspan="2"></td></tr></tfoot></table></div>';
+                html += '<p style="margin:10px 0 0;font-size:12px;color:#6c757d;">' + items.length + ' line item' + (items.length !== 1 ? 's' : '') + '</p>';
+            }
+            showFallbackOverlay(title, html, { maxWidth: '780px' });
         }
 
         function openStockOrdersInsight(triggerEl) {
