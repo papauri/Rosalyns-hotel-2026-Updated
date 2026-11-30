@@ -209,6 +209,7 @@ $csrf_token = generateCsrfToken();
     <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@400;500;600&family=Jost:wght@300;400;500;600&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="css/admin-styles.css?v=<?php echo @filemtime(__DIR__ . '/css/admin-styles.css'); ?>">
     <link rel="stylesheet" href="css/admin-components.css?v=<?php echo @filemtime(__DIR__ . '/css/admin-components.css'); ?>">
+    <?php if ($scf_items): ?><link rel="stylesheet" href="css/sheet-grid.css?v=<?php echo @filemtime(__DIR__ . '/css/sheet-grid.css'); ?>"><?php endif; ?>
     <style>
         /* Fix crate prices: 3 numbered steps, one card each (existing admin tokens only). */
         .scf-page { padding-bottom:140px; }
@@ -272,6 +273,11 @@ $csrf_token = generateCsrfToken();
         .scf-empty { text-align:center; padding:30px 12px; color:var(--au-muted,#8a8172); }
         details.scf-details summary { cursor:pointer; min-height:44px; display:flex; align-items:center; font-size:.88rem; color:var(--au-accent-deep,#7E684B); }
         details.scf-details ul { margin:4px 0 6px; padding-left:18px; font-size:.86rem; line-height:1.5; color:var(--au-text,#3e3930); }
+        /* Grid view (js/stock-cost-fix-grid.js, 768px and wider): the grid writes into the list's boxes; the list hides. */
+        .scf-view-bar { display:flex; flex-wrap:wrap; gap:10px; align-items:center; margin:0 0 10px; }
+        .scf-grid-note { margin:0 0 10px; color:var(--au-danger,#a25048); font-size:.86rem; }
+        .scf-grid-hint { font-size:.82rem; color:var(--au-muted,#8a8172); }
+        #scf-form[data-scf-grid] #scf-list-wrap { display:none; }
         @media (max-width:640px) {
             .scf-card { padding:14px 12px; }
             /* Room to scroll the last button above the fixed Assistant notice and app bar on a phone. */
@@ -377,7 +383,27 @@ $csrf_token = generateCsrfToken();
 
                 <?php if (!$scf_items): ?>
                     <div class="scf-empty"><i class="fas fa-check-circle" style="font-size:1.6rem;"></i><p>No active stock items with a price.</p></div>
-                <?php else: ?>
+                <?php else:
+                    // Read-only facts for the grid view (js/stock-cost-fix-grid.js); the boxes it fills are the list's own.
+                    $scf_gridRows = [];
+                    foreach ($scf_items as $it) {
+                        $gid = (int)$it['id'];
+                        $scf_gridRows[] = [
+                            'id' => $gid,
+                            'name' => (string)$it['name'],
+                            'category' => (string)$it['category'] !== '' ? (string)$it['category'] : '(no category)',
+                            'unit' => (string)$it['unit'],
+                            'qty' => sprintf('%.6F', (float)$it['current_quantity']),
+                            'cost' => sprintf('%.4F', (float)$it['cost_per_unit']),
+                            'value' => sprintf('%.2F', (float)$it['current_quantity'] * (float)$it['cost_per_unit']),
+                            'reason' => isset($scf_flags[$gid]) ? (string)($scf_flags[$gid]['reason'] ?? 'May be a case price') : '',
+                        ];
+                    } ?>
+                    <div class="scf-view-bar" id="scf-view-bar" hidden></div>
+                    <p class="scf-grid-note" id="scf-grid-note" role="status" hidden></p>
+                    <div id="scf-grid-host" hidden></div>
+                    <script type="application/json" id="scf-grid-data"><?php echo json_encode(['rows' => $scf_gridRows, 'currency' => (string)$currency_symbol], JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE); ?></script>
+                    <div id="scf-list-wrap">
                     <div class="table-responsive">
                         <table class="scf-table" id="scf-table">
                             <thead>
@@ -417,7 +443,8 @@ $csrf_token = generateCsrfToken();
                             </tbody>
                         </table>
                     </div>
-                    <p class="scf-muted" style="margin:10px 0 0;">Numbers you type stay when you change page or filter.</p>
+                    </div>
+                    <p class="scf-muted" style="margin:10px 0 0;">Numbers you type stay when you change page, filter or view.</p>
                 <?php endif; ?>
             </div>
 
@@ -486,7 +513,7 @@ $csrf_token = generateCsrfToken();
                                 usort($scf_pvRows, function ($a, $b) { return (($a['src'] ?? '') === 'suggested' ? 0 : 1) <=> (($b['src'] ?? '') === 'suggested' ? 0 : 1); });
                             }
                             foreach ($scf_pvRows as $r): ?>
-                                <tr data-scf-pv="1" data-qty="<?php echo htmlspecialchars(sprintf('%.6F', $r['qty'])); ?>" data-divn="<?php echo htmlspecialchars(sprintf('%.4F', $r['div_n'])); ?>">
+                                <tr data-scf-pv="1" data-qty="<?php echo htmlspecialchars(sprintf('%.6F', $r['qty'])); ?>" data-divn="<?php echo htmlspecialchars(sprintf('%.4F', $r['div_n'])); ?>" data-name="<?php echo htmlspecialchars((string)$r['name']); ?>" data-unit="<?php echo htmlspecialchars((string)$r['unit']); ?>" data-pack="<?php echo htmlspecialchars((string)$r['pack']); ?>" data-n="<?php echo (int)$r['n']; ?>" data-old-cost="<?php echo htmlspecialchars(sprintf('%.4F', $r['old_cost'])); ?>" data-new-cost="<?php echo htmlspecialchars(sprintf('%.4F', $r['new_cost'])); ?>">
                                     <td class="scf-item"><strong><?php echo htmlspecialchars($r['name']); ?></strong><?php if (($r['src'] ?? '') === 'suggested'): ?><br><span class="badge badge-warning">From a suggestion: check the crate size</span><?php endif; ?><br><span class="scf-muted"><?php echo htmlspecialchars($r['pack']); ?> of <?php echo (int)$r['n']; ?> · <?php echo htmlspecialchars(rh_scf_qty_unit($r['qty'], (string)$r['unit'])); ?> in stock</span></td>
                                     <td class="num"><span class="scf-pair">Now: <span class="scf-amt"><?php echo $scf_cur . ' ' . rh_scf_fmt($r['old_cost']); ?></span> each</span><span class="scf-pair">After: <span class="scf-down scf-amt"><?php echo $scf_cur; ?> <span class="scf-new-cost"><?php echo rh_scf_fmt($r['new_cost']); ?></span></span> each <i class="help" tabindex="0" role="button" aria-label="How the new price is worked out" data-tip="<?php echo htmlspecialchars($r['basis']); ?>">?</i></span></td>
                                     <td class="num"><span class="scf-pair">Before: <span class="scf-amt"><?php echo $scf_cur . ' ' . number_format($r['old_value'], 2); ?></span></span><span class="scf-pair">After: <span class="scf-down scf-amt"><?php echo $scf_cur; ?> <span class="scf-new-value"><?php echo number_format($r['new_value'], 2); ?></span></span></span></td>
@@ -731,6 +758,7 @@ $csrf_token = generateCsrfToken();
             });
             var cost = q > 0.0000005 ? Math.round(v / q * 10000) / 10000 : (parseFloat(tr.getAttribute('data-divn')) || 0);
             var value = Math.round((parseFloat(tr.getAttribute('data-qty')) || 0) * cost * 100) / 100;
+            tr.setAttribute('data-new-cost', cost.toFixed(4)); // the review list before Confirm reads this
             var c1 = tr.querySelector('.scf-new-cost');
             if (c1) c1.textContent = cost.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 4 });
             var v1 = tr.querySelector('.scf-new-value');
@@ -789,5 +817,8 @@ $csrf_token = generateCsrfToken();
         cards();
     })();
     </script>
+    <script src="js/sheet-grid.js?v=<?php echo @filemtime(__DIR__ . '/js/sheet-grid.js'); ?>"></script>
+    <script src="js/sheet-review.js?v=<?php echo @filemtime(__DIR__ . '/js/sheet-review.js'); ?>"></script>
+    <script src="js/stock-cost-fix-grid.js?v=<?php echo @filemtime(__DIR__ . '/js/stock-cost-fix-grid.js'); ?>"></script>
 </body>
 </html>

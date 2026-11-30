@@ -188,6 +188,29 @@
         return Array.prototype.filter.call(tr.children, function (c) { return c.tagName === 'TD' || c.tagName === 'TH'; });
     }
 
+    /* A body row's cells, one per column. A cell the page marks data-rs-span (a message row spanning several columns,
+       Stock Reports "Projected vs actual") counts as its text in the first column and blanks in the rest; any other
+       spanning cell is left as it is, so assess() still refuses that table. null = one of those blanks. */
+    function rowCells(tr) {
+        var out = [];
+        cellsOf(tr).forEach(function (c) {
+            if (c.hasAttribute('data-rs-span') && c.colSpan > 1 && c.rowSpan === 1) {
+                out.push(c);
+                for (var k = 1; k < c.colSpan; k++) out.push(null);
+            } else {
+                out.push(c);
+            }
+        });
+        return out;
+    }
+
+    // What a cell sorts on: the page's own data-sort-value when it gives one ("" = blank, sorts last), else its first line.
+    function sortOf(c) {
+        if (!c) return '';
+        if (c.hasAttribute('data-sort-value')) return clean(c.getAttribute('data-sort-value'));
+        return firstLine(c);
+    }
+
     function describe(table) {
         var head = table.tHead;
         var headRows = head ? Array.prototype.slice.call(head.rows) : [];
@@ -199,8 +222,10 @@
             body: bodyRows(table).map(function (tr) {
                 return {
                     cls: tr.className || '',
-                    cells: cellsOf(tr).map(function (c) {
-                        return { text: clean(c.textContent), colspan: c.colSpan, rowspan: c.rowSpan, control: !!c.querySelector(CELL_CONTROLS) };
+                    cells: rowCells(tr).map(function (c) {
+                        if (!c) return { text: '', colspan: 1, rowspan: 1, control: false };
+                        var spanned = c.hasAttribute('data-rs-span') && c.colSpan > 1 && c.rowSpan === 1;
+                        return { text: clean(c.textContent), colspan: spanned ? 1 : c.colSpan, rowspan: c.rowSpan, control: !!c.querySelector(CELL_CONTROLS) };
                     })
                 };
             }),
@@ -215,14 +240,15 @@
         syncing = true;
         try {
             switches.forEach(function (s) {
-                if (s === self || s.sw.mode() === mode || !document.body.contains(s.sw.el)) return;
+                if (s === self || s.key !== self.key || s.sw.mode() === mode || !document.body.contains(s.sw.el)) return;
                 var b = s.sw.el.querySelector('[data-view="' + (mode === 'grid' ? 'grid' : 'list') + '"]');
                 if (b) b.click();
             });
         } finally { syncing = false; }
     }
 
-    function setup(table) {
+    function setup(table, storeKey) {
+        storeKey = storeKey || STORE_KEY;
         var desc = describe(table);
         var verdict = assess(desc);
         if (!verdict.ok) return false;
@@ -255,9 +281,10 @@
             var items = [];
             var totals = [];
             trs.forEach(function (tr, i) {
-                var texts = cellsOf(tr).map(function (c) { return clean(c.textContent); });
+                var cells = rowCells(tr);
+                var texts = cells.map(function (c) { return c ? clean(c.textContent) : ''; });
                 if (verdict.totalRows.indexOf(i) >= 0) totals.push(texts);
-                else items.push({ idx: items.length, texts: texts, sorts: cellsOf(tr).map(firstLine) });
+                else items.push({ idx: items.length, texts: texts, sorts: cells.map(sortOf) });
             });
             if (table.tFoot) {
                 Array.prototype.forEach.call(table.tFoot.rows, function (tr) { totals.push(cellsOf(tr).map(function (c) { return clean(c.textContent); })); });
@@ -340,8 +367,8 @@
             host.classList.remove('rh-rs-off');
         }
 
-        var entry = {};
-        var sw = window.RhSheetGrid.viewSwitch(STORE_KEY, {
+        var entry = { key: storeKey };
+        var sw = window.RhSheetGrid.viewSwitch(storeKey, {
             onGrid: function () { showGrid(); syncOthers(entry, 'grid'); },
             onList: function () { showTable(); syncOthers(entry, 'list'); }
         });
@@ -356,13 +383,30 @@
     }
 
     function scan() {
-        if (!window.RhSheetGrid || !document.querySelector('.reports-container')) return;
-        // Table is the default here (the engine's own default is Grid): seed the remembered choice once.
-        try { if (window.localStorage.getItem(STORE_KEY) === null) window.localStorage.setItem(STORE_KEY, 'list'); } catch (e) { /* not kept */ }
-        Array.prototype.forEach.call(document.querySelectorAll('.reports-container table.acct-table, .reports-container table.report-table'), function (table) {
-            if (table.getAttribute('data-rs') !== null) return;
-            table.setAttribute('data-rs', '');
-            try { setup(table); } catch (e) { if (window.console && console.warn) console.warn('Reports grid skipped a table:', e); }
+        if (!window.RhSheetGrid) return;
+        if (document.querySelector('.reports-container')) {
+            // Table is the default here (the engine's own default is Grid): seed the remembered choice once.
+            try { if (window.localStorage.getItem(STORE_KEY) === null) window.localStorage.setItem(STORE_KEY, 'list'); } catch (e) { /* not kept */ }
+            Array.prototype.forEach.call(document.querySelectorAll('.reports-container table.acct-table, .reports-container table.report-table'), function (table) {
+                if (table.getAttribute('data-rs') !== null) return;
+                table.setAttribute('data-rs', '');
+                try { setup(table); } catch (e) { if (window.console && console.warn) console.warn('Reports grid skipped a table:', e); }
+            });
+        }
+        /* Other pages opt in: <div data-rs-scope="rh.page.sheetView" data-rs-default="grid|list"> around their tables
+           (Stock Reports, owner FEATURE 2026-11-30). The value is the remembered-choice key; Table is the default
+           unless data-rs-default="grid". */
+        Array.prototype.forEach.call(document.querySelectorAll('[data-rs-scope]'), function (scope) {
+            var key = scope.getAttribute('data-rs-scope') || '';
+            if (!/^rh\.[A-Za-z0-9_.-]+$/.test(key) || key === STORE_KEY) return;
+            if (scope.getAttribute('data-rs-default') !== 'grid') {
+                try { if (window.localStorage.getItem(key) === null) window.localStorage.setItem(key, 'list'); } catch (e) { /* not kept */ }
+            }
+            Array.prototype.forEach.call(scope.querySelectorAll('table'), function (table) {
+                if (table.getAttribute('data-rs') !== null) return;
+                table.setAttribute('data-rs', '');
+                try { setup(table, key); } catch (e) { if (window.console && console.warn) console.warn('Reports grid skipped a table:', e); }
+            });
         });
     }
 

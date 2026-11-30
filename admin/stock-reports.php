@@ -13,6 +13,7 @@ require_once '../includes/alert.php';
 require_once __DIR__ . '/includes/log-pager.php'; // rh_lp_page_size / rh_lp_size_picker: rows per page (?size=)
 require_once __DIR__ . '/includes/stock-projected-profit.php'; // Projected profit tab (drinks profit projection P2)
 require_once __DIR__ . '/includes/stock-projected-vs-actual.php'; // Projected vs actual tab (drinks profit projection P3)
+require_once __DIR__ . '/includes/stock-reports-cards.php'; // Net quantity change + Quantity used cards in plain words (owner 2026-11-30)
 
 $message = '';
 $error = '';
@@ -92,17 +93,6 @@ function stock_reports_metric(string $label, string $value, string $hint = ''): 
     ];
 }
 
-/** "12.5 kg · 3 L": subtotals per unit of measure (kg, L and pcs are never added together). */
-function stock_reports_by_unit(array $totals, bool $signed = false): string
-{
-    ksort($totals);
-    $parts = [];
-    foreach ($totals as $unit => $qty) {
-        $parts[] = ($signed && $qty > 0 ? '+' : '') . rtrim(rtrim(number_format((float)$qty, 3), '0'), '.') . ' ' . $unit;
-    }
-    return $parts ? implode(' · ', $parts) : 'none';
-}
-
 function stock_reports_money(float $amount, string $currencySymbol): string
 {
     return $currencySymbol . ' ' . number_format($amount, 2);
@@ -126,7 +116,7 @@ function stock_reports_helper_content(string $tab, string $dateFrom, string $dat
     } elseif ($tab === 'yield') {
         $content['example'] = 'If Overall yield is 86.0%, then 14.0% of the value of stock that left was lost to wastage/expiry; focus on ingredients with low yield badges first.';
     } elseif ($tab === 'adjustments') {
-        $content['example'] = 'If Net quantity change is strongly negative with many decrease events, audit adjustment reasons to separate valid consumption from shrinkage risk.';
+        $content['example'] = 'If Net quantity change says "Added 40 bottles, removed 52 bottles: 12 bottles fewer", 12 more bottles left stock than came in between the From and To dates. Many decrease events with few sales behind them: check the reasons on the rows below.';
     } elseif ($tab === 'expiry') {
         $content['example'] = 'If At-risk value (7d) is ' . $currencySymbol . ' 95,000.00, that is the estimated value likely to expire within 7 days unless consumed or transferred.';
     } elseif ($tab === 'profit') {
@@ -181,6 +171,19 @@ $offset = ($page - 1) * $perPage;
 if (($_GET['export'] ?? '') === 'csv') {
     // The CSV is the whole date range, not just the rows of the page on screen.
     $perPage = 100000;
+    $offset = 0;
+}
+// Grid view (tablet and desktop): the paged tabs load the whole date range, up to a cap, so the grid's sort and its
+// own 10/25/50/All cover every row. Table view keeps the server paging. The view switch sets this (cookie rh_sr_view;
+// ?view= overrides). The CSV above is not affected.
+$srGridCap = 2000;
+$srListPerPage = $perPage;
+$srPagedTab = in_array($tab, ['stock_in', 'wastage', 'adjustments', 'profit', 'pva'], true);
+$srViewAsked = (string)($_GET['view'] ?? ($_COOKIE['rh_sr_view'] ?? ''));
+$srGridAll = $srPagedTab && $srViewAsked === 'grid' && ($_GET['export'] ?? '') !== 'csv';
+if ($srGridAll) {
+    $page = 1;
+    $perPage = $srGridCap;
     $offset = 0;
 }
 
@@ -267,16 +270,16 @@ try {
         $st->execute([$dateFrom, $dateTo]);
         $rows = $st->fetchAll(PDO::FETCH_ASSOC);
         $summary['total_cost'] = array_sum(array_map(fn($r) => (float)$r['total_cost'], $rows));
-        $usedByUnit = [];
         $topUsageName = 'n/a';
         $topUsageCost = 0.0;
         if (!empty($rows)) {
             $topUsageName = (string)($rows[0]['name'] ?? 'n/a');
             $topUsageCost = (float)($rows[0]['total_cost'] ?? 0);
-            foreach ($rows as $row) {
-                $usedUnit = trim((string)($row['unit'] ?? '')) !== '' ? (string)$row['unit'] : 'units';
-                $usedByUnit[$usedUnit] = ($usedByUnit[$usedUnit] ?? 0.0) + (float)($row['total_used'] ?? 0);
-            }
+        }
+        // Same per-unit sums as before, in words, with the smaller measure where every item in a unit shares one.
+        $usedLines = [];
+        foreach (stock_reports_used_by_unit(rh_stock_measure_attach($pdo, $rows, 'id')) as $usedUnit => $u) {
+            $usedLines[] = ['lead' => '', 'net' => stock_reports_card_amount((float)$u['used'], (string)$usedUnit, $u['measure']) . ' used', 'note' => number_format((int)$u['items']) . ' item' . ((int)$u['items'] === 1 ? '' : 's')];
         }
 
         $topShare = (float)$summary['total_cost'] > 0 ? ($topUsageCost / (float)$summary['total_cost']) * 100 : 0;
@@ -284,7 +287,7 @@ try {
             stock_reports_metric('Ingredients consumed', number_format(count($rows)), 'Ingredients with usage movement'),
             stock_reports_metric('Total usage cost', stock_reports_money((float)$summary['total_cost'], $currency_symbol), 'Cost of POS and room service usage'),
             stock_reports_metric('Top usage ingredient', $topUsageName, $topUsageName === 'n/a' ? 'No usage rows in range' : stock_reports_money($topUsageCost, $currency_symbol) . ' (' . number_format($topShare, 1) . '% of usage cost)'),
-            stock_reports_metric('Quantity used', stock_reports_by_unit($usedByUnit), 'Subtotal per unit of measure'),
+            stock_reports_metric('Quantity used', $usedLines ? '' : 'Nothing used', 'One line per unit of measure, ' . $dateFrom . ' to ' . $dateTo) + ['lines' => $usedLines],
         ];
     } elseif ($tab === 'wastage') {
         $cnt = $pdo->prepare("SELECT COUNT(*) FROM stock_wastage WHERE recorded_date BETWEEN ? AND ?");
@@ -416,19 +419,10 @@ try {
         $adjustmentMixStmt->execute([$dateFrom, $dateTo]);
         $adjustmentMix = $adjustmentMixStmt->fetch(PDO::FETCH_ASSOC) ?: [];
 
-        // Whole date range (not just this page), one subtotal per unit of measure.
-        $netByUnitStmt = $pdo->prepare("
-            SELECT i.unit, COALESCE(SUM(sa.quantity_change), 0) AS net_change
-            FROM stock_adjustments sa
-            INNER JOIN stock_ingredients i ON i.id = sa.ingredient_id
-            WHERE DATE(sa.created_at) BETWEEN ? AND ?
-            GROUP BY i.unit
-        ");
-        $netByUnitStmt->execute([$dateFrom, $dateTo]);
-        $netByUnit = [];
-        foreach ($netByUnitStmt->fetchAll(PDO::FETCH_ASSOC) as $netRow) {
-            $netUnit = trim((string)($netRow['unit'] ?? '')) !== '' ? (string)$netRow['unit'] : 'units';
-            $netByUnit[$netUnit] = ($netByUnit[$netUnit] ?? 0.0) + (float)$netRow['net_change'];
+        // Whole date range (not just this page), per unit of measure: added, removed and the difference, in words.
+        $netLines = [];
+        foreach (stock_reports_net_by_unit($pdo, $dateFrom, $dateTo) as $netUnit => $u) {
+            $netLines[] = stock_reports_net_line((string)$netUnit, $u) + ['note' => ''];
         }
 
         $analysis_cards = [
@@ -436,7 +430,7 @@ try {
             stock_reports_metric('Increase events', number_format((int)($adjustmentMix['increases'] ?? 0)), 'Positive quantity adjustments'),
             stock_reports_metric('Decrease events', number_format((int)($adjustmentMix['decreases'] ?? 0)), 'Negative quantity adjustments'),
             stock_reports_metric('Source types', number_format((int)($adjustmentMix['source_count'] ?? 0)), 'Distinct source types in period'),
-            stock_reports_metric('Net quantity change', stock_reports_by_unit($netByUnit, true), 'Subtotal per unit of measure, whole date range'),
+            stock_reports_metric('Net quantity change', $netLines ? '' : 'No stock moved', 'One line per unit of measure, ' . $dateFrom . ' to ' . $dateTo) + ['lines' => $netLines],
         ];
     } elseif ($tab === 'expiry') {
         $rows = $pdo->query("
@@ -602,6 +596,13 @@ function stock_reports_label_attr(string $label): string
     return 'data-label="' . htmlspecialchars($label, ENT_QUOTES, 'UTF-8') . '"';
 }
 
+/** ' data-sort-value="1234.5"' for a number cell, so the table sorter and the grid sort it as a number whatever the cell
+    shows (a currency, a note under it, a flag); null (cost not known, no figure) gives "" and sorts last in the grid. */
+function stock_reports_sort_attr(?float $v): string
+{
+    return ' data-sort-value="' . ($v === null ? '' : number_format($v, 6, '.', '')) . '"';
+}
+
 // CSV export
 if (isset($_GET['export']) && $_GET['export'] === 'csv') {
     header('Content-Type: text/csv; charset=utf-8');
@@ -618,7 +619,7 @@ if (isset($_GET['export']) && $_GET['export'] === 'csv') {
 }
 
 // Screen only (after the CSV above, which keeps its columns): count measures so quantities read "2 bottles + 7 shots".
-if (in_array($tab, ['stock_in', 'wastage', 'expiry', 'profit'], true)) {
+if (in_array($tab, ['stock_in', 'wastage', 'expiry', 'profit', 'adjustments', 'pva'], true)) {
     $rows = rh_stock_measure_attach($pdo, $rows, 'ingredient_id');
 } elseif (in_array($tab, ['usage', 'yield'], true)) {
     $rows = rh_stock_measure_attach($pdo, $rows, 'id');
@@ -637,6 +638,8 @@ $totalPages = $totalCount > 0 ? (int)ceil($totalCount / $perPage) : 1;
     <link rel="stylesheet" href="css/admin-styles.css?v=<?php echo @filemtime(__DIR__ . '/css/admin-styles.css'); ?>">
     <link rel="stylesheet" href="css/admin-components.css?v=<?php echo @filemtime(__DIR__ . '/css/admin-components.css'); ?>">
     <link rel="stylesheet" href="css/stock-reports.css?v=<?php echo @filemtime(__DIR__ . '/css/stock-reports.css'); ?>">
+    <link rel="stylesheet" href="css/sheet-grid.css?v=<?php echo @filemtime(__DIR__ . '/css/sheet-grid.css'); ?>">
+    <link rel="stylesheet" href="css/reports-sheet.css?v=<?php echo @filemtime(__DIR__ . '/css/reports-sheet.css'); ?>">
 </head>
 
 <body>
@@ -724,7 +727,7 @@ $totalPages = $totalCount > 0 ? (int)ceil($totalCount / $perPage) : 1;
             'Ingredients consumed' => 'Ingredients used by restaurant and room-service orders between the From and To dates, after cancelled orders put stock back.',
             'Total usage cost' => 'What the ingredients used by orders cost between the From and To dates, at the cost recorded when each was used.',
             'Top usage ingredient' => 'The ingredient with the highest usage cost in the date range, and its share of the total usage cost.',
-            'Quantity used' => 'Total quantity used in the date range, shown separately for each unit of measure.',
+            'Quantity used' => 'How much the restaurant and room-service orders used from ' . $dateFrom . ' to ' . $dateTo . ' (after cancelled orders put stock back), added up from the rows below, one line per unit of measure: kilograms, litres and bottles are never added together. Where every item in a unit has the same smaller measure (a bottle of 30 shots), the line also gives it in that measure. Busiest units first; Show all lists the rest.',
             'Wastage entries' => 'How many wastage records are dated between the From and To dates.',
             'Wastage total' => 'Cost of everything recorded as wasted between the From and To dates.',
             'Wastage rate' => 'Wastage cost as a percent of the usage cost over the same dates. Archived ingredients are left out of both, the same as the Usage tab, so it can differ slightly from the Wastage total. Shows a dash (–) when there was no usage.',
@@ -738,7 +741,7 @@ $totalPages = $totalCount > 0 ? (int)ceil($totalCount / $perPage) : 1;
             'Increase events' => 'Movements in the date range that added stock.',
             'Decrease events' => 'Movements in the date range that took stock away.',
             'Source types' => 'How many different kinds of movement (sale, delivery, count and so on) appear in the date range.',
-            'Net quantity change' => 'Stock added minus stock removed over the whole date range, shown separately for each unit of measure.',
+            'Net quantity change' => 'Every stock movement logged from ' . $dateFrom . ' to ' . $dateTo . ' (sales, deliveries, wastage, counts and hand changes; the whole range, not just this page of rows), added up per unit of measure: what came in, what went out, and the difference. "12 bottles fewer" means 12 more bottles left stock than came in. Kilograms, litres and bottles are never added together. Where every item in a unit has the same smaller measure (a bottle of 30 shots), the amounts also show it. Units with the most movements come first; Show all lists the rest.',
             'Tracked batches' => 'Active batches with stock left that have an expiry date, plus batches that expired in the last 30 days.',
             'Expiring in 7 days' => 'Batches that expire between today and 7 days from now.',
             'Expired recently' => 'Batches already past their expiry date: those still listed, going back 30 days.',
@@ -780,7 +783,25 @@ $totalPages = $totalCount > 0 ? (int)ceil($totalCount / $perPage) : 1;
                 <?php foreach ($analysis_cards as $card): ?>
                     <article class="report-analysis__card">
                         <p class="report-analysis__label"><?php echo htmlspecialchars($card['label']); ?><?php if (isset($cardTips[$card['label']])): ?> <i class="help" aria-label="About <?php echo htmlspecialchars($card['label']); ?>" data-tip="<?php echo htmlspecialchars($cardTips[$card['label']]); ?>">?</i><?php endif; ?></p>
+                        <?php if (!empty($card['lines'])):
+                            /* One line per unit of measure, the busiest first; the rest behind "Show all". */
+                            $cardLine = static function (array $l): string {
+                                return '<li class="report-analysis__line">' . ($l['lead'] !== '' ? '<span class="report-analysis__line-lead">' . htmlspecialchars($l['lead']) . '</span> ' : '')
+                                    . '<strong class="report-analysis__line-net">' . htmlspecialchars($l['net']) . '</strong>'
+                                    . (!empty($l['note']) ? ' <span class="report-analysis__line-note">(' . htmlspecialchars($l['note']) . ')</span>' : '') . '</li>';
+                            };
+                            $cardFirst = array_slice($card['lines'], 0, 3);
+                            $cardRest = array_slice($card['lines'], 3); ?>
+                            <ul class="report-analysis__lines"><?php foreach ($cardFirst as $l) { echo $cardLine($l); } ?></ul>
+                            <?php if ($cardRest): ?>
+                                <details class="report-analysis__more">
+                                    <summary>Show all <?php echo count($card['lines']); ?> units</summary>
+                                    <ul class="report-analysis__lines"><?php foreach ($cardRest as $l) { echo $cardLine($l); } ?></ul>
+                                </details>
+                            <?php endif; ?>
+                        <?php else: ?>
                         <p class="report-analysis__value"><?php echo htmlspecialchars($card['value']); ?></p>
+                        <?php endif; ?>
                         <?php if (!empty($card['hint'])): ?>
                             <p class="report-analysis__hint"><?php echo htmlspecialchars($card['hint']); ?></p>
                         <?php endif; ?>
@@ -842,7 +863,10 @@ $totalPages = $totalCount > 0 ? (int)ceil($totalCount / $perPage) : 1;
             </nav>
         <?php endif; ?>
 
-        <div class="table-responsive" data-rh-results>
+        <?php if ($srGridAll && $totalCount > $srGridCap): ?>
+            <p class="sr-grid-cap" role="status">Showing the first <?php echo number_format($srGridCap); ?> rows: narrow the dates or export CSV for all.</p>
+        <?php endif; ?>
+        <div class="table-responsive" data-rh-results data-rs-scope="rh.stockReports.sheetView" data-rs-default="grid"<?php if ($srPagedTab): ?> data-sr-paged data-sr-full="<?php echo $srGridAll ? '1' : '0'; ?>" data-sr-more="<?php echo $totalCount > $srListPerPage ? '1' : '0'; ?>"<?php endif; ?>>
             <table class="stock-table">
                 <?php if ($tab === 'inventory'): ?>
                     <thead>
@@ -861,8 +885,8 @@ $totalPages = $totalCount > 0 ? (int)ceil($totalCount / $perPage) : 1;
                                 <td <?php echo stock_reports_label_attr('Ingredient'); ?>><?php echo htmlspecialchars($r['name']); ?></td>
                                 <td <?php echo stock_reports_label_attr('Category'); ?>><?php echo htmlspecialchars($r['category']); ?></td>
                                 <td class="stock-table__num" <?php echo stock_reports_label_attr('Current qty'); ?><?php echo rh_stock_qty_sort_attr((float)$r['current_quantity']); ?>><?php echo rh_stock_qty_html((float)$r['current_quantity'], $r, (string)$r['unit']); ?></td>
-                                <td class="stock-table__num" <?php echo stock_reports_label_attr('Cost / unit'); ?>><?php echo $currency_symbol . ' ' . number_format((float)$r['cost_per_unit'], 4); ?></td>
-                                <td class="stock-table__num stock-table__value" <?php echo stock_reports_label_attr('Stock value'); ?>><?php echo $currency_symbol . ' ' . number_format((float)$r['stock_value'], 2); ?></td>
+                                <td class="stock-table__num" <?php echo stock_reports_label_attr('Cost / unit'); ?><?php echo stock_reports_sort_attr((float)$r['cost_per_unit']); ?>><?php echo $currency_symbol . ' ' . number_format((float)$r['cost_per_unit'], 4); ?></td>
+                                <td class="stock-table__num stock-table__value" <?php echo stock_reports_label_attr('Stock value'); ?><?php echo stock_reports_sort_attr((float)$r['stock_value']); ?>><?php echo $currency_symbol . ' ' . number_format((float)$r['stock_value'], 2); ?></td>
                                 <td class="stock-table__num" <?php echo stock_reports_label_attr('Active batches'); ?>><?php echo (int)$r['active_batches']; ?></td>
                             </tr>
                         <?php endforeach; ?>
@@ -887,8 +911,8 @@ $totalPages = $totalCount > 0 ? (int)ceil($totalCount / $perPage) : 1;
                                 <td <?php echo stock_reports_label_attr('Ingredient'); ?>><?php echo htmlspecialchars($r['ingredient_name']); ?></td>
                                 <td <?php echo stock_reports_label_attr('Batch'); ?>><?php echo htmlspecialchars($r['batch_number'] ?: '—'); ?></td>
                                 <td class="stock-table__num" <?php echo stock_reports_label_attr('Qty'); ?><?php echo rh_stock_qty_sort_attr((float)$r['quantity']); ?>><?php echo rh_stock_qty_html((float)$r['quantity'], $r, (string)$r['unit']); ?></td>
-                                <td class="stock-table__num" <?php echo stock_reports_label_attr('Unit cost'); ?>><?php echo $currency_symbol . ' ' . number_format((float)$r['cost_per_unit'], 4); ?></td>
-                                <td class="stock-table__num stock-table__value" <?php echo stock_reports_label_attr('Total'); ?>><?php echo $currency_symbol . ' ' . number_format((float)$r['cost_total'], 2); ?></td>
+                                <td class="stock-table__num" <?php echo stock_reports_label_attr('Unit cost'); ?><?php echo stock_reports_sort_attr((float)$r['cost_per_unit']); ?>><?php echo $currency_symbol . ' ' . number_format((float)$r['cost_per_unit'], 4); ?></td>
+                                <td class="stock-table__num stock-table__value" <?php echo stock_reports_label_attr('Total'); ?><?php echo stock_reports_sort_attr((float)$r['cost_total']); ?>><?php echo $currency_symbol . ' ' . number_format((float)$r['cost_total'], 2); ?></td>
                                 <td <?php echo stock_reports_label_attr('Supplier'); ?>><?php echo htmlspecialchars($r['supplier_name'] ?: '—'); ?></td>
                                 <td class="stock-table__muted" <?php echo stock_reports_label_attr('By'); ?>><?php echo htmlspecialchars($r['created_by_name'] ?: '—'); ?></td>
                             </tr>
@@ -907,7 +931,7 @@ $totalPages = $totalCount > 0 ? (int)ceil($totalCount / $perPage) : 1;
                             <tr>
                                 <td <?php echo stock_reports_label_attr('Ingredient'); ?>><?php echo htmlspecialchars($r['name']); ?></td>
                                 <td class="stock-table__num" <?php echo stock_reports_label_attr('Quantity used'); ?><?php echo rh_stock_qty_sort_attr((float)$r['total_used']); ?>><?php echo rh_stock_qty_html((float)$r['total_used'], $r, (string)$r['unit']); ?></td>
-                                <td class="stock-table__num stock-table__value" <?php echo stock_reports_label_attr('Cost'); ?>><?php echo $currency_symbol . ' ' . number_format((float)$r['total_cost'], 2); ?></td>
+                                <td class="stock-table__num stock-table__value" <?php echo stock_reports_label_attr('Cost'); ?><?php echo stock_reports_sort_attr((float)$r['total_cost']); ?>><?php echo $currency_symbol . ' ' . number_format((float)$r['total_cost'], 2); ?></td>
                             </tr>
                         <?php endforeach; ?>
                     </tbody>
@@ -928,7 +952,7 @@ $totalPages = $totalCount > 0 ? (int)ceil($totalCount / $perPage) : 1;
                                 <td <?php echo stock_reports_label_attr('Date'); ?>><?php echo htmlspecialchars($r['recorded_date']); ?></td>
                                 <td <?php echo stock_reports_label_attr('Ingredient'); ?>><?php echo htmlspecialchars($r['ingredient_name']); ?></td>
                                 <td class="stock-table__num" <?php echo stock_reports_label_attr('Qty'); ?><?php echo rh_stock_qty_sort_attr((float)$r['quantity']); ?>><?php echo rh_stock_qty_html((float)$r['quantity'], $r, (string)$r['unit']); ?></td>
-                                <td class="stock-table__num stock-table__value" <?php echo stock_reports_label_attr('Cost'); ?>><?php echo $currency_symbol . ' ' . number_format((float)$r['wastage_cost'], 2); ?></td>
+                                <td class="stock-table__num stock-table__value" <?php echo stock_reports_label_attr('Cost'); ?><?php echo stock_reports_sort_attr((float)$r['wastage_cost']); ?>><?php echo $currency_symbol . ' ' . number_format((float)$r['wastage_cost'], 2); ?></td>
                                 <td <?php echo stock_reports_label_attr('Reason'); ?>><?php echo htmlspecialchars($r['reason']); ?></td>
                                 <td class="stock-table__muted" <?php echo stock_reports_label_attr('By'); ?>><?php echo htmlspecialchars($r['recorded_by_name'] ?: '—'); ?></td>
                             </tr>
@@ -959,8 +983,8 @@ $totalPages = $totalCount > 0 ? (int)ceil($totalCount / $perPage) : 1;
                                 <td class="stock-table__num" <?php echo stock_reports_label_attr('Used'); ?><?php echo rh_stock_qty_sort_attr($used); ?>><?php echo rh_stock_qty_html($used, $r, (string)$r['unit']); ?></td>
                                 <td class="stock-table__num" <?php echo stock_reports_label_attr('Wasted'); ?><?php echo rh_stock_qty_sort_attr($wasted); ?>><?php echo rh_stock_qty_html($wasted, $r, (string)$r['unit']); ?></td>
                                 <td class="stock-table__num" <?php echo stock_reports_label_attr('Expired'); ?><?php echo rh_stock_qty_sort_attr($expired); ?>><?php echo rh_stock_qty_html($expired, $r, (string)$r['unit']); ?></td>
-                                <td class="stock-table__num" <?php echo stock_reports_label_attr('Yield %'); ?>><span class="<?php echo stock_reports_yield_class($yieldPct); ?>"><?php echo number_format($yieldPct, 1); ?>%</span></td>
-                                <td class="stock-table__num" <?php echo stock_reports_label_attr('Loss cost'); ?>><?php echo $currency_symbol . ' ' . number_format($lossCost, 2); ?></td>
+                                <td class="stock-table__num" <?php echo stock_reports_label_attr('Yield %'); ?><?php echo stock_reports_sort_attr(round($yieldPct, 1)); ?>><span class="<?php echo stock_reports_yield_class($yieldPct); ?>"><?php echo number_format($yieldPct, 1); ?>%</span></td>
+                                <td class="stock-table__num" <?php echo stock_reports_label_attr('Loss cost'); ?><?php echo stock_reports_sort_attr($lossCost); ?>><?php echo $currency_symbol . ' ' . number_format($lossCost, 2); ?></td>
                             </tr>
                         <?php endforeach; ?>
                     </tbody>
@@ -983,7 +1007,14 @@ $totalPages = $totalCount > 0 ? (int)ceil($totalCount / $perPage) : 1;
                                 <td class="stock-table__muted" <?php echo stock_reports_label_attr('When'); ?>><?php echo htmlspecialchars(date('Y-m-d H:i', strtotime($r['created_at']))); ?></td>
                                 <td <?php echo stock_reports_label_attr('Ingredient'); ?>><?php echo htmlspecialchars($r['ingredient_name']); ?></td>
                                 <td <?php echo stock_reports_label_attr('Source'); ?>><span class="source-pill"><?php echo htmlspecialchars($r['source_type']); ?></span></td>
-                                <td class="stock-table__num <?php echo $q >= 0 ? 'qty-pos' : 'qty-neg'; ?>" <?php echo stock_reports_label_attr('Δ Qty'); ?>><?php echo ($q >= 0 ? '+' : '') . number_format($q, 3) . ' ' . htmlspecialchars($r['unit']); ?></td>
+                                <td class="stock-table__num <?php echo $q >= 0 ? 'qty-pos' : 'qty-neg'; ?>" <?php echo stock_reports_label_attr('Δ Qty'); ?><?php echo rh_stock_qty_sort_attr($q); ?>><?php
+                                    if (rh_stock_measure_get($r) !== null) {
+                                        // "+2 bottles + 7 shots (67 shots)"; the exact signed figure on hover.
+                                        echo '<span class="rh-qty" title="' . htmlspecialchars('Exact: ' . ($q > 0 ? '+' : '') . rh_stock_qty_fmt($q, 0) . ' ' . $r['unit'], ENT_QUOTES, 'UTF-8') . '">'
+                                            . ($q >= 0 ? '+' : '&minus;') . htmlspecialchars(rh_stock_qty_words(abs($q), $r, (string)$r['unit'])) . '</span>';
+                                    } else {
+                                        echo ($q >= 0 ? '+' : '') . number_format($q, 3) . ' ' . htmlspecialchars($r['unit']);
+                                    } ?></td>
                                 <td <?php echo stock_reports_label_attr('Reason'); ?>><?php echo htmlspecialchars($r['reason']); ?></td>
                                 <td class="stock-table__muted" <?php echo stock_reports_label_attr('By'); ?>><?php echo htmlspecialchars($r['adjusted_by_name'] ?: '—'); ?></td>
                             </tr>
@@ -1008,7 +1039,7 @@ $totalPages = $totalCount > 0 ? (int)ceil($totalCount / $perPage) : 1;
                                 <td <?php echo stock_reports_label_attr('Batch'); ?>><strong><?php echo htmlspecialchars($r['batch_number']); ?></strong></td>
                                 <td <?php echo stock_reports_label_attr('Ingredient'); ?>><?php echo htmlspecialchars($r['ingredient_name']); ?></td>
                                 <td <?php echo stock_reports_label_attr('Expiry date'); ?>><?php echo htmlspecialchars($r['expiry_date']); ?></td>
-                                <td class="stock-table__num" <?php echo stock_reports_label_attr('Days left'); ?>><span class="<?php echo stock_reports_days_left_class($d); ?>"><?php echo $d < 0 ? 'Expired ' . abs($d) . 'd ago' : $d . 'd left'; ?></span></td>
+                                <td class="stock-table__num" <?php echo stock_reports_label_attr('Days left'); ?><?php echo stock_reports_sort_attr((float)$d); ?>><span class="<?php echo stock_reports_days_left_class($d); ?>"><?php echo $d < 0 ? 'Expired ' . abs($d) . 'd ago' : $d . 'd left'; ?></span></td>
                                 <td class="stock-table__num" <?php echo stock_reports_label_attr('Remaining'); ?><?php echo rh_stock_qty_sort_attr((float)$r['quantity_remaining']); ?>><?php echo rh_stock_qty_html((float)$r['quantity_remaining'], $r, (string)$r['unit']); ?></td>
                                 <td <?php echo stock_reports_label_attr('Status'); ?>><?php echo htmlspecialchars(ucfirst($r['status'])); ?></td>
                             </tr>
@@ -1031,7 +1062,7 @@ $totalPages = $totalCount > 0 ? (int)ceil($totalCount / $perPage) : 1;
                                 <td <?php echo stock_reports_label_attr('Stock item'); ?>><?php echo htmlspecialchars($r['stock_name']); ?></td>
                                 <td <?php echo stock_reports_label_attr('Category'); ?>><?php echo htmlspecialchars($r['category']); ?></td>
                                 <td class="stock-table__num" <?php echo stock_reports_label_attr('On hand'); ?><?php echo rh_stock_qty_sort_attr((float)$r['on_hand']); ?>><?php echo rh_stock_qty_html((float)$r['on_hand'], $r, (string)$r['unit']); ?></td>
-                                <td class="stock-table__num" <?php echo stock_reports_label_attr('Stock cost'); ?>><?php echo $r['stock_cost'] !== null ? htmlspecialchars(stock_reports_money((float)$r['stock_cost'], $currency_symbol)) : '<span class="spp-flag spp-flag--muted">Cost not known</span>'; ?></td>
+                                <td class="stock-table__num" <?php echo stock_reports_label_attr('Stock cost'); ?><?php echo stock_reports_sort_attr($r['stock_cost'] !== null ? (float)$r['stock_cost'] : null); ?>><?php echo $r['stock_cost'] !== null ? htmlspecialchars(stock_reports_money((float)$r['stock_cost'], $currency_symbol)) : '<span class="spp-flag spp-flag--muted">Cost not known</span>'; ?></td>
                                 <td <?php echo stock_reports_label_attr('Menu'); ?>><span class="spp-flag spp-flag--muted">No selling price yet</span> <a class="spp-link" href="menu-management.php">Menu page</a></td>
                             </tr>
                         <?php endforeach; ?>
@@ -1059,12 +1090,12 @@ $totalPages = $totalCount > 0 ? (int)ceil($totalCount / $perPage) : 1;
                                     </span>
                                 </td>
                                 <td class="stock-table__num" <?php echo stock_reports_label_attr('On hand'); ?><?php echo rh_stock_qty_sort_attr((float)$r['on_hand']); ?>><?php echo rh_stock_qty_html((float)$r['on_hand'], $r, (string)$r['unit']); ?></td>
-                                <td class="stock-table__num" <?php echo stock_reports_label_attr('Measures per unit'); ?>><?php echo htmlspecialchars(rh_stock_qty_fmt(round((float)$r['per_unit'], 2), 0)); ?></td>
-                                <td class="stock-table__num" <?php echo stock_reports_label_attr('Selling price'); ?>><span class="spp-drink"><?php echo htmlspecialchars(stock_reports_money((float)$r['price'], $currency_symbol)); ?><?php if ($sppT['vat_out']): ?><span class="spp-sub"><?php echo htmlspecialchars(stock_reports_money((float)$r['price_gross'], $currency_symbol)); ?> with VAT</span><?php endif; ?></span></td>
-                                <td class="stock-table__num stock-table__value" <?php echo stock_reports_label_attr('Projected sales'); ?>><?php echo htmlspecialchars(stock_reports_money((float)$r['sales'], $currency_symbol)); ?></td>
-                                <td class="stock-table__num" <?php echo stock_reports_label_attr('Stock cost'); ?>><?php echo $r['stock_cost'] !== null ? htmlspecialchars(stock_reports_money((float)$r['stock_cost'], $currency_symbol)) : '<span class="spp-flag spp-flag--muted">Cost not known</span>'; ?></td>
-                                <td class="stock-table__num stock-table__value" <?php echo stock_reports_label_attr('Projected profit'); ?>><?php echo $r['profit'] !== null ? htmlspecialchars(stock_reports_money((float)$r['profit'], $currency_symbol)) : '–'; ?></td>
-                                <td class="stock-table__num" <?php echo stock_reports_label_attr('Margin'); ?>>
+                                <td class="stock-table__num" <?php echo stock_reports_label_attr('Measures per unit'); ?><?php echo stock_reports_sort_attr(round((float)$r['per_unit'], 2)); ?>><?php echo htmlspecialchars(rh_stock_qty_fmt(round((float)$r['per_unit'], 2), 0)); ?></td>
+                                <td class="stock-table__num" <?php echo stock_reports_label_attr('Selling price'); ?><?php echo stock_reports_sort_attr((float)$r['price']); ?>><span class="spp-drink"><?php echo htmlspecialchars(stock_reports_money((float)$r['price'], $currency_symbol)); ?><?php if ($sppT['vat_out']): ?> <span class="spp-sub"><?php echo htmlspecialchars(stock_reports_money((float)$r['price_gross'], $currency_symbol)); ?> with VAT</span><?php endif; ?></span></td>
+                                <td class="stock-table__num stock-table__value" <?php echo stock_reports_label_attr('Projected sales'); ?><?php echo stock_reports_sort_attr((float)$r['sales']); ?>><?php echo htmlspecialchars(stock_reports_money((float)$r['sales'], $currency_symbol)); ?></td>
+                                <td class="stock-table__num" <?php echo stock_reports_label_attr('Stock cost'); ?><?php echo stock_reports_sort_attr($r['stock_cost'] !== null ? (float)$r['stock_cost'] : null); ?>><?php echo $r['stock_cost'] !== null ? htmlspecialchars(stock_reports_money((float)$r['stock_cost'], $currency_symbol)) : '<span class="spp-flag spp-flag--muted">Cost not known</span>'; ?></td>
+                                <td class="stock-table__num stock-table__value" <?php echo stock_reports_label_attr('Projected profit'); ?><?php echo stock_reports_sort_attr($r['profit'] !== null ? (float)$r['profit'] : null); ?>><?php echo $r['profit'] !== null ? htmlspecialchars(stock_reports_money((float)$r['profit'], $currency_symbol)) : '–'; ?></td>
+                                <td class="stock-table__num" <?php echo stock_reports_label_attr('Margin'); ?><?php echo stock_reports_sort_attr($r['margin'] !== null ? (float)$r['margin'] : null); ?>>
                                     <span class="spp-drink">
                                         <span><?php echo $r['margin'] !== null ? htmlspecialchars(number_format((float)$r['margin'], 1)) . '%' : '–'; ?></span>
                                         <?php if ($r['below_cost']): ?><span class="spp-flag spp-flag--bad">Sells below cost</span><?php endif; ?>
@@ -1101,26 +1132,26 @@ $totalPages = $totalCount > 0 ? (int)ceil($totalCount / $perPage) : 1;
                                     </span>
                                 </td>
                                 <?php if (!$r['qualified']): ?>
-                                    <td colspan="8" <?php echo stock_reports_label_attr('Counts'); ?>>
+                                    <td colspan="8" data-rs-span <?php echo stock_reports_label_attr('Counts'); ?>>
                                         <span class="spp-drink">
                                             <span class="spp-flag spp-flag--muted spp-flag--wrap">Needs two approved counts between these dates — count it again to see the gap</span>
                                             <span class="spp-sub"><?php echo $r['last_count'] ? htmlspecialchars('Only count in these dates: ' . $pvaWhen($r['last_count'])) : 'No approved count in these dates'; ?></span>
                                         </span>
                                     </td>
                                 <?php else: ?>
-                                    <td <?php echo stock_reports_label_attr('Opening count'); ?>><span class="spp-drink"><span><?php echo htmlspecialchars($pvaQty($r['opening_qty']) . ' ' . $r['unit']); ?></span><span class="spp-sub"><?php echo htmlspecialchars($pvaWhen($r['opening'])); ?></span></span></td>
-                                    <td <?php echo stock_reports_label_attr('Closing count'); ?>><span class="spp-drink"><span><?php echo htmlspecialchars($pvaQty($r['closing_qty']) . ' ' . $r['unit']); ?></span><span class="spp-sub"><?php echo htmlspecialchars($pvaWhen($r['closing']) . ($r['received'] > 0.000001 ? ' · ' . $pvaQty($r['received']) . ' ' . $r['unit'] . ' received between' : '')); ?></span></span></td>
-                                    <td class="stock-table__num" <?php echo stock_reports_label_attr('Actual used'); ?>><span class="spp-drink"><span><?php echo htmlspecialchars($pvaQty($r['used'])); ?></span><?php if (abs($r['wasted']) > 0.000001 || abs($r['manual_out']) > 0.000001): ?><span class="spp-sub"><?php echo htmlspecialchars('Wasted ' . $pvaQty($r['wasted']) . ' · by hand ' . $pvaQty($r['manual_out'])); ?></span><?php endif; ?></span></td>
-                                    <td class="stock-table__num" <?php echo stock_reports_label_attr('Sold'); ?>><?php echo htmlspecialchars($pvaQty($r['sold'])); ?></td>
-                                    <td class="stock-table__num stock-table__value" <?php echo stock_reports_label_attr('Unaccounted'); ?>>
+                                    <td <?php echo stock_reports_label_attr('Opening count'); ?><?php echo rh_stock_qty_sort_attr((float)$r['opening_qty']); ?>><span class="spp-drink"><span><?php echo rh_stock_qty_html((float)$r['opening_qty'], $r, (string)$r['unit']); ?></span> <span class="spp-sub"><?php echo htmlspecialchars($pvaWhen($r['opening'])); ?></span></span></td>
+                                    <td <?php echo stock_reports_label_attr('Closing count'); ?><?php echo rh_stock_qty_sort_attr((float)$r['closing_qty']); ?>><span class="spp-drink"><span><?php echo rh_stock_qty_html((float)$r['closing_qty'], $r, (string)$r['unit']); ?></span> <span class="spp-sub"><?php echo htmlspecialchars($pvaWhen($r['closing']) . ($r['received'] > 0.000001 ? ' · ' . rh_stock_qty_words((float)$r['received'], $r, (string)$r['unit']) . ' received between' : '')); ?></span></span></td>
+                                    <td class="stock-table__num" <?php echo stock_reports_label_attr('Actual used'); ?><?php echo stock_reports_sort_attr((float)$r['used']); ?>><span class="spp-drink"><span><?php echo htmlspecialchars($pvaQty($r['used'])); ?></span> <?php if (abs($r['wasted']) > 0.000001 || abs($r['manual_out']) > 0.000001): ?><span class="spp-sub"><?php echo htmlspecialchars('Wasted ' . $pvaQty($r['wasted']) . ' · by hand ' . $pvaQty($r['manual_out'])); ?></span><?php endif; ?></span></td>
+                                    <td class="stock-table__num" <?php echo stock_reports_label_attr('Sold'); ?><?php echo stock_reports_sort_attr((float)$r['sold']); ?>><?php echo htmlspecialchars($pvaQty($r['sold'])); ?></td>
+                                    <td class="stock-table__num stock-table__value" <?php echo stock_reports_label_attr('Unaccounted'); ?><?php echo stock_reports_sort_attr((float)$r['gap']); ?>>
                                         <span class="spp-drink">
                                             <span><?php echo htmlspecialchars($pvaQty($r['gap'])); ?></span>
                                             <?php if ($r['gap_units'] > 0.000001): ?><span class="spp-flag spp-flag--bad">Unaccounted</span><?php elseif ($r['gap_units'] < -0.000001): ?><span class="spp-flag spp-flag--muted">More found than expected</span><?php endif; ?>
                                         </span>
                                     </td>
-                                    <td class="stock-table__num stock-table__value" <?php echo stock_reports_label_attr('At menu price'); ?>><?php echo htmlspecialchars($pvaMoney($r['gap_menu'])); ?></td>
-                                    <td class="stock-table__num" <?php echo stock_reports_label_attr('At cost'); ?>><?php echo $r['gap_cost'] !== null ? htmlspecialchars($pvaMoney($r['gap_cost'])) : '<span class="spp-flag spp-flag--muted">Cost not known</span>'; ?></td>
-                                    <td class="stock-table__num" <?php echo stock_reports_label_attr('Till vs menu price'); ?>>
+                                    <td class="stock-table__num stock-table__value" <?php echo stock_reports_label_attr('At menu price'); ?><?php echo stock_reports_sort_attr($r['gap_menu'] !== null ? (float)$r['gap_menu'] : null); ?>><?php echo htmlspecialchars($pvaMoney($r['gap_menu'])); ?></td>
+                                    <td class="stock-table__num" <?php echo stock_reports_label_attr('At cost'); ?><?php echo stock_reports_sort_attr($r['gap_cost'] !== null ? (float)$r['gap_cost'] : null); ?>><?php echo $r['gap_cost'] !== null ? htmlspecialchars($pvaMoney($r['gap_cost'])) : '<span class="spp-flag spp-flag--muted">Cost not known</span>'; ?></td>
+                                    <td class="stock-table__num" <?php echo stock_reports_label_attr('Till vs menu price'); ?><?php echo stock_reports_sort_attr($r['till_drift'] !== null ? (float)$r['till_drift'] : null); ?>>
                                         <span class="spp-drink">
                                             <?php if ($r['till_drift'] !== null): ?>
                                                 <span><?php echo htmlspecialchars($pvaMoney($r['till_drift'])); ?></span>
@@ -1157,7 +1188,7 @@ $totalPages = $totalCount > 0 ? (int)ceil($totalCount / $perPage) : 1;
         </div>
 
         <?php /* Shown whenever the paged tab has more than 10 rows, so the rows-per-page choice is always there. */ ?>
-        <?php if ($totalPages > 1 || $totalCount > 10): ?>
+        <?php if (!$srGridAll && ($totalPages > 1 || $totalCount > 10)): ?>
             <div class="pagination">
                 <?php if ($totalPages > 1): ?>
                 <?php for ($p = max(1, $page - 4); $p <= min($totalPages, $page + 4); $p++): ?>
@@ -1174,6 +1205,40 @@ $totalPages = $totalCount > 0 ? (int)ceil($totalCount / $perPage) : 1;
     </div>
 
     <?php require_once 'includes/admin-footer.php'; ?>
+    <?php /* Grid view of the table (tablet and desktop; phones keep the table): sort, filter, copy, 10/25/50/All. Read only. */ ?>
+    <script src="js/sheet-grid.js?v=<?php echo @filemtime(__DIR__ . '/js/sheet-grid.js'); ?>"></script>
+    <script src="js/reports-sheet.js?v=<?php echo @filemtime(__DIR__ . '/js/reports-sheet.js'); ?>"></script>
+    <script>
+        // Paged tabs: Grid view gets every row of the date range from the server (so sorting covers them all), Table
+        // view keeps the page-by-page list. The choice goes to the server as the rh_sr_view cookie; the page reloads
+        // only when what was loaded does not fit the view chosen and there is more than one page of rows.
+        (function() {
+            var scope = document.querySelector('[data-sr-paged]');
+            if (!scope) return;
+            var key = scope.getAttribute('data-rs-scope');
+            var full = scope.getAttribute('data-sr-full') === '1';
+            var more = scope.getAttribute('data-sr-more') === '1';
+            var path = location.pathname.replace(/[^\/]*$/, '');
+            function wanted() {
+                if (!window.RhSheetGrid || !window.RhSheetGrid.wanted()) return 'list';
+                try { return window.localStorage.getItem(key) === 'list' ? 'list' : 'grid'; } catch (e) { return 'grid'; }
+            }
+            function sync() {
+                var v = wanted();
+                document.cookie = 'rh_sr_view=' + v + '; path=' + path + '; max-age=31536000; SameSite=Lax';
+                if (!more || (v === 'grid') === full) return;
+                var u = new URL(location.href);
+                u.searchParams.delete('view');
+                u.searchParams.delete('page');
+                location.replace(u.toString());
+            }
+            document.addEventListener('click', function(e) {
+                // The switch sits just before the table's wrapper (the page's only grid), not inside it.
+                if (e.target && e.target.closest && e.target.closest('.rh-sheet-switch [data-view]')) setTimeout(sync, 0);
+            });
+            sync();
+        })();
+    </script>
     <script>
         (function() {
             const helpText = <?php echo json_encode($question_mark_help, JSON_UNESCAPED_SLASHES); ?>;
