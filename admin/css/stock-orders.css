@@ -1139,6 +1139,42 @@ a.so-stage:hover {
 .so-modal-table .num {
     text-align: right;
     white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+}
+
+/* Items popup: fixed column widths so every row lines up; the item name takes the rest. */
+.so-modal-scroll {
+    overflow-x: auto;
+}
+
+.so-items-table {
+    table-layout: fixed;
+    min-width: 720px;
+}
+
+.so-items-table th,
+.so-items-table td {
+    vertical-align: middle;
+}
+
+.so-items-table th {
+    white-space: nowrap;
+}
+
+.so-items-table .so-c-type { width: 76px; }
+.so-items-table .so-c-qty { width: 56px; }
+.so-items-table .so-c-money { width: 128px; }
+.so-items-table .so-c-station { width: 92px; }
+.so-items-table .so-c-status { width: 96px; }
+
+.so-items-table td:first-child {
+    overflow-wrap: anywhere;
+}
+
+.so-item-note {
+    font-size: 11px;
+    color: #7E684B;
+    margin-top: 2px;
 }
 
 .so-modal-table .ctr {

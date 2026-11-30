@@ -3309,8 +3309,12 @@ $soReviewHref = 'stock-orders.php?' . http_build_query(array_merge(
                 var statusColors = { pending: '#6c757d', in_progress: '#fd7e14', preparing: '#fd7e14', ready: '#0d6efd', collection: '#0d6efd', served: '#198754', void: '#dc3545' };
                 var stationLabels = { kitchen: 'Kitchen', bar: 'Bar', coffee_bar: 'Coffee Bar' };
                 var cur = esc(REVIEW_CURRENCY || '');
-                html = '<div style="overflow-x:auto;"><table class="so-modal-table">' +
-                    '<thead><tr><th>Item</th><th class="ctr">Type</th><th class="ctr">Qty</th><th class="num">Unit</th><th class="num">Line Total</th><th class="ctr">Station</th><th class="ctr">Status</th></tr></thead><tbody>';
+                // 2,500.00 with thousands commas; quantities without trailing zeros (1.000 -> 1, 1.500 -> 1.5).
+                var money = function(v) { return Number(v || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); };
+                var qty = function(v) { var n = Number(v); return isFinite(n) ? n.toLocaleString('en-US', { maximumFractionDigits: 3 }) : esc(v || ''); };
+                html = '<div class="so-modal-scroll"><table class="so-modal-table so-items-table">' +
+                    '<colgroup><col class="so-c-item"><col class="so-c-type"><col class="so-c-qty"><col class="so-c-money"><col class="so-c-money"><col class="so-c-station"><col class="so-c-status"></colgroup>' +
+                    '<thead><tr><th>Item</th><th>Type</th><th class="num">Qty</th><th class="num">Unit price (' + cur + ')</th><th class="num">Line total (' + cur + ')</th><th>Station</th><th>Status</th></tr></thead><tbody>';
                 var lineTotal = 0;
                 items.forEach(function(item) {
                     var statusColor = statusColors[item.kds_status] || '#6c757d';
@@ -3319,16 +3323,16 @@ $soReviewHref = 'stock-orders.php?' . http_build_query(array_merge(
                     lineTotal += lt;
                     html += '<tr>' +
                         '<td><strong>' + esc(item.item_name || '-') + '</strong>' +
-                        (item.notes ? '<div style="font-size:11px;color:#7E684B;">' + esc(item.notes) + '</div>' : '') + '</td>' +
-                        '<td class="ctr"><span class="so-type-chip">' + esc(item.menu_type || '') + '</span></td>' +
-                        '<td class="ctr"><strong>' + esc(item.quantity || '') + '</strong></td>' +
-                        '<td class="num">' + cur + ' ' + Number(item.unit_price || 0).toFixed(2) + '</td>' +
-                        '<td class="num"><strong>' + cur + ' ' + lt.toFixed(2) + '</strong></td>' +
-                        '<td class="ctr">' + esc(stationLabel) + '</td>' +
-                        '<td class="ctr"><span style="color:' + statusColor + ';font-weight:600;text-transform:capitalize;">' + esc(String(item.kds_status || '-').replace(/_/g, ' ')) + '</span></td>' +
+                        (item.notes ? '<div class="so-item-note">' + esc(item.notes) + '</div>' : '') + '</td>' +
+                        '<td><span class="so-type-chip">' + esc(item.menu_type || '') + '</span></td>' +
+                        '<td class="num"><strong>' + qty(item.quantity) + '</strong></td>' +
+                        '<td class="num">' + money(item.unit_price) + '</td>' +
+                        '<td class="num"><strong>' + money(lt) + '</strong></td>' +
+                        '<td>' + esc(stationLabel) + '</td>' +
+                        '<td><span style="color:' + statusColor + ';font-weight:600;text-transform:capitalize;">' + esc(String(item.kds_status || '-').replace(/_/g, ' ')) + '</span></td>' +
                         '</tr>';
                 });
-                html += '</tbody><tfoot><tr><td colspan="4" class="num">Order Total</td><td class="num">' + cur + ' ' + lineTotal.toFixed(2) + '</td><td colspan="2"></td></tr></tfoot></table></div>';
+                html += '</tbody><tfoot><tr><td colspan="4" class="num">Order total</td><td class="num">' + cur + ' ' + money(lineTotal) + '</td><td colspan="2"></td></tr></tfoot></table></div>';
                 html += '<p style="margin:10px 0 0;font-size:12px;color:#6c757d;">' + items.length + ' line item' + (items.length !== 1 ? 's' : '') + '</p>';
             }
             showFallbackOverlay(title, html, { maxWidth: '780px' });
