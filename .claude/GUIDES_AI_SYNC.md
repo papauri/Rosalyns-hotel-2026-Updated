@@ -51,6 +51,12 @@ when prompted."
   Fix crate prices grid, heading sort, stock reports grid, Wastage estimated cost. Money and End of Day: Reports Grid
   view copy to Excel. Housekeeping and Maintenance: maintenance bulk Priority / Start / Repeat / Extend. The staff guides
   cover all of them.
+- Import "Did you mean <existing stock item>?" (owner PATCH 2026-12-01) - Liwonde 630d7ca + 0ba19bb / Rosalyn's 7f24f10 +
+  1736863: the question must now be answered before Import (nothing is pre-picked; a learned correction still pre-fills
+  it). If an item with a similar name is added after the review, Import refuses with "The stock changed after this file
+  was reviewed ... answer the new questions, then press Import again" and the question then shows. Guide 23 already says
+  Confirm stays off until every question is answered (owner: guides updated); Assistant import answers to check at the
+  next sync.
 
 ## Synced 2026-12-01 (owner prompted "do the Guides and Assistant sync"; guides + Assistant: commit "Guides + Assistant sync 2026-12-01" in both repos · guides 01, 06, 07, 08, 09, 10, 13, 14, 17, 21, 22, 99, faq (Liwonde-only: 99 Section Headers hero badges icon line) · Assistant: staff activity counts value_change like setting_change + "who changed the price of X" answer, room type change card asks "I have told the guest" and sends package_ack only on Yes (a replaced card asks again), how-to answers for every entry below, conference package lines · Manager Guides: Housekeeping and Maintenance, Bookings, Stock, Money and End of Day, Staff and Permissions refreshed; Daily checklist, POS and Kitchen Screens no change) - entries kept for reference
 
