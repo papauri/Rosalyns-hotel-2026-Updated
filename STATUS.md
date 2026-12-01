@@ -29,6 +29,10 @@ Measured 10-17 Nov: about 55 model calls per commit, 97% on Opus, department-lea
   `MSP/usage-reports/<date>.md` + a row in `MSP/usage-reports/HISTORY.md`. COST_LOG.md is retired.
   Baseline 10-16 Nov: 22,793 calls, 50 per hotel commit, 95% Opus, 53 agent runs past today's caps.
 
+## Shipped 2026-12-02: sync-log LATER fixes (owner; port of Liwonde 8ef76a1) - 7f53d8e
+- Review test made date-independent, guide text shown once in the Assistant and FAQ list, who/why guide search ranking.
+  Tests ran at Liwonde only (this folder is live). GUIDES_AI_SYNC.md Pending is now empty.
+
 ## Shipped 2026-12-02: every open sync-log item cleared (owner; port of Liwonde 666c0e8) - 34f5232
 - Quick Modify stale-save check (new includes/booking-stale-edit.php), Assistant fixes (incl. rh_dec_base leaving out
   credit-note payments), guide search no longer cuts long sections, guides 07/18/23/faq. Tests ran at Liwonde only
