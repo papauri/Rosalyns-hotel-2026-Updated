@@ -268,7 +268,7 @@
         if (anchor && heading) {
             var want = norm(heading).trim().slice(0, 60);
             sectionNodes(anchor).some(function (el) {
-                var cands = el.matches && el.matches('h3, tr') ? [el] : Array.prototype.slice.call(el.querySelectorAll ? el.querySelectorAll('h3, tbody tr') : []);
+                var cands = el.matches && el.matches('h3, tr') ? [el] : Array.prototype.slice.call(el.querySelectorAll ? el.querySelectorAll('h3, tbody tr, li') : []);
                 return cands.some(function (c) {
                     var txt = norm(c.textContent).trim();
                     if (want && txt.indexOf(want) === 0) { target = c; return true; }

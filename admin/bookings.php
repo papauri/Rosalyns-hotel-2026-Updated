@@ -31,6 +31,8 @@ require_once __DIR__ . '/../includes/stay-nights.php'; // add / take off nights:
 require_once __DIR__ . '/../includes/billing-accounts.php'; // company pays later (migration 084): who owes the balance
 require_once __DIR__ . '/includes/bookings-bulk.php'; // ticked rows: review, confirm, result per room (also the shared email senders)
 require_once __DIR__ . '/includes/booking-row-actions.php'; // one booking's confirm / assign / check-in, shared with the bulk bar
+require_once __DIR__ . '/../includes/stale-edit.php'; // Quick Modify: a save after someone else changed the booking is refused
+require_once __DIR__ . '/../includes/booking-stale-edit.php';
 $message = '';
 $error = '';
 $currency_symbol = (string)getSetting('currency_symbol', 'MWK');
@@ -938,7 +940,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             rh_stay_take_locks($pdo, $mbPlan);
             $lockMb = $pdo->prepare("SELECT * FROM bookings WHERE id = ? FOR UPDATE");
             $lockMb->execute([$booking_id]);
-            $current = $lockMb->fetch(PDO::FETCH_ASSOC) ?: $current;
+            $mbLocked = $lockMb->fetch(PDO::FETCH_ASSOC);
+            // Stale-edit guard (as Edit Booking): the modal's own columns must still be what it was opened with. A post
+            // without the hash (a page opened before this change) is refused too. The outer catch rolls back: nothing is written.
+            $mbPostedHash = rh_stale_posted();
+            if ($mbPostedHash === '') {
+                throw new Exception('This page was opened before a change to how saving works. Reload it and try again.');
+            }
+            if (!$mbLocked) {
+                throw new Exception('Booking not found');
+            }
+            if (!hash_equals(rh_stale_hash($mbLocked, rh_booking_quick_modify_stale_cols()), $mbPostedHash)) {
+                throw new Exception(rh_booking_stale_message($pdo, $booking_id, rh_booking_quick_modify_stale_cols()));
+            }
+            $current = $mbLocked;
 
             // Availability is checked UNDER the same room-row lock the create paths take, so a
             // concurrent booking cannot slip into the new dates between check and write.
@@ -1080,6 +1095,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $stmt = $pdo->prepare("SELECT b.*, r.name AS room_name FROM bookings b LEFT JOIN rooms r ON b.room_id = r.id WHERE b.id = ?");
             $stmt->execute([$bid]);
             $row = $stmt->fetch(PDO::FETCH_ASSOC);
+            if ($row) {
+                // Stale-edit hash of the modal's columns from a PLAIN read of the booking row, taken as the modal opens.
+                $row['_row_hash'] = '';
+                try {
+                    $mbCols = rh_booking_quick_modify_stale_cols();
+                    $mbHashSt = $pdo->prepare('SELECT `' . implode('`, `', $mbCols) . '` FROM bookings WHERE id = ?');
+                    $mbHashSt->execute([$bid]);
+                    $mbHashRow = $mbHashSt->fetch(PDO::FETCH_ASSOC);
+                    if ($mbHashRow) {
+                        $row['_row_hash'] = rh_stale_hash($mbHashRow, $mbCols);
+                    }
+                } catch (Throwable $e) {
+                    $row['_row_hash'] = ''; // a Save is then refused with "Reload it and try again"
+                }
+            }
             header('Content-Type: application/json');
             echo json_encode($row ? ['success' => true, 'data' => $row] : ['success' => false, 'message' => 'Not found']);
             exit;
@@ -11563,6 +11593,7 @@ require_once __DIR__ . '/../includes/booking-group-ops.php'; // G4: rh_group_can
             <form id="modifyBookingForm" method="POST" action="">
                 <input type="hidden" name="action" value="modify_booking">
                 <input type="hidden" name="id" id="mb_booking_id" value="">
+                <input type="hidden" name="_row_hash" id="mb_row_hash" value="">
                 <div class="modal-body">
                     <div class="form-group">
                         <label><i class="fas fa-hashtag"></i> Booking Reference</label>
@@ -11691,6 +11722,7 @@ require_once __DIR__ . '/../includes/booking-group-ops.php'; // G4: rh_group_can
             const modal = document.getElementById('modifyBookingModal');
             setBookingPageModalOpen(modal, true);
             document.getElementById('mb_booking_id').value = bookingId;
+            document.getElementById('mb_row_hash').value = ''; // never carry another booking's (or an older open's) hash
             document.getElementById('mb_ref').value = bookingRef || '';
             document.getElementById('mb_full_edit_link').href = 'edit-booking.php?id=' + encodeURIComponent(bookingId);
 
@@ -11715,6 +11747,7 @@ require_once __DIR__ . '/../includes/booking-group-ops.php'; // G4: rh_group_can
                         const el = document.getElementById(id);
                         if (el) el.value = (v ?? '');
                     };
+                    set('mb_row_hash', b._row_hash); // what the booking was when the modal opened (stale-edit check on save)
                     set('mb_guest_name', b.guest_name);
                     set('mb_guest_email', b.guest_email);
                     set('mb_guest_phone', b.guest_phone);

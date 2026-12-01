@@ -67,7 +67,8 @@ if (!function_exists('rh_ai_import_tools')) {
     function rh_ai_import_meanings(): array
     {
         return [
-            'possible-typo' => 'Two names (or a name and an existing stock item) look almost the same: is one a typing mistake?',
+            // Liwonde 630d7ca: against an existing item the question must be answered (no answer picked in advance)
+            'possible-typo' => 'Two names (or a name and an existing stock item) look almost the same: is one a typing mistake? "Did you mean <existing stock item>?" must be answered before Confirm, with no answer picked for you: Yes puts the rows on the existing item, No makes a new item. Two similar names inside the file is an optional question.',
             'bad-value' => 'A cell holds something that cannot be used as this value (a dash, text in a number column, a negative). Fix it in the file and upload again, or skip the row.',
             'conflict' => 'The same item has different values (for example two prices) on different rows: which one is right?',
             'merge-conflict' => 'Rows that are the same item disagree on a value: which one is right?',
@@ -596,6 +597,10 @@ if (!function_exists('rh_ai_import_tools')) {
             '/^' . $imp . ' (?:status|progress|questions)\s*\??$/u',
             '/^(?:is|are) ' . $imp . ' ready(?: to confirm| to go)?\s*\??$/u',
             '/^why can(?:\'?t|not) i confirm ' . $imp . '\s*\??$/u',
+            // Liwonde 630d7ca: "why can't I finish the import", "the import says did you mean" (later-review item 2026-12-01)
+            '/^why can(?:\'?t|not) i (?:finish|complete|continue|go ahead with|carry on with|save) ' . $imp . '\s*\??$/u',
+            '/^(?:why (?:does|is) )?' . $imp . ' (?:says?|saying|asks?|asking|keeps? asking) (?:me )?["\']?did you mean\b.{0,80}$/u',
+            '/^what does ["\']?did you mean["\']? mean (?:on|in) ' . $imp . '\s*\??$/u',
             '/^(?:open )?questions (?:are )?(?:left|open|still open|waiting) (?:on|in|for) ' . $imp . '\s*\??$/u',
         ];
         foreach ($re as $r) {
@@ -688,6 +693,13 @@ if (!function_exists('rh_ai_import_tools')) {
         }
         if ($lines) {
             $out .= "\n\n" . implode("\n", $lines);
+        }
+        // Liwonde 630d7ca: a "Did you mean <existing stock item>?" question has no answer picked in advance and stops Confirm
+        foreach ((array)$r['questions'] as $q) {
+            if (is_array($q) && empty($q['answered']) && !empty($q['blocks_confirm']) && ($q['type'] ?? '') === 'possible-typo') { // only the existing-item one blocks (the in-file one is optional)
+                $out .= "\n\nA \"Did you mean <existing stock item>?\" question must be answered before Confirm: no answer is picked for you. **Yes** puts the rows on the existing stock item; **No** makes a new item (so a slip such as \"Kuche-Kuche\" never becomes a second \"Kuchekuche\" by itself).";
+                break;
+            }
         }
         return $out . "\n\nYou answer these on the Import screen; ask me what any of them means.";
     }

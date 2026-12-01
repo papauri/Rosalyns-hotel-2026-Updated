@@ -684,7 +684,23 @@ function rh_ai_pv_edit_booking(PDO $db, array $user, array $a): array
         }
         $fp = [$total, true];
     }
-    $fields = [['action', 'modify_booking'], ['id', (string)(int)$b['id']]];
+    // Quick Modify's stale-edit check (admin/bookings.php modify_booking refuses a post without a valid _row_hash): the
+    // hash of the modal's own columns from a PLAIN read of the row, as the modal takes it when it opens. rh_ai_confirm
+    // runs this preview again, so the hash is the row as it is at Confirm (fp still guards price / availability).
+    require_once dirname(__DIR__) . '/stale-edit.php';
+    require_once dirname(__DIR__) . '/booking-stale-edit.php';
+    $hCols = rh_booking_quick_modify_stale_cols();
+    $hSt = $db->prepare('SELECT `' . implode('`, `', $hCols) . '` FROM bookings WHERE id = ?');
+    $hSt->execute([(int)$b['id']]);
+    $hRow = $hSt->fetch(PDO::FETCH_ASSOC);
+    if (!$hRow) {
+        return ['error' => 'No booking found for that reference.'];
+    }
+    $rowHash = rh_stale_hash($hRow, $hCols);
+    // In fp too (review 2026-12-01): a booking changed by someone else after this card was made gives a new card to check
+    // at Confirm, never a silent overwrite of their change (Confirm compares fp before anything is replayed).
+    $fp['row_hash'] = $rowHash;
+    $fields = [['action', 'modify_booking'], ['id', (string)(int)$b['id']], ['_row_hash', $rowHash]];
     foreach ($changes as $col => $v) {
         $fields[] = [$col, (string)$v];
     }
@@ -2237,7 +2253,9 @@ function rh_ai_confirm(PDO $db, array $user, int $id, array $edits = [], string 
             $db->prepare("INSERT INTO ai_actions (conversation_id, user_id, action_key, params_json, preview_json, status, client_uuid, expires_at) VALUES (?, ?, ?, ?, ?, 'proposed', ?, DATE_ADD(NOW(), INTERVAL " . (int)RH_AI_CARD_MINUTES . " MINUTE))")
                 ->execute([(int)$row['conversation_id'], $uid, $key, json_encode(['args' => $newArgs], JSON_UNESCAPED_UNICODE), json_encode($new, JSON_UNESCAPED_UNICODE | JSON_PARTIAL_OUTPUT_ON_ERROR), $uuid]);
             $nid = (int)$db->lastInsertId();
-            return $done(['success' => false, 'changed' => true, 'error' => 'The price or availability changed since this card was made. Check the new card before confirming.',
+            $onlyRow = isset($old['fp']['row_hash'], $new['fp']['row_hash']) && $old['fp']['row_hash'] !== $new['fp']['row_hash']
+                && json_encode(array_diff_key((array)$old['fp'], ['row_hash' => 1])) === json_encode(array_diff_key((array)$new['fp'], ['row_hash' => 1]));
+            return $done(['success' => false, 'changed' => true, 'error' => ($onlyRow ? 'The booking was changed by someone else since this card was made.' : 'The price or availability changed since this card was made.') . ' Check the new card before confirming.',
                 'card' => rh_ai_card_public($db, $id), 'new_card' => rh_ai_card_public($db, $nid)]);
         }
         $steps = $new['steps'];

@@ -478,9 +478,18 @@ function rh_kb_parse_file(string $path, string $file): ?array
     $h3 = null;          // current sub-section entry
     $flush = static function (?array &$e) use (&$entries) {
         if ($e !== null) {
+            $bullets = $e['bullets'] ?? [];
+            unset($e['bullets']);
             $e['text'] = trim(preg_replace('/\s+/u', ' ', $e['text']) ?? '');
             if ($e['text'] !== '' || ($e['steps'] ?? [])) {
                 $entries[] = $e;
+            }
+            if (mb_strlen($e['text']) > 4000) {
+                foreach ($bullets as $b) {
+                    $entries[] = ['type' => 'section', 'file' => $e['file'], 'guide' => $e['guide'], 'anchor' => $e['anchor'],
+                        'parent' => $e['parent'] ?? $e['title'], 'heading' => $b['lead'], 'title' => $b['lead'], 'text' => $b['text']]
+                        + ($b['mods'] ? ['mods' => $b['mods']] : []);
+                }
             }
         }
         $e = null;
@@ -564,6 +573,25 @@ function rh_kb_parse_file(string $path, string $file): ?array
             }
             $text = implode(' ', $kept);
         }
+        if ($tag === 'ul') {
+            // Bullets that start with a bold label (long sections only, see $flush): each becomes its own entry,
+            // so a long list is searched point by point, not as one big block.
+            foreach ($xp->query('./li', $n) as $li) {
+                $lead = $xp->query('./strong|./b', $li)->item(0);
+                $leadText = trim(rh_kb_text($lead), " \t.:;");
+                $liText = rh_kb_text($li);
+                if ($lead && mb_strlen($leadText) >= 3 && mb_strlen($leadText) <= 80 && mb_strlen($liText) >= 120
+                    && stripos($liText, rh_kb_text($lead)) === 0) {
+                    $liMod = rh_kb_mod_attr($li);
+                    $bullet = ['lead' => $leadText, 'text' => $liText, 'mods' => array_merge($ctxMods, $liMod !== '' ? [$liMod] : [])];
+                    if ($h3 !== null) {
+                        $h3['bullets'][] = $bullet;
+                    } else {
+                        $h2['bullets'][] = $bullet;
+                    }
+                }
+            }
+        }
         $h3Own = $h3 !== null && ($h3['mods'] ?? []) !== ($h2['mods'] ?? []); // tagged sub-section: stays out of its parent's text
         if ($target === 'h3') {
             $h3['text'] .= ' ' . $text;
@@ -583,13 +611,33 @@ function rh_kb_parse_file(string $path, string $file): ?array
     $flush($h3);
     $flush($h2);
 
-    // Keep the payload sensible: long reference tables are still searchable by their first part.
-    foreach ($entries as &$e) {
-        if (mb_strlen($e['text']) > 4000) {
-            $e['text'] = mb_substr($e['text'], 0, 4000);
+    // A long section is split into parts of about 4000 characters (at a sentence end), each its own entry
+    // with the same title and link, so nothing past the first part drops out of the search.
+    $split = [];
+    foreach ($entries as $e) {
+        $text = (string)$e['text'];
+        $part = 0;
+        while (mb_strlen($text) > 4000) {
+            $cut = mb_strrpos(mb_substr($text, 0, 4000), '. ');
+            $cut = ($cut !== false && $cut > 2000) ? $cut + 1 : 4000;
+            $piece = $e;
+            $piece['text'] = trim(mb_substr($text, 0, $cut));
+            $piece['part'] = $part;
+            if ($part > 0) {
+                unset($piece['steps']); // the steps stay on the first part
+            }
+            $split[] = $piece;
+            $text = trim(mb_substr($text, $cut));
+            $part++;
         }
+        $e['text'] = $text;
+        if ($part > 0) {
+            unset($e['steps']);
+            $e['part'] = $part;
+        }
+        $split[] = $e;
     }
-    unset($e);
+    $entries = $split;
 
     return ['guide' => $guide, 'entries' => $entries];
 }
@@ -1036,7 +1084,19 @@ function rh_kb_search(string $q, int $limit = 10, ?array $state = null): array
         return $b[0] <=> $a[0];
     });
     $out = [];
-    foreach (array_slice($pool, 0, $limit) as [$score, $e]) {
+    $seenParts = [];
+    foreach ($pool as [$score, $e]) {
+        if (count($out) >= $limit) {
+            break;
+        }
+        if (isset($e['part'])) {
+            // Parts of one long section: show the best-scoring part once.
+            $k = $e['file'] . '#' . $e['anchor'] . '|' . $e['title'];
+            if (isset($seenParts[$k])) {
+                continue;
+            }
+            $seenParts[$k] = true;
+        }
         $e['score'] = round($score, 1);
         $e['snippet'] = rh_kb_snippet($e, $terms);
         $e['url'] = rh_kb_entry_url($e, $q);

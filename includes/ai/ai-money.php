@@ -487,6 +487,26 @@ function rh_ai_last_payment(PDO $db, int $bookingId): ?array
     return $p ? ['amount' => rh_ai_money((float)$p['total_amount']), 'method' => str_replace('_', ' ', (string)$p['payment_method']), 'date' => (string)$p['payment_date'], 'receipt' => (string)($p['receipt_number'] ?? '')] : null;
 }
 
+/**
+ * Every payment received on one room booking, oldest first (the rows rh_ai_last_payment reads: no refund rows, money
+ * received only), at most $cap, plus how many there are. null when it could not be read. Later-review fix 2026-12-01:
+ * "when did X pay" lists them all; refunds and pending rows stay on the booking's Paid "i".
+ */
+function rh_ai_room_payments(PDO $db, int $bookingId, int $cap = 10): ?array
+{
+    try {
+        $st = $db->prepare("SELECT total_amount, payment_method, payment_date, receipt_number FROM payments WHERE booking_type = 'room' AND booking_id = ? AND deleted_at IS NULL
+                            AND COALESCE(payment_type, '') <> 'refund' AND payment_status IN ('completed', 'paid', 'refunded', 'partially_refunded') ORDER BY payment_date ASC, id ASC");
+        $st->execute([$bookingId]);
+        $all = $st->fetchAll(PDO::FETCH_ASSOC);
+    } catch (Throwable $e) {
+        return null;
+    }
+    $rows = array_map(static fn($p) => ['amount' => rh_ai_money((float)$p['total_amount']), 'method' => str_replace('_', ' ', (string)$p['payment_method']), 'date' => (string)$p['payment_date'],
+        'receipt' => (string)($p['receipt_number'] ?? '')], array_slice($all, -max(1, $cap))); // the latest $cap, oldest first
+    return ['count' => count($all), 'rows' => $rows];
+}
+
 /** The room booking a money line is about: focus / on screen ('' asked), a reference, or one clear name. 0 = none. */
 function rh_ai_money_booking(PDO $db, array $user, int $conv, string $who, array $focus, int $pageBooking): int
 {
@@ -719,6 +739,14 @@ function rh_ai_money_booking_text(PDO $db, array $res, string $ask, int $id): st
         case 'last':
             $head = $last ? '**' . $lastLine . '**' : '**No payment is recorded yet** on this booking (' . $f($owed) . ' to pay).';
             $lastLine = '';
+            // "When did X pay" (later-review fix 2026-12-01): every payment, not only the last, and the screen that lists
+            // payments and refunds together (Booking details, the "i" next to Paid)
+            $all = $last ? rh_ai_room_payments($db, $id) : null;
+            if ($all !== null && $all['count'] > 1) {
+                $pl = array_map(static fn($p) => date('D j M Y', strtotime($p['date'])) . ' · ' . $f($p['amount']) . ($p['method'] !== '' ? ' (' . $p['method'] . ')' : '') . ($p['receipt'] !== '' ? ', receipt ' . $p['receipt'] : ''), $all['rows']);
+                $head .= "\n\n" . 'All ' . $all['count'] . ' payments on this booking (oldest first' . ($all['count'] > count($pl) ? ', the latest ' . count($pl) . ' shown' : '') . '):' . rh_ai_local_lines($pl);
+            }
+            $head .= "\n\n" . 'Every payment and refund is listed on **Booking details**: click the "i" next to **Paid** (top strip or payment panel; tap it on a phone).';
             break;
         case 'total':
             $head = '**The bill is ' . $f($total) . '** - paid ' . $f($paid) . '; ' . ($owed <= BALANCE_TOLERANCE ? 'nothing is owed.' : 'still to pay: ' . $f($owed) . '.');

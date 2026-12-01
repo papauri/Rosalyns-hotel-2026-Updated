@@ -875,6 +875,7 @@ if (getenv('AI_TEST_ATTN_NOTE_ONLY')) { goto rh_ai_test_attn_note; } // only the
 if (getenv('AI_TEST_MONEY_1121_ONLY')) { goto rh_ai_test_money_1121; } // only the 2026-11-21 money faults (unpaid by name, booking ids, the group total)
 if (getenv('AI_TEST_SYNC_ONLY')) { goto rh_ai_test_sync_1113; } // only the 2026-11-13 sync checks (stay permissions, company split, guest history, refund day)
 if (getenv('AI_TEST_SYNC_1201_ONLY')) { goto rh_ai_test_sync_1201; } // only the 2026-12-01 sync checks (price & value changes, package_ack, how-to pointers)
+if (getenv('AI_TEST_LATER_1201_ONLY')) { goto rh_ai_test_later_1201; } // only the 2026-12-01 later items (expired wording, Milk, payments, pre-arrival days, credit notes, menu prices, online today, super admin)
 
 // ════ Tools: read only, no forbidden tool ════
 $reg = rh_ai_tool_registry();
@@ -8154,6 +8155,292 @@ try {
     bad('Sync 2026-12-01 database checks threw', get_class($e) . ': ' . $e->getMessage() . ' @' . $e->getLine());
 }
 if (getenv('AI_TEST_SYNC_1201_ONLY')) {
+    echo "$pass passed, $fail failed" . ($skip ? ", $skip skipped" : '') . "\n";
+    exit($fail ? 1 : 0);
+}
+
+// ── Later items 2026-12-01 (GUIDES_AI_SYNC.md Pending, Assistant lines): expired said as expired with the typed reason,
+//    "is Milk expired" never a booking, "when did X pay" lists every payment + the Paid "i", pre-arrival days as the job
+//    reads them, rh_dec_base leaves credit-note payments out, Reactivate refuses a tentative hold, menu price changes,
+//    bookings made online today, the model prices answer for a super admin.
+//    Run alone: AI_TEST_LATER_1201_ONLY=1 php scripts/tests/ai_assistant_test.php
+//    Pure first, then Liwonde-only database checks inside one transaction that is rolled back (no network, no email). ──
+rh_ai_test_later_1201:
+echo "\n-- Later items 2026-12-01 --\n";
+try {
+    require_once $root . '/includes/ai/ai-actions.php';
+    require_once $root . '/includes/ai/ai-money.php';
+    require_once $root . '/includes/ai/ai-desk.php';
+    require_once $root . '/includes/ai/ai-decisions.php';
+    // 1. An expired booking is said as expired (never "cancelled") and the reason staff typed is quoted
+    $l1Ev = static fn(string $detail, string $kind = 'status', string $what = 'Hold expired') => rh_ai_stay_facts_from([['at' => '2026-11-20 09:00:00', 'who' => 'Front Desk', 'what' => $what, 'detail' => $detail, 'kind' => $kind]]);
+    $l1H = static fn(array $stay, string $st = 'expired') => ['guest_name' => 'Qd Guest', 'reference' => 'LSH-QL1', 'status' => $st, 'stay' => $stay];
+    $l1Why = ['fact' => 'cancelled', 'who' => '', 'yesno' => false, 'why' => true];
+    $l1A = rh_ai_desk_stay_text($l1H($l1Ev('Guest asked us to drop the hold')), $l1Why);
+    $l1B = rh_ai_desk_stay_text($l1H($l1Ev('{"previous_status":"tentative","new_status":"expired"}')), $l1Why);
+    $l1C = rh_ai_desk_stay_text($l1H($l1Ev("Status: Tentative → Expired\nReason: Deposit not received", 'cancel', 'Hold expired and the booking was cancelled')), ['fact' => 'cancelled', 'who' => '', 'yesno' => true]);
+    $l1D = rh_ai_desk_stay_text($l1H(rh_ai_stay_facts_from([])), $l1Why);
+    $l1X = rh_ai_desk_stay_text($l1H($l1Ev("Status: Confirmed → Cancelled\nReason: Flight cancelled", 'cancel', 'Booking cancelled'), 'cancelled'), $l1Why);
+    $l1Head = static fn(string $t): string => (string)strstr($t . "\n\n", "\n\n", true); // the answer itself (before the pointer and booking lines)
+    check(strpos($l1A, 'expired on **Fri 20 Nov 2026, 09:00**') !== false && strpos($l1A, 'Reason given: "Guest asked us to drop the hold"') !== false && strpos($l1A, 'staff only') !== false
+        && stripos($l1Head($l1A), 'cancel') === false && strpos($l1B, 'Reason given') === false && stripos($l1Head($l1B), 'cancel') === false && strpos($l1B, 'expired on') !== false
+        && strpos($l1C, 'Yes - ') === 0 && strpos($l1C, 'Reason given: "Deposit not received"') !== false && strpos($l1C, 'cancellation email') === false && stripos($l1Head($l1C), 'cancel') === false
+        && strpos($l1D, 'expired: the hold ran out') !== false && stripos($l1Head($l1D), 'cancel') === false,
+        'expired booking: said as expired, never "cancelled"; the reason staff typed (hold log or History) is quoted for staff, a job\'s JSON note never is; no expiry step still says when was not recorded', json_encode([$l1A, $l1B, $l1C, $l1D]));
+    check(strpos($l1X, 'was cancelled on') !== false && strpos($l1X, 'Reason given: "Flight cancelled"') !== false && strpos($l1X, 'the guest cancellation email does not show it') !== false,
+        'a cancelled booking keeps its answer: the reason quoted, with the cancellation-email note', $l1X);
+    // 2. "Is Milk expired?": a capitalised stock / gym word is never a booking name; a title, a booking word or a guest name on file still is
+    $GLOBALS['__rh_ai_people'] = ['full' => ['zqlater banda' => 'GUEST'], 'part' => ['zqlater' => 'GUEST', 'banda' => 'GUEST', 'jaylater' => 'STAFF'], 'shared' => []];
+    $l2 = static fn(string $q) => rh_ai_desk_stay_question($pdo, rh_ai_desk_clean($q));
+    check($l2('Is Milk expired?') === null && $l2('is Milk expired') === null && $l2('Has Yoghurt expired?') === null && $l2('when did Chicken expire') === null
+        && $l2("has Milk's membership expired") === null && $l2('why did Milk expire') === null,
+        '"Is Milk expired?", "Has Yoghurt expired?", "when did Chicken expire": a capitalised stock / gym word never reads as a booking or guest name');
+    check(($l2("has Kalulater's booking expired")['who'] ?? '') === 'Kalulater' && ($l2('has Kalulater’s booking expired')['who'] ?? '') === 'Kalulater' &&($l2('has Mr Kalulater expired')['who'] ?? '') === 'Kalulater'
+        && ($l2('why did Zqlater expire')['who'] ?? '') === 'Zqlater' && ($l2('has Zqlater Banda expired')['who'] ?? '') === 'Zqlater Banda'
+        && ($l2('when did this booking expire')['fact'] ?? '') === 'cancelled' && ($l2('has Kalulater checked out')['who'] ?? '') === 'Kalulater',
+        'a booking word ("X\'s booking"), a title ("Mr X") or a guest name on file still asks about the booking; other stay questions are unchanged');
+    rh_ai_vault_people_reset();
+    // 3. "When did X pay": still the money answer, now with every payment and the Paid "i"
+    check((rh_ai_money_read_intent('when did Banda pay')['ask'] ?? '') === 'last' && (rh_ai_money_read_intent('When did Mr Banda pay?')['who'] ?? '') === 'Banda',
+        '"when did Banda pay" is still the money answer about Banda\'s payments');
+    // 4. Pre-arrival reminder days: the job's own reading (out of 1..14 = 1, not clamped to 14)
+    $l4Prev = $GLOBALS['_SITE_SETTINGS']['booking_prearrival_reminder_days'] ?? null;
+    $l4 = [];
+    foreach (['20' => 1, '7' => 7, '0' => 1, '14' => 14] as $raw => $want) {
+        $GLOBALS['_SITE_SETTINGS']['booking_prearrival_reminder_days'] = (string)$raw; // in memory only: never written
+        require_once $root . '/admin/includes/guest-lifecycle-lib.php';
+        $l4[$raw] = [(int)guest_lifecycle_settings()['prearrival_days'], $want];
+    }
+    if ($l4Prev === null) {
+        unset($GLOBALS['_SITE_SETTINGS']['booking_prearrival_reminder_days']);
+    } else {
+        $GLOBALS['_SITE_SETTINGS']['booking_prearrival_reminder_days'] = $l4Prev;
+    }
+    $l4Src = (string)file_get_contents($root . '/includes/ai/ai-desk.php');
+    check(!array_filter($l4, static fn($x) => $x[0] !== $x[1]) && strpos($l4Src, "guest_lifecycle_settings()['prearrival_days']") !== false
+        && strpos($l4Src, "max(1, min(14, (int)getSetting('booking_prearrival_reminder_days'") === false,
+        'pre-arrival days: the Assistant reads them through the job\'s own guest_lifecycle_settings() (20 -> 1, 0 -> 1, 7 -> 7, 14 -> 14), never its own clamp', json_encode($l4));
+    // 6. Reactivate: names the permission as on screen and refuses an expired tentative hold
+    // 7. Menu price changes (pure)
+    $l7 = static fn(string $q) => rh_ai_desk_values_intent(mb_strtolower(rh_ai_desk_clean($q)));
+    check(($l7('When were the menu prices last changed?')['area'] ?? '') === 'menu' && ($l7('when were the menu prices last changed')['item'] ?? null) === ''
+        && ($l7('who changed the menu prices')['area'] ?? '') === 'menu' && ($l7('who changed the menu price of chips')['item'] ?? null) === 'chips'
+        && ($l7('menu price changes today') === null || ($l7('menu price changes today')['area'] ?? '') !== 'recipe')
+        && ($l7('who changed the price of chicken curry')['area'] ?? '') === 'price' && ($l7('who changed the price of chicken curry')['item'] ?? '') === 'chicken curry'
+        && $l7('what are the menu prices') === null && $l7('change the menu prices') === null,
+        '"when were the menu prices last changed", "who changed the menu prices": the Menu screen\'s price changes; other price questions unchanged; a request or a price question never is one');
+    // 8. Bookings made online today (pure)
+    $l8 = static fn(string $q) => rh_ai_desk_pointer_intent(rh_ai_desk_clean($q))['key'] ?? null;
+    $l8Want = ['bookings made online today', 'Show bookings made online today', 'which bookings were made online today?', 'online bookings today', "today's online bookings",
+        'show me the bookings made on the website today', 'any bookings that came in through a booking link today', 'list online bookings made today'];
+    $l8Bad = array_values(array_filter($l8Want, static fn($q) => $l8($q) !== 'online_today'));
+    check(!$l8Bad && $l8('show bookings made on the website') === 'online_tab' && $l8('how many bookings were made online today') === null
+        && $l8('make an online booking today') === null && $l8('how many bookings came from the website this month') === null && $l8('bookings made today') === null,
+        '"bookings made online today": the list; "show bookings made on the website" keeps the Online tab pointer; a figure question or a request never is one', implode('; ', $l8Bad));
+    $l8No = rh_ai_desk_pointer_reply($pdo, ['id' => 0, 'role' => 'receptionist'], 0, ['key' => 'online_today', 'who' => ''], [], 0);
+    check(($l8No['route'] ?? '') === 'declined', 'bookings made online today: without the Assistant / Bookings permission the answer is the out-of-scope line', json_encode($l8No));
+    // 11. Import (Liwonde 630d7ca): "Did you mean <existing stock item>?" must be answered, nothing picked in advance
+    require_once $root . '/includes/ai/ai-import.php';
+    $l11R = ['state' => 'review', 'import' => ['file' => 'stock.xlsx', 'job' => 7], 'rows' => ['total' => 3, 'ready' => 2, 'needs_answer' => 1, 'blocked' => 0, 'skipped' => 0],
+        'questions_open' => 1, 'questions_total' => 1, 'questions_blocking_open' => 1, 'can_confirm' => false, 'why_confirm_is_blocked' => '1 question must be answered first.',
+        'questions' => [['type' => 'possible-typo', 'question' => '"Kuche-Kuche" is not in the existing list, but "Kuchekuche" is. Did you mean "Kuchekuche"?', 'answered' => false, 'blocks_confirm' => true, 'closest_existing' => 'Kuchekuche', 'cells' => []]]];
+    $l11T = rh_ai_import_local_text($l11R);
+    $l11In = $l11R;
+    $l11In['questions'][0] = ['type' => 'possible-typo', 'question' => '"Kuche-Kuche" and "Kuchekuche" look alike', 'answered' => false, 'blocks_confirm' => false, 'closest_existing' => 'Kuchekuche', 'cells' => []];
+    check((rh_ai_import_intent("why can't i finish the import")[0] ?? '') === 'import_job' && (rh_ai_import_intent('the import says did you mean kuchekuche')[0] ?? '') === 'import_job'
+        && rh_ai_import_intent("why can't i finish the stock count") === null
+        && strpos($l11T, 'must be answered before Confirm: no answer is picked for you') !== false && strpos($l11T, '**No** makes a new item') !== false
+        && strpos(rh_ai_import_local_text($l11In), 'no answer is picked for you') === false && strpos(rh_ai_import_meanings()['possible-typo'], 'must be answered before Confirm') !== false,
+        '"why can\'t I finish the import" / "the import says did you mean": the review status, and an open "Did you mean <existing item>?" is said to be required with no answer picked; the in-file similar-names question is not', $l11T);
+} catch (Throwable $e) {
+    bad('Later items 2026-12-01 pure checks threw', get_class($e) . ': ' . $e->getMessage() . ' @' . $e->getLine());
+}
+try {
+    if (stripos((string)DB_NAME, 'rosalyn') !== false) {
+        skip('Later items 2026-12-01 database checks: Rosalyn\'s is LIVE, they run at the test hotel only');
+    } elseif (!$chatReady || !rh_ai_memory_ready($pdo)) {
+        skip('Later items 2026-12-01 database checks: the Assistant migrations are not run here');
+    } else {
+        $modsPrevL = $GLOBALS['__rh_ai_module_override'] ?? null;
+        $trPrevL = $GLOBALS['__rh_ai_transport'] ?? null;
+        $pdo->beginTransaction();
+        try {
+            $pwL = 'Aitest-L1201-' . bin2hex(random_bytes(4));
+            $admL = ait_temp_user($pdo, 'admin', $pwL);
+            rh_ai_save_settings(['ai_enabled' => '1', 'ai_paused_reason' => '', 'ai_paused_kind' => '', 'ai_provider' => 'google', 'ai_cloud_enabled' => '1', 'ai_user_daily_token_cap' => '50000000', 'ai_monthly_budget_usd' => '1000',
+                'ai_rate_limit_per_10min' => '5000', 'ai_turn_token_cap' => '60000', 'ai_swarm_models' => '0', 'ai_actions_enabled' => '1', 'ai_router_enabled' => '0'], $pdo);
+            $pdo->exec("INSERT INTO enabled_modules (module_key, module_name, description, is_enabled, sort_order) VALUES ('ai_assistant', 'Assistant', '', 1, 90) ON DUPLICATE KEY UPDATE is_enabled = 1");
+            rh_ai_store_key('google', 'AIzaFAKEKEYFORTESTSONLY0123456789abcd', (int)$admL['id'], $pdo);
+            $pdo->exec("UPDATE ai_models SET is_selected = 0, role = NULL WHERE is_selected = 1");
+            $miL = $pdo->prepare("INSERT INTO ai_models (provider, model_id, label, capability_rank, source, is_selected, role, price_in_per_mtok, price_out_per_mtok) VALUES ('google', ?, ?, ?, 'catalog', 1, ?, ?, ?)
+                                  ON DUPLICATE KEY UPDATE is_selected = 1, role = VALUES(role)");
+            $miL->execute(['gemini-3.8-flash', 'Gemini 3.8 Flash', 92, 'primary', 0.75, 3.75]);
+            $miL->execute(['gemini-3.5-flash-lite', 'Gemini 3.5 Flash-Lite', 86, 'fast', 0.30, 2.50]);
+            rh_ai_set_transport(static function ($method, $url, $headers, $body, $timeout) { // any model call is counted (a local answer makes none)
+                $GLOBALS['ai2_calls'][] = ['url' => $url];
+                return ['http' => 200, 'body' => json_encode(rh_ai_fake_body(ai2_prov($url), ['text' => 'MODEL ANSWER', 'usage' => ['in' => 100, 'out' => 20]], ''))];
+            });
+            $GLOBALS['__rh_ai_module_override'] = array_merge(array_fill_keys(['bookings', 'housekeeping', 'pos', 'stock', 'conference', 'gym', 'finance', 'website_cms', 'station_kds', 'station_bds', 'station_cds', 'station_room_service', 'restaurant_page', 'events'], false),
+                array_fill_keys(['bookings', 'housekeeping', 'pos', 'stock', 'conference', 'gym', 'finance', 'restaurant_page', 'events'], true));
+            $askL = static function (string $msg, array $who) use ($pdo): array {
+                $pdo->exec('DELETE FROM ai_tool_cache');
+                $GLOBALS['ai2_calls'] = [];
+                $r = rh_ai_turn($pdo, $who, ['conversation_id' => 0, 'message' => $msg, 'page' => 'dashboard.php']);
+                return ['route' => (string)($r['route'] ?? ''), 'text' => (string)($r['reply'] ?? ''), 'calls' => count($GLOBALS['ai2_calls'] ?? []), 'error' => (string)($r['error'] ?? '')];
+            };
+            $bkL = $pdo->prepare("INSERT INTO bookings (booking_reference, room_id, guest_name, guest_email, guest_phone, check_in_date, check_out_date, number_of_nights, number_of_guests, adult_guests, child_guests,
+                                  total_amount, total_with_vat, amount_paid, amount_due, status, created_at) VALUES (?, (SELECT MIN(id) FROM rooms), ?, 'aitl@example.invalid', '+265 991 000 121', DATE_ADD(CURDATE(), INTERVAL 300 DAY), DATE_ADD(CURDATE(), INTERVAL 302 DAY), 2, 1, 1, 0, 300000, 300000, 0, 300000, 'confirmed', NOW())");
+            $payL = $pdo->prepare("INSERT INTO payments (payment_reference, booking_type, booking_id, booking_reference, payment_date, payment_amount, total_amount, payment_method, payment_status, recorded_by)
+                                   VALUES (?, 'room', ?, ?, ?, ?, ?, ?, 'completed', ?)");
+            // 3. "When did X pay": every payment (oldest first) and the Paid "i" pointer
+            $refP = 'AITLP' . random_int(100000, 999999);
+            $bkL->execute([$refP, 'Aitest Laterpay']);
+            $idP = (int)$pdo->lastInsertId();
+            $payL->execute(['AITLP1' . random_int(10000, 99999), $idP, $refP, date('Y-m-d', strtotime('-9 days')), 100000, 100000, 'cash', (int)$admL['id']]);
+            $payL->execute(['AITLP2' . random_int(10000, 99999), $idP, $refP, date('Y-m-d', strtotime('-2 days')), 50000, 50000, 'bank_transfer', (int)$admL['id']]);
+            $m3 = rh_ai_money_booking_text($pdo, ['money' => ['total' => 300000.0, 'paid' => 150000.0, 'balance_due' => 150000.0], 'currency' => 'MWK', 'guest_name' => 'X', 'reference' => $refP], 'last', $idP);
+            $m3One = rh_ai_money_booking_text($pdo, ['money' => ['total' => 300000.0, 'paid' => 0.0, 'balance_due' => 300000.0], 'currency' => 'MWK', 'guest_name' => 'X', 'reference' => $refP], 'last', 0);
+            $p9 = date('D j M Y', strtotime('-9 days'));
+            $p2 = date('D j M Y', strtotime('-2 days'));
+            check(strpos($m3, 'All 2 payments on this booking (oldest first)') !== false && strpos($m3, $p9 . ' · MWK 100,000.00 (cash)') !== false && strpos($m3, $p2 . ' · MWK 50,000.00 (bank transfer)') !== false
+                && strpos($m3, $p9, (int)strpos($m3, 'All 2 payments')) < strpos($m3, $p2, (int)strpos($m3, 'All 2 payments')) && strpos($m3, '"i" next to **Paid**') !== false && strpos($m3, 'Last payment: MWK 50,000.00') !== false
+                && strpos($m3One, 'No payment is recorded yet') !== false && strpos($m3One, 'All ') === false && strpos($m3One, '"i" next to **Paid**') !== false,
+                '"when did X pay": the last payment first, then every payment oldest first, and the Paid "i" (payments and refunds); no payment = said so, still the pointer', json_encode([$m3, $m3One]));
+            // 10. Change booking card: the replay carries Quick Modify's _row_hash, the one admin/bookings.php modify_booking checks
+            require_once $root . '/includes/stale-edit.php';
+            require_once $root . '/includes/booking-stale-edit.php';
+            $pv10 = rh_ai_pv_edit_booking($pdo, $admL, ['booking_id' => $idP, 'guest_phone' => '+265 991 000 999']);
+            $f10 = [];
+            foreach ((array)($pv10['steps'][0]['fields'] ?? []) as $f) {
+                $f10[$f[0]] = $f[1];
+            }
+            $hashOk = static function (string $posted) use ($pdo, $idP): bool { // the handler's own check, word for word (admin/bookings.php modify_booking)
+                $lk = $pdo->prepare('SELECT * FROM bookings WHERE id = ? FOR UPDATE');
+                $lk->execute([$idP]);
+                $row = $lk->fetch(PDO::FETCH_ASSOC);
+                return $row && preg_match('/^[a-f0-9]{32}$/', $posted) && hash_equals(rh_stale_hash($row, rh_booking_quick_modify_stale_cols()), $posted);
+            };
+            $h10 = (string)($f10['_row_hash'] ?? '');
+            $ok10 = $hashOk($h10);
+            $pdo->prepare("UPDATE bookings SET guest_name = 'Aitest Laterpay Changed' WHERE id = ?")->execute([$idP]); // someone else saves first
+            $stale10 = $hashOk($h10);
+            $pv10b = rh_ai_pv_edit_booking($pdo, $admL, ['booking_id' => $idP, 'guest_phone' => '+265 991 000 999']); // what Confirm re-runs
+            $h10b = '';
+            foreach ((array)($pv10b['steps'][0]['fields'] ?? []) as $f) {
+                $h10b = $f[0] === '_row_hash' ? (string)$f[1] : $h10b;
+            }
+            $bkSrc = (string)file_get_contents($root . '/admin/bookings.php');
+            check(empty($pv10['error']) && ($f10['action'] ?? '') === 'modify_booking' && ($f10['guest_phone'] ?? '') === '+265 991 000 999' && $ok10 && !$stale10 && $h10b !== $h10 && $hashOk($h10b)
+                && strpos($bkSrc, 'hash_equals(rh_stale_hash($mbLocked, rh_booking_quick_modify_stale_cols()), $mbPostedHash)') !== false,
+                'Change booking card: the modify_booking replay carries _row_hash = the handler\'s own rh_stale_hash of the row (accepted); a row changed since is refused, and Confirm\'s fresh preview carries the new hash', json_encode([$pv10['error'] ?? '', $f10, $ok10, $stale10]));
+            // 5. rh_dec_base: a payment made WITH a credit note is guest credit, not money collected (End of Day cash view)
+            $payL->execute(['AITLD1' . random_int(10000, 99999), $idP, $refP, '2001-01-02', 1000, 1000, 'cash', (int)$admL['id']]);
+            $payL->execute(['AITLD2' . random_int(10000, 99999), $idP, $refP, '2001-01-02', 500, 500, 'credit_note', (int)$admL['id']]);
+            $payL->execute(['AITLD3' . random_int(10000, 99999), $idP, $refP, '2001-01-03', 250.25, 250.25, 'mobile_money', (int)$admL['id']]);
+            require_once $root . '/admin/includes/eod-revenue.php';
+            $eodSt = $pdo->prepare("SELECT COALESCE(SUM(total_amount), 0) FROM payments WHERE DATE(payment_date) BETWEEN '2001-01-01' AND '2001-01-03' AND deleted_at IS NULL AND COALESCE(payment_type, '') <> 'refund'
+                                    AND payment_status IN ('paid','completed','refunded','partially_refunded') AND " . rh_eod_cash_row_sql());
+            $eodSt->execute();
+            $base5 = rh_dec_base($pdo, 3, '2001-01-03');
+            check(!empty($base5['ok']) && abs((float)$base5['amount'] - 1250.25) <= BALANCE_TOLERANCE && abs((float)$base5['amount'] - (float)$eodSt->fetchColumn()) <= BALANCE_TOLERANCE,
+                'Decisions base: the credit-note payment (500) is left out, cash 1,000 + mobile money 250.25 = 1,250.25, the same as the End of Day cash-view rule', json_encode($base5));
+            // 2. "Is Milk expired?" through a whole turn: no booking lookup is made, no stay wording
+            $GLOBALS['ai2_calls'] = [];
+            $pdo->exec('DELETE FROM ai_tool_cache');
+            rh_ai_vault_people_reset();
+            $t2 = rh_ai_turn($pdo, $admL, ['conversation_id' => 0, 'message' => 'Is Milk expired?', 'page' => 'dashboard.php']);
+            $c2 = (int)($t2['conversation_id'] ?? 0);
+            $tools2 = $c2 > 0 ? $pdo->query("SELECT COUNT(*) FROM ai_messages WHERE conversation_id = " . $c2 . " AND tool_name IN ('search_bookings', 'booking_history', 'get_booking')")->fetchColumn() : -1;
+            $txt2 = (string)($t2['reply'] ?? '');
+            check($c2 > 0 && (int)$tools2 === 0 && strpos($txt2, 'did not stay') === false && strpos($txt2, 'expired on') === false && strpos($txt2, 'guests match') === false && strpos($txt2, 'Status pill') === false,
+                '"Is Milk expired?" as a whole turn: no booking search or History read, no stay answer', json_encode([$tools2, mb_substr($txt2, 0, 200)]));
+            // 10b. Change booking card: the row hash is in fp, so a booking changed by someone else after the card was made
+            //      gives a new card at Confirm (nothing replayed, their change kept); an unchanged booking still confirms
+            $ppA = rh_ai_propose($pdo, $admL, $c2, 'edit_booking', ['booking_id' => $idP, 'guest_phone' => '+265 991 000 777'], false);
+            $cidA = (int)($ppA['card']['id'] ?? 0);
+            $pdo->prepare("UPDATE bookings SET guest_email = 'other.person@example.invalid' WHERE id = ?")->execute([$idP]); // another person's Quick Modify save
+            $cfA = rh_ai_confirm($pdo, $admL, $cidA, [], $pwL);
+            $bkA = $pdo->query('SELECT guest_email, guest_phone FROM bookings WHERE id = ' . $idP)->fetch(PDO::FETCH_ASSOC);
+            $nidA = (int)($cfA['new_card']['id'] ?? 0);
+            $nPvA = $nidA ? (json_decode((string)$pdo->query('SELECT preview_json FROM ai_actions WHERE id = ' . $nidA)->fetchColumn(), true) ?: []) : [];
+            check(!empty($ppA['ok']) && $cidA > 0 && empty($cfA['success']) && !empty($cfA['changed']) && $nidA > 0 && empty($cfA['steps'])
+                && strpos((string)($cfA['error'] ?? ''), 'changed by someone else since this card was made') !== false
+                && (string)$pdo->query('SELECT status FROM ai_actions WHERE id = ' . $cidA)->fetchColumn() === 'expired'
+                && $bkA['guest_email'] === 'other.person@example.invalid' && $bkA['guest_phone'] !== '+265 991 000 777' && $hashOk((string)($nPvA['fp']['row_hash'] ?? '')),
+                'Change booking card, booking changed by someone else after the card: Confirm replays nothing, says so and gives a new card (built on the row as it is now); their change is kept', json_encode([$ppA['error'] ?? '', $cfA, $bkA]));
+            $ppB = rh_ai_propose($pdo, $admL, $c2, 'edit_booking', ['booking_id' => $idP, 'guest_phone' => '+265 991 000 777'], false);
+            $cfB = rh_ai_confirm($pdo, $admL, (int)($ppB['card']['id'] ?? 0), [], $pwL);
+            $hB = '';
+            foreach ((array)($cfB['steps'][0]['fields'] ?? []) as $f) {
+                $hB = $f[0] === '_row_hash' ? (string)$f[1] : $hB;
+            }
+            check(!empty($ppB['ok']) && !empty($cfB['success']) && empty($cfB['changed']) && $hashOk($hB),
+                'Change booking card, unchanged booking: Confirm succeeds and the replay carries the _row_hash modify_booking accepts', json_encode([$ppB['error'] ?? '', $cfB['error'] ?? '', $hB]));
+            // 6. Reactivate: the on-screen permission name and the tentative-hold refusal
+            $a6 = $askL('Can I bring back an expired booking?', $admL);
+            check($a6['route'] === 'local' && $a6['calls'] === 0 && strpos($a6['text'], '"Reactivate Expired Booking"') !== false && strpos($a6['text'], 'expired **tentative hold** cannot be reactivated') !== false
+                && strpos($a6['text'], 'Reactivate expired bookings') === false,
+                'Reactivate answer: the permission as on screen ("Reactivate Expired Booking") and an expired tentative hold cannot be reactivated', json_encode($a6));
+            // 7. "When were the menu prices last changed": the latest Menu price changes, behind System Logs' permission
+            require_once $root . '/admin/includes/value-change-log.php';
+            $logL = $pdo->prepare("INSERT INTO admin_activity_log (user_id, username, action, details, ip_address, created_at) VALUES (?, ?, 'value_change', ?, '127.0.0.1', ?)");
+            $atL = (string)$pdo->query("SELECT CONCAT(CURDATE(), ' 12:30:00')")->fetchColumn();
+            $logL->execute([(int)$admL['id'], $admL['username'], rh_value_log_details('menu-management.php', 'Aitestlater Stew', 993, 'Price (food)', '7000', '7500', 'money'), $atL]);
+            $logL->execute([(int)$admL['id'], $admL['username'], rh_value_log_details('purchase-orders.php', 'Aitestlater Flour', 994, 'Unit price', '100', '120', 'money'), $atL]);
+            $logL->execute([(int)$admL['id'], $admL['username'], rh_value_log_details('menu-management.php', 'Aitestlater Stew', 993, 'Available', 'Yes', 'No', 'text'), $atL]);
+            $v7 = rh_ai_t_value_changes($pdo, $admL, ['area' => 'menu']);
+            $v7Pages = array_unique(array_column((array)$v7['changes'], 'screen'));
+            $a7 = $askL('When were the menu prices last changed?', $admL);
+            $recL = ait_temp_user($pdo, 'receptionist', 'Aitest-L1201r-' . bin2hex(random_bytes(3)));
+            // the receptionist may use the Assistant (so the System Logs gate itself is what refuses)
+            $pdo->prepare("INSERT INTO user_permissions (user_id, permission_key, is_granted) VALUES (?, 'ai_assistant_use', 1) ON DUPLICATE KEY UPDATE is_granted = 1")->execute([(int)$recL['id']]);
+            $a7r = $askL('When were the menu prices last changed?', $recL);
+            check((int)$v7['changes_found'] >= 1 && $v7Pages === ['Menu'] && strpos(json_encode($v7['changes']), 'Aitestlater Flour') === false && strpos(json_encode($v7['changes']), 'Available') === false
+                && $a7['route'] === 'local' && $a7['calls'] === 0 && strpos($a7['text'], 'Menu price changes') !== false && strpos($a7['text'], 'Aitestlater Stew') !== false && strpos($a7['text'], 'none matching') === false
+                && strpos($a7['text'], 'matching "menu"') === false && $a7r['route'] === 'declined' && $a7r['error'] === '' && $a7r['calls'] === 0 && strpos($a7r['text'], 'Aitestlater') === false,
+                '"when were the menu prices last changed": the latest Menu price changes (not receiving prices, not other Menu fields), never "none matching menu"; a receptionist without System Logs is refused', json_encode([$v7['changes'] ?? $v7, $a7, $a7r]));
+            // 8. Bookings made online today: the list (Online tab rule, made today) + the tab pointer
+            $refO = 'AITLO' . random_int(100000, 999999);
+            $bkL->execute([$refO, 'Aitest Onlinelater']);
+            $idO = (int)$pdo->lastInsertId();
+            $refS = 'AITLS' . random_int(100000, 999999);
+            $bkL->execute([$refS, 'Aitest Desklater']);
+            $idS = (int)$pdo->lastInsertId();
+            $pdo->prepare("INSERT INTO booking_audit_log (booking_id, booking_reference, action, note, performed_by, performed_by_name, performed_at) VALUES (?, ?, 'created', 'Booking made online by Aitest', NULL, 'Aitest Onlinelater', NOW()), (?, ?, 'created', 'Made at the desk', ?, 'Aitest Temp', NOW())")
+                ->execute([$idO, $refO, $idS, $refS, (int)$admL['id']]);
+            $a8 = $askL('Bookings made online today', $admL);
+            $a8Tab = $askL('Show bookings made on the website', $admL);
+            check($a8['route'] === 'local' && $a8['calls'] === 0 && strpos($a8['text'], 'Bookings made online today: ') !== false && strpos($a8['text'], $refO) !== false && strpos($a8['text'], $refS) === false
+                && strpos($a8['text'], '**Online** tab') !== false && strpos($a8Tab['text'], '**Online** tab') !== false && strpos($a8Tab['text'], 'Bookings made online today') === false,
+                '"bookings made online today": the bookings made today by the guest online (website / booking link), not one made at the desk, plus the Online tab; "show bookings made on the website" stays the tab pointer', json_encode([$a8, $a8Tab['text']]));
+            // 9. "Where do the model prices come from" for a super admin: the full answer (not the refusal)
+            $supL = ait_temp_user($pdo, 'admin', 'Aitest-L1201s-' . bin2hex(random_bytes(3)));
+            $pdo->prepare('UPDATE admin_users SET is_super_admin = 1 WHERE id = ?')->execute([(int)$supL['id']]);
+            $supOk = function_exists('rh_is_super_admin') && rh_is_super_admin((int)$supL['id']) && rhCanOpenPage((int)$supL['id'], 'ai-settings.php');
+            $a9 = $askL('Where do the model prices come from?', $supL);
+            check($supOk && $a9['route'] === 'local' && $a9['calls'] === 0 && $a9['error'] === '' && strpos($a9['text'], 'Google\'s own price page') !== false && strpos($a9['text'], 'public price list') !== false
+                && strpos($a9['text'], 'once a day') !== false,
+                '"where do the model prices come from" for a super admin (who may open Assistant Settings): the full answer, locally (Google\'s page first, the public list, daily)', json_encode([$supOk, $a9]));
+        } finally {
+            $pdo->rollBack();
+            rh_ai_vault_forget();
+            rh_ai_vault_people_reset();
+            if (function_exists('clearSettingsCache')) {
+                clearSettingsCache();
+            }
+            rh_ai_settings($pdo, true);
+            $GLOBALS['__rh_ai_module_override'] = $modsPrevL;
+            if ($modsPrevL === null) {
+                unset($GLOBALS['__rh_ai_module_override']);
+            }
+            rh_ai_set_transport($trPrevL ?: $queueTransport);
+            $GLOBALS['ai2_calls'] = [];
+        }
+    }
+} catch (Throwable $e) {
+    bad('Later items 2026-12-01 database checks threw', get_class($e) . ': ' . $e->getMessage() . ' @' . $e->getLine());
+}
+if (getenv('AI_TEST_LATER_1201_ONLY')) {
     echo "$pass passed, $fail failed" . ($skip ? ", $skip skipped" : '') . "\n";
     exit($fail ? 1 : 0);
 }

@@ -268,7 +268,8 @@ function rh_ai_t_value_changes(PDO $db, array $user, array $a): array
         $checked++;
         $field = mb_strtolower($p['field']);
         if (($area === 'recipe' && $p['page'] !== 'stock-recipes.php') || ($area === 'delivery' && $p['page'] !== 'purchase-orders.php')
-            || ($area === 'cost' && $p['page'] !== 'stock-count.php') || ($area === 'price' && mb_strpos($field, 'price') === false)) {
+            || ($area === 'cost' && $p['page'] !== 'stock-count.php') || ($area === 'price' && mb_strpos($field, 'price') === false)
+            || ($area === 'menu' && ($p['page'] !== 'menu-management.php' || mb_strpos($field, 'price') === false))) {
             continue;
         }
         $hay = mb_strtolower($p['item'] . ' ' . $p['field']);
@@ -330,6 +331,16 @@ function rh_ai_desk_values_intent(string $l): ?array
     if ($item === null || mb_strlen($item) > 60 || preg_match('/\b(?:it|this|that|them|they)\b/u', $item)) {
         return null;
     }
+    // "When were the menu prices last changed", "who changed the menu prices" (later-review fix 2026-12-01): the Menu
+    // screen's own price changes, not an item called "menu"
+    if (preg_match('/^prices?$/u', $area) && preg_match('/^(?:the\s+)?(?:menu|menu items?|food and drinks?|food & drinks?)$/u', $item)) {
+        $item = '';
+        $area = 'menu prices';
+    }
+    if (preg_match('/^menu prices?$/u', $area)) {
+        $today = rh_ai_today();
+        return ['item' => $item, 'area' => 'menu', 'from' => $p !== null ? $p['from'] : '', 'to' => $p !== null ? min($p['to'], $today) : '', 'when' => $p !== null ? $p['label'] : ''];
+    }
     $kind = preg_match('/recipe/u', $area) ? 'recipe' : (preg_match('/delivery|receiving|invoice|supplier|purchase/u', $area) ? 'delivery'
         : (preg_match('/cost/u', $area) ? 'cost' : (preg_match('/^price|menu|selling/u', $area) && strpos($area, 'value') === false ? 'price' : '')));
     $today = rh_ai_today();
@@ -343,7 +354,7 @@ function rh_ai_desk_values_text(array $r, string $when = ''): string
         return (string)$r['error'];
     }
     $what = (string)($r['item_asked'] ?? '');
-    $kind = ['recipe' => 'recipe amount', 'delivery' => 'receiving price', 'cost' => 'opening count cost', 'price' => 'price'][(string)($r['area'] ?? '')] ?? 'price or value';
+    $kind = ['recipe' => 'recipe amount', 'delivery' => 'receiving price', 'cost' => 'opening count cost', 'price' => 'price', 'menu' => 'menu price'][(string)($r['area'] ?? '')] ?? 'price or value';
     $span = $when !== '' ? ' ' . $when : '';
     $found = (int)($r['changes_found'] ?? 0);
     $checked = (int)($r['changes_checked'] ?? 0);
@@ -1181,6 +1192,13 @@ function rh_ai_stay_facts_from(array $events): array
         } elseif ($kind === 'cancel') {
             $r = $reasonOf($e, 'Reason');
             $out['cancelled'] = $one($e) + ($r !== '' ? ['note' => $r] : ['note_recorded' => 'no reason on the History']);
+        } elseif ($kind === 'status' && $what === 'Hold expired') {
+            // A tentative hold expired by hand or by the hold job (tentative_booking_log, rh_hist_from_tentative): its detail
+            // is the reason staff typed, as the Bookings Status pill's "Why" shows it; the job's JSON blob is never a reason
+            // (admin/includes/booking-status-info.php). Later-review fix 2026-12-01.
+            $r = trim((string)($e['detail'] ?? ''));
+            $r = ($r !== '' && $r[0] !== '{' && !is_array(json_decode($r, true))) ? $r : '';
+            $out['expired'] = $one($e) + ($r !== '' ? ['note' => $r] : []);
         } elseif ($kind === 'status' && preg_match('/no.?show/i', $what)) {
             $r = $reasonOf($e, 'No-show note');
             $out['no_show'] = $one($e) + ($r !== '' ? ['note' => $r] : ['note_recorded' => 'no note on the History']);
@@ -1624,6 +1642,18 @@ function rh_ai_desk_stay_question(PDO $db, string $m): ?array
     if (isset($people['full'][$lw])) {
         return $people['full'][$lw] === 'STAFF' && !isset($people['shared'][$lw]) ? null : $si;
     }
+    // "Is Milk expired?" (later-review fix 2026-12-01): a capital letter alone does not make a stock or gym item a guest.
+    // An "expire" question names a booking only with a title ("has Mr Kalua expired"), a booking word ("has Banda's
+    // booking expired") or a guest name on file; anything else is left to the stock / gym answers.
+    if (preg_match('/\bexpire[sd]?\b/iu', $m) && !preg_match('/\b(?:mr|mrs|ms|miss|mx|dr|prof|mister|madam)\.?\s+\p{L}/iu', $m)
+        && !preg_match("/(?:'s|s')\s+(?:booking|reservation|stay)\b/iu", str_replace(['’', '‘'], "'", $m))) {
+        foreach (preg_split('/\s+/u', $lw) as $w) {
+            if (($people['part'][$w] ?? '') === 'GUEST' || isset($people['shared'][$w])) {
+                return $si;
+            }
+        }
+        return null;
+    }
     foreach (preg_split('/\s+/u', $lw) as $w) {
         if (($people['part'][$w] ?? '') !== 'STAFF' || isset($people['shared'][$w])) {
             return $si; // a guest's name word, or one nobody has yet: a stay question
@@ -1785,7 +1815,14 @@ function rh_ai_desk_stay_text(array $h, array $si): string
     $statusWords = str_replace('-', ' ', $st);
     // An expired booking (admin/includes/booking-status-info.php, the Bookings Status pill): the hold ran out or it was
     // not paid or confirmed in time, and the room was released (sync 2026-11-26)
-    $expiredWhy = 'the hold ran out or it was not paid or confirmed in time, so it was cancelled and the room released (free to book again).';
+    // Never "cancelled" (later-review fix 2026-12-01): an expired booking is said as expired, as the Status pill does.
+    $expiredWhy = 'the hold ran out or it was not paid or confirmed in time, so it expired: room released (free to book again).';
+    // The expiry step: the History's status step, else the tentative hold log's "Hold expired" (which carries the typed reason)
+    $ex = $s['expired'] ?? null;
+    if ($st === 'expired' && !$cx && $ex) {
+        $cx = $ex;
+    }
+    $exNote = $st === 'expired' ? (trim((string)($cx['note'] ?? '')) !== '' ? $cx : ($ex && trim((string)($ex['note'] ?? '')) !== '' ? $ex : null)) : null;
     // The reason staff typed when cancelling / marking no-show (rh_ai_stay_facts_from 'note', quoted as data by the
     // vault): internal to staff, the guest's cancellation email never carries it (owner 2026-11-25).
     $why = !empty($si['why']);
@@ -1797,7 +1834,10 @@ function rh_ai_desk_stay_text(array $h, array $si): string
         }
         if ($n !== '') {
             return ' ' . ($kind === 'noshow' ? 'No-show note' : 'Reason given') . ': "' . $n . '" (kept on the booking History for staff only'
-                . ($kind === 'noshow' ? '' : '; the guest cancellation email does not show it') . ').';
+                . ($kind === 'cancel' ? '; the guest cancellation email does not show it' : '') . ').';
+        }
+        if ($kind === 'expire') {
+            return ''; // no typed reason: the usual expiry reason above is the answer
         }
         return $why ? ' No ' . ($kind === 'noshow' ? 'no-show note' : 'reason') . ' is recorded on its History.' : '';
     };
@@ -1837,7 +1877,7 @@ function rh_ai_desk_stay_text(array $h, array $si): string
         }
     } elseif ($fact === 'cancelled') {
         if ($cx && $st === 'expired') {
-            $t = ($yes ? 'Yes - ' : '') . $who . ' expired' . $step($cx) . ': ' . $expiredWhy;
+            $t = ($yes ? 'Yes - ' : '') . $who . ' expired' . $step($cx) . ': ' . $expiredWhy . $reasonOf($exNote, 'expire');
         } elseif ($cx) {
             $what = (string)($cx['what'] ?? '');
             $t = ($yes ? 'Yes - ' : '') . $who . ' was cancelled' . $step($cx) . '.' . ($what !== '' && $what !== 'Booking cancelled' ? ' (' . rtrim($what, '.') . '.)' : '') . $reasonOf($cx, 'cancel');
@@ -2391,6 +2431,14 @@ function rh_ai_desk_pointer_intent(string $m): ?array
         || preg_match('/^(?:how (?:do|can) (?:i|we) |where (?:do|can) (?:i|we) |can (?:i|we) )?(?:turn on|switch on|set up|setup|enable|change|turn off|switch off|find)(?: the| our)? ' . $pre . '$/u', $l)) {
         return ['key' => 'prearrival', 'who' => ''];
     }
+    // "Bookings made online today", "show today's online bookings" (later-review fix 2026-12-01): the list itself (the
+    // Bookings Online tab's rule, made today), not only the tab. "How many ..." stays a figure question.
+    $onl = '(?:online|on the website|through the website|via the website|from the website|on the web(?:site)?|through a booking link|via a booking link)';
+    if (preg_match('/^(?:(?:show(?: me)?|list|see|find|give me|get|which|what|any|are there(?: any)?)\s+)?(?:(?:the|all|any|today\'s)\s+)?(?:online|website)\s+bookings?(?:\s+(?:made|received|taken|that came in|in))?(?:\s+today)?$/u', $l)
+        && preg_match('/\btoday(?:\'s)?\b/u', $l)
+        || preg_match('/^(?:(?:show(?: me)?|list|see|find|give me|get|which|what|any|are there(?: any)?)\s+)?(?:(?:the|all|any)\s+)?bookings?\s+(?:(?:were|was|have been|has been|that were)\s+)?(?:made|booked|placed|received|came in|come in|that came in)\s+' . $onl . '\s+today$/u', $l)) {
+        return ['key' => 'online_today', 'who' => ''];
+    }
     $k = rh_ai_desk_howto_key($l);
     return $k !== null ? ['key' => $k, 'who' => ''] : null;
 }
@@ -2590,6 +2638,42 @@ function rh_ai_desk_pointer_reply(PDO $db, array $user, int $conv, array $pi, ar
         }
         return $out;
     }
+    if ($key === 'online_today') {
+        // Bookings made online today (later-review fix 2026-12-01): the Bookings list's own Online rule
+        // (admin/includes/bookings-list-filters.php rh_bk_source_sql = 'online': the guest on the website or a booking
+        // link), created today, deleted rows out - as the list. Bookings permission + module, and the Bookings screen.
+        $uid = (int)($user['id'] ?? 0);
+        if (!rh_ai_desk_may($user, ['bookings'], ['bookings']) || !function_exists('rhCanOpenPage') || !rhCanOpenPage($uid, 'bookings.php')) {
+            return $no();
+        }
+        $lib = dirname(__DIR__, 2) . '/admin/includes/bookings-list-filters.php';
+        if (is_file($lib)) {
+            require_once $lib;
+        }
+        $tab = 'The **Online** tab on Bookings lists every booking guests made on the website or through a booking link (any day); **Front desk** holds every other booking.';
+        $links = [['label' => 'Open Bookings', 'url' => 'bookings.php']];
+        try {
+            if (!function_exists('rh_bk_source_sql')) {
+                throw new RuntimeException('no list rule');
+            }
+            $rows = $db->query("SELECT b.id, b.booking_reference, b.guest_name, b.check_in_date, b.check_out_date, b.status, b.created_at, " . rh_bk_source_sql() . " AS src
+                                FROM bookings b WHERE b.deleted_at IS NULL AND DATE(b.created_at) = CURDATE() ORDER BY b.created_at DESC, b.id DESC LIMIT 1000")->fetchAll(PDO::FETCH_ASSOC);
+        } catch (Throwable $e) {
+            return ['text' => 'Today\'s online bookings could not be read just now. ' . $tab, 'links' => $links, 'chips' => []];
+        }
+        $online = array_values(array_filter($rows, static fn($r) => (string)$r['src'] === 'online'));
+        if (!$online) {
+            return ['text' => 'No booking was made online today (checked the ' . count($rows) . ' booking' . (count($rows) === 1 ? '' : 's') . ' made today; the rest were made in the system). ' . $tab, 'links' => $links, 'chips' => []];
+        }
+        $cap = max(2, (int)rh_ai_num('ai_list_page_rows'));
+        $show = array_map(static fn($r) => ['guest_name' => (string)$r['guest_name'], 'reference' => (string)$r['booking_reference'], 'status' => (string)$r['status'],
+            'check_in' => (string)$r['check_in_date'], 'check_out' => (string)$r['check_out_date'], 'made' => substr((string)$r['created_at'], 11, 5)], array_slice($online, 0, $cap));
+        $show = rh_ai_vault_protect($db, $conv, $show); // guest names as tokens (shown real on screen), as every lookup result
+        $lines = array_map(static fn($r) => $r['made'] . ' · ' . rh_ai_booking_option($r), $show);
+        $more = count($online) > count($show) ? "\n(" . count($show) . ' of ' . count($online) . ' shown - the Online tab has them all)' : '';
+        return ['text' => '**Bookings made online today: ' . count($online) . '** (of ' . count($rows) . ' made today), newest first:' . rh_ai_local_lines($lines) . $more . "\n\n" . $tab,
+            'links' => $links, 'chips' => []];
+    }
     if ($key === 'takings_vs_eod') {
         if (!rh_ai_desk_may($user, ['dashboard_takings'], ['finance'])) {
             return $no();
@@ -2633,7 +2717,9 @@ function rh_ai_desk_pointer_reply(PDO $db, array $user, int $conv, array $pi, ar
         if (rh_ai_desk_may($user, ['booking_settings'])) {
             require_once dirname(__DIR__) . '/arrivals-chase.php'; // auto-scheduler: rh_auto_job_enabled, rh_auto_setting
             $on = function_exists('rh_auto_job_enabled') && rh_auto_job_enabled('prearrival_reminders');
-            $days = max(1, min(14, (int)getSetting('booking_prearrival_reminder_days', '1')));
+            // The job's own reading of the setting (out of 1..14 = 1), so the days quoted are the days it uses (later-review fix 2026-12-01)
+            require_once dirname(__DIR__, 2) . '/admin/includes/guest-lifecycle-lib.php';
+            $days = (int)guest_lifecycle_settings()['prearrival_days'];
             $master = function_exists('rh_auto_setting') && rh_auto_setting('automated_email_master') === '1';
             $t .= "\n\nPre-arrival reminder email now: **" . ($on ? 'on' : 'off') . '**, ' . $days . ' day' . ($days === 1 ? '' : 's') . ' before check-in'
                 . ($master ? '.' : '; the automated emails master switch is off, so no automated email goes out.');
@@ -2746,7 +2832,10 @@ function rh_ai_desk_howto_reply(PDO $db, array $user, string $key): ?array
             }
             $ready = function_exists('rh_reactivated_at_present') && rh_reactivated_at_present($db);
             $mine = rh_ai_has_perm($uid, 'reactivate_booking');
-            return $out('Yes, with **Reactivate** on the expired booking\'s page (permission "Reactivate expired bookings": administrators and managers by default), when check-in is today or later, nothing was paid, the guest has not booked the same again and its rooms are still free. '
+            // The rules of includes/booking-reactivate.php rh_reactivate_row_error(); the permission label as on screen
+            // (admin/includes/permissions.php 'reactivate_booking'). Later-review fix 2026-12-01.
+            return $out('Yes, with **Reactivate** on the expired booking\'s page (permission "Reactivate Expired Booking": administrators and managers by default), when check-in is today or later, nothing was paid, the guest has not booked the same again and its rooms are still free. '
+                . 'An expired **tentative hold** cannot be reactivated: make a new booking instead. '
                 . 'It goes back to **pending** with the same reference, priced again at **today\'s** rate (the old and new totals are shown first); the group no-show / expiry charge is voided; its room or joined pair is given back (a single room already taken is left unassigned: assign one as usual); a group comes back whole. The pending hold time restarts from then, and no email is sent.'
                 . (!$ready ? "\n\nThe button is not on this system yet: it shows once its database update (migration 093) has been run." : (!$mine ? "\n\nYou do not have that permission, so the button is not shown to you." : '')));
         case 'online_tab':

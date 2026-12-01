@@ -4,7 +4,9 @@ if (PHP_SAPI !== 'cli') { http_response_code(403); exit("CLI only.\n"); } // nev
  * Stale-edit guard on the edit pages (.claude/CONCURRENCY_PLAN.md tasks 7, 10, 11): a Save made after someone else changed
  * the record's form fields is refused with nothing written; background changes (payments, rooms_available from bookings,
  * housekeeping status) never refuse it.
- * Usage (repo root): php scripts/tests/stale_edit_pages.php [--page=edit-booking|room-type|room|menu|ingredient]   (no --page = all)
+ * Usage (repo root): php scripts/tests/stale_edit_pages.php [--page=edit-booking|quick-modify|room-type|room|menu|ingredient]   (no --page = all)
+ * Quick Modify (admin/bookings.php action modify_booking, AJAX): same rule as Edit Booking on the modal's own columns; its
+ * saves change only guest_country (not an emailed field), so no guest email is ever attempted.
  * Menu (task 8, food AND drinks): the menu cases seed their own website rows and till copies inside each rolled-back run.
  * Stock item (task 9, --page=ingredient): seeds its own ZZSE item inside each rolled-back run.
  * Every page run goes through scripts/tests/page_harness.php (one outer transaction that never commits, rolled back).
@@ -28,8 +30,8 @@ $only = '';
 foreach (array_slice($argv, 1) as $a) {
     if (strpos($a, '--page=') === 0) { $only = substr($a, 7); }
 }
-if ($only !== '' && !in_array($only, ['edit-booking', 'room-type', 'room', 'menu', 'ingredient'], true)) {
-    exit("Unknown --page (use edit-booking, room-type, room, menu or ingredient).\n");
+if ($only !== '' && !in_array($only, ['edit-booking', 'quick-modify', 'room-type', 'room', 'menu', 'ingredient'], true)) {
+    exit("Unknown --page (use edit-booking, quick-modify, room-type, room, menu or ingredient).\n");
 }
 
 $pass = 0; $fail = 0;
@@ -209,6 +211,106 @@ if ($only === '' || $only === 'edit-booking') {
         ok('form renders a hash, the same on two loads', $h1 !== '' && $h1 === $h2, "$h1 / $h2");
         $r = se_run('admin/edit-booking.php', ['post' => $post + ['_row_hash' => $h1], 'get' => ['id' => (string)$bid], 'setup' => $seed, 'verify' => [$vRow]]);
         ok('round trip: the rendered hash saves', ($r['verify'][0][0]['guest_name'] ?? '') === 'SEPTEST guest edited', json_encode([$r['output_flash'] ?? null, $r['verify'] ?? null]));
+        ok('  run rolled back', se_clean($r));
+    }
+}
+
+/* ========================= Quick Modify (admin/bookings.php modify_booking) ========================= */
+if ($only === '' || $only === 'quick-modify') {
+    echo "== bookings.php Quick Modify ==\n";
+    require_once $root . '/includes/booking-stale-edit.php';
+    $qmCols = ['guest_name', 'guest_email', 'guest_phone', 'guest_country', 'special_requests',
+        'check_in_date', 'check_out_date', 'number_of_guests', 'adult_guests', 'child_guests'];
+    ok('shared helper lists the modal\'s 10 columns', rh_booking_quick_modify_stale_cols() === $qmCols);
+    $bkSrc = (string)file_get_contents($root . '/admin/bookings.php');
+    ok('modal carries _row_hash, cleared on open and filled from the load', strpos($bkSrc, 'name="_row_hash" id="mb_row_hash"') !== false
+        && strpos($bkSrc, "document.getElementById('mb_row_hash').value = '';") !== false && strpos($bkSrc, "set('mb_row_hash', b._row_hash);") !== false);
+    $realB = (int)$pdo->query("SELECT id FROM bookings WHERE deleted_at IS NULL ORDER BY id DESC LIMIT 1")->fetchColumn();
+    if ($realB > 0) {
+        ok('SQL-computed Quick Modify hash equals rh_stale_hash', (string)$pdo->query(se_hash_sql('bookings', $qmCols, (string)$realB))->fetchColumn()
+            === rh_stale_hash(se_row($pdo, 'bookings', $qmCols, $realB), $qmCols));
+    }
+    $ci = date('Y-m-d', strtotime('+661 day'));
+    $co = date('Y-m-d', strtotime('+663 day'));
+    $type = null;
+    foreach ($pdo->query("SELECT r.* FROM rooms r WHERE r.is_active = 1 ORDER BY r.id")->fetchAll(PDO::FETCH_ASSOC) as $cand) {
+        if (roomTypeHasActiveCombinations((int)$cand['id'])) { continue; }
+        $av = checkRoomAvailability((int)$cand['id'], $ci, $co);
+        if (!empty($av['available']) && (int)($av['remaining_rooms'] ?? 0) >= 1 && (int)$cand['max_guests'] >= 2) { $type = $cand; break; }
+    }
+    if (!$type) {
+        ok('skipped: no plain room type with a free room on this database', true);
+    } else {
+        $rid = (int)$type['id'];
+        $qmSeedSql = function (?int $id, string $ref) use ($rid, $ci, $co): string {
+            return "INSERT INTO bookings (" . ($id === null ? '' : 'id, ') . "booking_reference, room_id, individual_room_id, guest_name, guest_email, guest_phone, check_in_date, check_out_date, number_of_nights,
+                number_of_guests, adult_guests, child_guests, total_amount, total_with_vat, status, payment_status, occupancy_type)
+                VALUES (" . ($id === null ? '' : "$id, ") . se_q($ref) . ", $rid, NULL, 'SEQMTEST guest', 'seqmtest@example.invalid', '+265000000081', " . se_q($ci) . ", " . se_q($co) . ", 2,
+                2, 2, 0, 200, 200, 'confirmed', 'unpaid', 'double')";
+        };
+        $pdo->beginTransaction();
+        try {
+            $pdo->exec($qmSeedSql(null, 'SEQR' . random_int(100000, 999999)));
+            $bid = (int)$pdo->lastInsertId();
+        } finally { $pdo->rollBack(); }
+        ok('reserved a booking id', $bid > 0);
+        $ref = 'SEQMTEST' . $bid;
+        $seed = [$qmSeedSql($bid, $ref)];
+        $hashSql = se_hash_sql('bookings', $qmCols, (string)$bid);
+        // What the modal posts: every field as loaded, only the country changed (not an emailed field: no guest email).
+        $post = ['action' => 'modify_booking', 'id' => (string)$bid, 'guest_name' => 'SEQMTEST guest', 'guest_email' => 'seqmtest@example.invalid',
+            'guest_phone' => '+265000000081', 'guest_country' => 'Zambia', 'check_in_date' => $ci, 'check_out_date' => $co,
+            'adult_guests' => '2', 'child_guests' => '0', 'number_of_guests' => '2', 'special_requests' => '', 'note' => 'stale-edit test'];
+        $vRow = "SELECT guest_country, guest_phone, check_in_date, check_out_date, total_amount FROM bookings WHERE id = $bid";
+        $vAudit = "SELECT COUNT(*) AS n FROM booking_audit_log WHERE booking_id = $bid AND action = 'modified'";
+        $auditRow = function (string $who, string $field, string $at) use ($bid, $ref): string {
+            return "INSERT INTO booking_audit_log (booking_id, booking_reference, action, old_values, new_values, changed_fields, note, performed_by, performed_by_name, performed_at)
+                VALUES ($bid, " . se_q($ref) . ", 'modified', '{}', " . se_q(json_encode([$field => 'x'])) . ", " . se_q(json_encode([$field])) . ", 'stale-edit test', NULL, " . se_q($who) . ", " . se_q($at) . ")";
+        };
+        $qm = static function (array $cfg): array { return se_run('admin/bookings.php', $cfg + ['ajax' => true]); };
+
+        // (a) Opened then saved: the hash the modal load returns is accepted.
+        $r = $qm(['post' => ['action' => 'get_booking_for_modify', 'booking_id' => (string)$bid], 'setup' => $seed, 'vars' => ['h' => $hashSql], 'verify' => ["SELECT (" . $hashSql . ") AS h"]]);
+        $openHash = (string)($r['json']['data']['_row_hash'] ?? '');
+        ok('modal load returns the hash of the modal columns', $openHash !== '' && $openHash === (string)($r['verify'][0][0]['h'] ?? 'x'), json_encode([$r['json'] ?? null, $r['verify'] ?? null, $r['raw'] ?? null]));
+        ok('  run rolled back', se_clean($r));
+        $r = $qm(['post' => $post + ['_row_hash' => $openHash], 'setup' => $seed, 'verify' => [$vRow, $vAudit]]);
+        ok('(a) open -> save: saved', !empty($r['json']['success']) && ($r['verify'][0][0]['guest_country'] ?? '') === 'Zambia' && (int)($r['verify'][1][0]['n'] ?? 0) === 1, json_encode([$r['json'] ?? null, $r['verify'] ?? null, $r['raw'] ?? null]));
+        ok('(a) no guest email for a country-only change', stripos((string)($r['json']['message'] ?? ''), 'notified') === false && stripos((string)($r['json']['message'] ?? ''), 'email') === false, (string)($r['json']['message'] ?? ''));
+        ok('  run rolled back', se_clean($r));
+
+        // (b) Opened, then someone else changed the phone: refused, named, nothing written.
+        $staleMsg = 'This booking was changed by Stale Tester on 20 Nov 2026 at 09:15 ' . $staleMsgTail;
+        $r = $qm(['post' => $post + ['_row_hash' => '{h}'], 'vars' => ['h' => 'SELECT @se_h0'], 'verify' => [$vRow, $vAudit],
+            'setup' => array_merge($seed, ["SET @se_h0 = (" . $hashSql . ")", "UPDATE bookings SET guest_phone = '+265000000999' WHERE id = $bid",
+                $auditRow('Stale Tester', 'guest_phone', '2026-11-20 09:15:00'), $auditRow('Payment Person', 'payment_status', '2026-11-21 10:00:00')])]);
+        ok('(b) stale: refused with the Edit Booking message naming who and when', empty($r['json']['success']) && (string)($r['json']['message'] ?? '') === $staleMsg, json_encode([$r['json'] ?? null, $r['raw'] ?? null]));
+        ok('(b) stale: booking unchanged (other person\'s phone kept, country not saved, no new audit row)', ($r['verify'][0][0]['guest_phone'] ?? '') === '+265000000999'
+            && (string)($r['verify'][0][0]['guest_country'] ?? '') !== 'Zambia' && (int)($r['verify'][1][0]['n'] ?? -1) === 2, json_encode($r['verify'] ?? null));
+        ok('  run rolled back', se_clean($r));
+
+        // (b2) Stale on a column only Quick Modify shows (adults), no audit row: refused, names nobody.
+        $r = $qm(['post' => $post + ['_row_hash' => '{h}'], 'vars' => ['h' => 'SELECT @se_h0'], 'verify' => [$vRow],
+            'setup' => array_merge($seed, ["SET @se_h0 = (" . $hashSql . ")", "UPDATE bookings SET adult_guests = 1 WHERE id = $bid"])]);
+        ok('(b2) adults changed meanwhile, no audit row: refused, names nobody', empty($r['json']['success'])
+            && (string)($r['json']['message'] ?? '') === 'This booking was changed by someone else ' . $staleMsgTail && (string)($r['verify'][0][0]['guest_country'] ?? '') !== 'Zambia', json_encode([$r['json'] ?? null, $r['verify'] ?? null]));
+        ok('  run rolled back', se_clean($r));
+
+        // (b3) A payment in between is not a modal change: saved.
+        $r = $qm(['post' => $post + ['_row_hash' => '{h}'], 'vars' => ['h' => 'SELECT @se_h0'], 'verify' => [$vRow],
+            'setup' => array_merge($seed, ["SET @se_h0 = (" . $hashSql . ")", "UPDATE bookings SET amount_paid = 100, payment_status = 'partial' WHERE id = $bid"])]);
+        ok('(b3) payment in between: NOT refused, saved', !empty($r['json']['success']) && ($r['verify'][0][0]['guest_country'] ?? '') === 'Zambia', json_encode([$r['json'] ?? null, $r['verify'] ?? null]));
+        ok('  run rolled back', se_clean($r));
+
+        // (c) No token (a page opened before this change): refused like Edit Booking, nothing written.
+        $r = $qm(['post' => $post, 'setup' => $seed, 'verify' => [$vRow, $vAudit]]);
+        ok('(c) no token: refused with the Edit Booking reload message', empty($r['json']['success']) && (string)($r['json']['message'] ?? '') === $oldPageMsg, json_encode([$r['json'] ?? null, $r['raw'] ?? null]));
+        ok('(c) no token: booking unchanged', (string)($r['verify'][0][0]['guest_country'] ?? '') !== 'Zambia' && (int)($r['verify'][1][0]['n'] ?? -1) === 0, json_encode($r['verify'] ?? null));
+        ok('  run rolled back', se_clean($r));
+
+        // (c2) A malformed token counts as none.
+        $r = $qm(['post' => $post + ['_row_hash' => 'not-a-hash'], 'setup' => $seed, 'verify' => [$vRow]]);
+        ok('(c2) malformed token: refused with the reload message', empty($r['json']['success']) && (string)($r['json']['message'] ?? '') === $oldPageMsg && (string)($r['verify'][0][0]['guest_country'] ?? '') !== 'Zambia', json_encode([$r['json'] ?? null, $r['verify'] ?? null]));
         ok('  run rolled back', se_clean($r));
     }
 }

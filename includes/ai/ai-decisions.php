@@ -244,8 +244,10 @@ function rh_dec_result_words(string $cur, ?float $v, string $kind, int $days = 0
 // ── The base: money collected in the base period ─────────────────────────────
 
 /**
- * Money collected in the last N days: the Accounting dashboard's own "total collected" rule (payments completed,
- * paid, refunded or partly refunded, not refund rows; gross). ok=false when it could not be read.
+ * Money collected in the last N days: the "collected" rule of rh_dec_dept_takings / Reports since Ship M (payments completed,
+ * paid, refunded or partly refunded, not refund rows; gross), in the End of Day cash view: a payment made WITH a credit
+ * note is guest credit used, not money collected (rh_eod_cash_row_sql, owner rule as the dashboard "Taken this week" =
+ * End of Day "Cash collected", Liwonde a1fda1b; later-review fix 2026-12-01). ok=false when it could not be read.
  */
 function rh_dec_base(PDO $db, int $days, ?string $to = null): array
 {
@@ -255,7 +257,11 @@ function rh_dec_base(PDO $db, int $days, ?string $to = null): array
         if (!function_exists('rh_pay_count_day_sql')) {
             require_once dirname(__DIR__, 2) . '/admin/includes/finance-refunds.php'; // the one day rule (pure), as the dashboard
         }
-        $st = $db->prepare("SELECT COALESCE(SUM(CASE WHEN payment_status IN ('completed', 'paid', 'refunded', 'partially_refunded') AND COALESCE(payment_type, '') != 'refund' THEN total_amount ELSE 0 END), 0)
+        if (!function_exists('rh_eod_cash_row_sql')) {
+            require_once dirname(__DIR__, 2) . '/admin/includes/eod-revenue.php'; // the End of Day cash view (no credit-note rows)
+        }
+        $st = $db->prepare("SELECT COALESCE(SUM(CASE WHEN payment_status IN ('completed', 'paid', 'refunded', 'partially_refunded') AND COALESCE(payment_type, '') != 'refund'
+                                    AND " . rh_eod_cash_row_sql() . " THEN total_amount ELSE 0 END), 0)
                             FROM payments WHERE " . rh_pay_count_day_sql() . " BETWEEN ? AND ? AND deleted_at IS NULL");
         $st->execute([$from, $to]);
         return ['ok' => true, 'amount' => round((float)$st->fetchColumn(), 2), 'from' => $from, 'to' => $to, 'days' => $days];

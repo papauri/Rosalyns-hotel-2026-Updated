@@ -187,11 +187,12 @@
   <p>After a delete, the page no longer says the same file was already imported, so it can be uploaded again. If the word is wrong, the page says <em>"Type the word DELETE exactly, in capital letters."</em> The delete is logged as <em>import_history_delete</em>.</p>
 
   <h2 id="questions">What the questions mean</h2>
-  <p>Import asks a question only when something is unclear. Every question has a few answers to pick from. The page does not pick one for you. Confirm stays off until every question is answered.</p>
+  <p>Import asks a question only when something is unclear. Every question has a few answers to pick from. The page does not pick one for you, except for the optional question about two similar names in your own file (it starts on keep both). Confirm stays off until every other question is answered.</p>
   <table>
     <thead><tr><th>The question</th><th>What it means</th><th>Your options</th></tr></thead>
     <tbody>
-      <tr><td><em>"Did you mean …?"</em></td><td>The name in your file is not in stock yet, but a very similar name is. For example Budwiser for Budweiser.</td><td><strong>Yes, use the existing "…"</strong> adds the row to that item. <strong>No, … is a new/different item</strong> creates a new ingredient.</td></tr>
+      <tr><td><em>"Did you mean …?"</em></td><td>The name in your file is not in stock yet, but a very similar name is. For example Budwiser for Budweiser, or Kuche-Kuche beside Kuchekuche. <strong>You must answer it.</strong> No answer is picked for you, and the import cannot go ahead until you pick one. This stops a copy of an item you already have from being made by mistake.</td><td><strong>Yes, use the existing "…"</strong> adds the row to that item. <strong>No, … is a new/different item</strong> creates a new ingredient.</td></tr>
+      <tr><td><em>"… look very similar. Is one a typing mistake?"</em></td><td>Two names inside your own file look very similar. This one is optional: if you leave it, both are kept as written.</td><td><strong>They are different &mdash; keep both as written</strong> (the default), or <strong>Use "…" for both</strong> to make them one item.</td></tr>
       <tr><td>Batches or duplicate?</td><td>The same item name is on two or more rows.</td><td><strong>Separate batches of the same item (import all)</strong>: one item with two batches, for example B1 and B2. <strong>A duplicate: import it once (skip the later rows)</strong>: the second row is left out.</td></tr>
       <tr><td>Which price?</td><td>The same item has two different prices, from two sheets or two rows.</td><td>Pick one price. Each option shows the value and the cell it came from. Nothing is averaged, and the other price is not used.</td></tr>
       <tr><td>Per case or per unit?</td><td>The price looks like the price of a whole case, not of one bottle or one kilo.</td><td><strong>Price of one unit (import as written)</strong>, or <strong>Price of a whole case/pack (I will enter the pack size)</strong>. If you choose the case, type how many units are in it. The price is then shown as "per case of 12 = 5,000 each".</td></tr>
@@ -439,6 +440,7 @@
     <li><strong>"This import is finished, and the copy of the file was deleted"</strong> when you try to download the skipped rows. The file was deleted when you confirmed. Ask an administrator, or import the rows again from the original file.</li>
     <li><strong>A sheet or column is missing from Step 2.</strong> Look at <strong>Columns not imported</strong> and the reason on the sheet's card.</li>
     <li><strong>A row says Needs answer and Confirm stays off.</strong> Answer the question on Step 3, or skip that row.</li>
+    <li><strong>"Nothing was imported. The stock changed after this file was reviewed (for example an item with a similar name was added)..."</strong> Someone added an item while you reviewed, so a new <em>Did you mean</em> question may have appeared. The file is read again. Answer the new questions, then press <strong>Import</strong> again.</li>
     <li><strong>Stock did not change after Confirm.</strong> That is expected. The quantities wait in the opening count. Ask a different manager to approve it in <strong>Stock Count</strong>.</li>
     <li><strong>"This file was already imported on &hellip;"</strong> Ask an administrator, if the file really must come in again.</li>
   </ul>

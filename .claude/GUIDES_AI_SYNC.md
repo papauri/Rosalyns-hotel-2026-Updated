@@ -16,14 +16,24 @@ when prompted."
   brief for all Assistant items (only if a grep of `includes/ai/` finds an overlap), ONE combined
   review, ship both hotels, then move the done entries to "Synced" with the sync commit hash.
 - Both hotels share this list; the file lives in both repos (keep them identical).
-- **Manager Guides (owner 2026-11-19: "always up to date"):** illustrated 2-page PDFs in
+- **Manager Guides (owner 2026-11-19: "always up to date"):** illustrated PDFs (2 pages, 3 where needed: owner 2026-12-01) in
   `OneDrive\MSP\Manager Guides` (outside both repos; area map + last-synced line in its README.md).
   Every sync also checks each Pending entry against that map; where a manager-level fact changed
   (a step, rule, permission, button or "coming soon" item), one `manager-guides-lead` brief (haiku)
   makes the matching `source\*.html` edit, then `php build.php` there and a page-count/visual check (2 pages
-  each). Record "Manager Guides: <which> refreshed" or "Manager Guides: no change" in the Synced entry.
+  each, 3 where needed). Record "Manager Guides: <which> refreshed" or "Manager Guides: no change" in the Synced entry.
 
 ## Pending (oldest first)
+
+- LATER (review 2026-12-02, not caused by that change): ai_review_engine_test "nothing to add for this person" fails
+  because a real 7% bk_gaps card shows for the test person on the current Liwonde data (it shows under the old base too).
+- LATER (review 2026-12-02): the Assistant's guide-section read repeats bullet text for long guide sections, since the
+  guide search now indexes each bold-led bullet of a long section as its own entry as well.
+- LATER (guides 2026-12-02): guide search finds the Bookings Status / Payment popup first for "status popup" and
+  "hover status", but ranks it 15th for "why did this booking expire" and not in the top 60 for "who cancelled" (many
+  cancel / expire how-tos rank above it; the Assistant answers both questions directly).
+
+## Done 2026-12-02 (owner "complete Still open in the sync log: Dont leave anything out"; commit "Sync log open items cleared 2026-12-02" in both repos · Quick Modify refuses a save when someone else changed the booking (same message as Edit Booking; new includes/booking-stale-edit.php) · Assistant: expired never called cancelled + typed reason, "Is Milk expired" not a booking, "when did X pay" lists payments + Paid "i", pre-arrival days from the job's settings, rh_dec_base leaves out credit-note payments (End of Day filter), Reactivate answer, menu price changes, bookings made online today, super-admin model price test, Change booking card sends the Quick Modify check and is replaced if the booking changed, import "Did you mean" answer · guide search no longer cuts sections at 4000 characters (49 sections were unsearchable) · guides 07, 18, 23, faq · Manager Guides: every left-out fact added, Stock, Bookings, Money and End of Day, Staff and Permissions, Housekeeping and Maintenance now 3 pages (owner 2026-12-01: 3 pages where needed)) - entries kept for reference
 
 - LATER (Assistant lead 2026-11-25): admin/bookings.php `modify_booking` has no "changed by someone else" version check
   (Edit Booking has one). A PATCH for the owner to decide.

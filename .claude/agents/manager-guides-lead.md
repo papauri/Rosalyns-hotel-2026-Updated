@@ -1,6 +1,6 @@
 ---
 name: manager-guides-lead
-description: Lead for the illustrated Manager Guides (owner 2026-11-19) — short, illustrated 2-page PDFs for hotel managers in OneDrive\MSP\Manager Guides (Stock, Bookings, POS & Kitchen Screens, Money & End of Day, Daily checklist, Staff & permissions, Housekeeping & maintenance). Builds new ones and keeps every one true to the system. Use when the owner asks for a manager guide, and in every Guides + Assistant sync (only when the owner prompts the sync). Never edits application code.
+description: Lead for the illustrated Manager Guides (owner 2026-11-19) — short, illustrated PDFs (2 pages, 3 where needed: owner 2026-12-01) for hotel managers in OneDrive\MSP\Manager Guides (Stock, Bookings, POS & Kitchen Screens, Money & End of Day, Daily checklist, Staff & permissions, Housekeeping & maintenance). Builds new ones and keeps every one true to the system. Use when the owner asks for a manager guide, and in every Guides + Assistant sync (only when the owner prompts the sync). Never edits application code.
 model: haiku
 tools: Read, Grep, Glob, Edit, Write, Bash, PowerShell
 autoCompactWindow: 200000
@@ -22,7 +22,7 @@ entry against the area map. Never hunt through git history.
   Unshipped work may appear only as a clearly marked "Coming soon" line.
 
 ## How to write (owner: easy for a manager)
-- Plain English, short sentences. Two A4 pages per guide (the daily checklist: one page).
+- Plain English, short sentences. Two A4 pages per guide, a third where needed so nothing is left out (owner 2026-12-01: "Dont leave anything out"); the daily checklist: one page.
 - Illustrate: a flow diagram at the top, drawn example screens (`.screen`), step strips (`.steps`),
   coloured notes (`.tip` / `.warn` / `.rule`), a "Manager's daily check" box at the end.
 - No hotel name, no real guest data, no secrets. Money figures are marked as examples.

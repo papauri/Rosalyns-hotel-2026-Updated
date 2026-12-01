@@ -25,6 +25,7 @@ require_once __DIR__ . '/../includes/alert.php';
 require_once __DIR__ . '/../includes/booking-room-change.php';
 require_once __DIR__ . '/../includes/booked-rate.php'; // booked rate × nights line (owner 2026-11-09)
 require_once __DIR__ . '/../includes/stale-edit.php';
+require_once __DIR__ . '/../includes/booking-stale-edit.php'; // the "changed by <name> at <time>" message, shared with Quick Modify
 require_once __DIR__ . '/../includes/email-wording.php'; // edit the "Booking updated" email before it goes (owner 2026-11-27)
 
 /**
@@ -44,32 +45,7 @@ function eb_stale_cols(): array
  */
 function eb_stale_message(PDO $pdo, int $bookingId): string
 {
-    $tail = ' since you opened it, so nothing was saved. Reload the page to see the new details, then make your change again.';
-    try {
-        $st = $pdo->prepare("SELECT changed_fields, new_values, performed_by_name, performed_at FROM booking_audit_log
-                              WHERE booking_id = ? ORDER BY id DESC LIMIT 50");
-        $st->execute([$bookingId]);
-        $cols = eb_stale_cols();
-        foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $a) {
-            $fields = json_decode((string)($a['changed_fields'] ?? ''), true);
-            if (!is_array($fields) || $fields === []) {
-                $nv = json_decode((string)($a['new_values'] ?? ''), true);
-                $fields = is_array($nv) ? array_keys($nv) : [];
-            }
-            if (!array_intersect(array_map('strval', $fields), $cols)) {
-                continue;
-            }
-            $who = trim((string)($a['performed_by_name'] ?? ''));
-            $ts = strtotime((string)($a['performed_at'] ?? ''));
-            if ($who === '' || !$ts) {
-                break;
-            }
-            return 'This booking was changed by ' . $who . ' on ' . date('j M Y', $ts) . ' at ' . date('H:i', $ts) . $tail;
-        }
-    } catch (Throwable $e) {
-        // no audit table: the message names nobody
-    }
-    return 'This booking was changed by someone else' . $tail;
+    return rh_booking_stale_message($pdo, $bookingId, eb_stale_cols()); // shared with Quick Modify (includes/booking-stale-edit.php)
 }
 
 /** @var PDO $pdo */
