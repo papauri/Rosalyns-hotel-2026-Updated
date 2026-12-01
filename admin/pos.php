@@ -491,7 +491,9 @@ function pos_applyPaymentToOrder(PDO $pdo, array $user, int $orderId, string $re
         $extras['mp'] = mb_substr($mobileProvider, 0, 50);
         $extras['mr'] = mb_substr($mobileReference, 0, 100);
     } elseif ($paymentMethod === 'card_manual') {
-        if (!$cardLast4 || $cardAuthCode === '') throw new RuntimeException('Card requires last 4 digits + authorisation code.');
+        // owner 2026-12-02: the last 4 card digits are optional (auth code still required); typed, they must be all 4
+        if ($cardAuthCode === '') throw new RuntimeException('Card requires the authorisation code from the slip.');
+        if ($cardLast4Raw !== '' && !$cardLast4) throw new RuntimeException('Card last 4 digits: type all 4, or leave it empty.');
         $extras['l4']   = $cardLast4;
         $extras['auth'] = mb_substr($cardAuthCode, 0, 50);
     }
@@ -3245,7 +3247,7 @@ Use for dine-in: staff can prepare while the customer is still seated."><span id
                     </div>
 
                     <div id="ext-card_manual" style="display:none;">
-                        <label class="field-label">Card last 4 digits</label>
+                        <label class="field-label">Card last 4 digits (optional)</label>
                         <input type="text" name="card_last4" maxlength="4" pattern="\d{4}" placeholder="1234">
                         <label class="field-label">Authorisation code (from slip)</label>
                         <input type="text" name="card_auth_code" maxlength="50">
@@ -3790,7 +3792,7 @@ Use for dine-in: staff can prepare while the customer is still seated."><span id
                         <label class="field-label">Reference</label><input type="text" name="mobile_wallet_reference">
                     </div>
                     <div id="ext-tab-card_manual" style="display:none;">
-                        <label class="field-label">Card last 4</label><input type="text" name="card_last4" maxlength="4" pattern="\d{4}">
+                        <label class="field-label">Card last 4 (optional)</label><input type="text" name="card_last4" maxlength="4" pattern="\d{4}">
                         <label class="field-label">Auth code</label><input type="text" name="card_auth_code" maxlength="50">
                     </div>
                 </div>
@@ -6813,7 +6815,7 @@ Use for dine-in: staff can prepare while the customer is still seated."><span id
                 } else if (max === null) {
                     stockStr = 'Untracked';
                 } else if (remain <= 0) {
-                    stockStr = 'Low / none on record';
+                    stockStr = 'No stock: ask manager';     // owner 2026-12-02: still sellable; the manager checks the shelf
                     low = 'low';
                 } else if (remain <= 5) {
                     stockStr = remain + ' left';
@@ -6964,8 +6966,8 @@ Use for dine-in: staff can prepare while the customer is still seated."><span id
                     const inCart = (cart.find(c => c.id === match.id && c.type === match.type) || {}).qty || 0;
                     const noneOnRecord = (inStock !== null && inStock - inCart <= 0);
                     addToCart(match);
-                    posToast('+ ' + match.name + (noneOnRecord ? ' (none on record)' : ''), 'ok', noneOnRecord ? 2200 : 1400);
-                    if (lastEl) lastEl.textContent = '✓ ' + match.name + (noneOnRecord ? ' (none on record)' : '');
+                    posToast('+ ' + match.name + (noneOnRecord ? ' (no stock on record: ask a manager)' : ''), 'ok', noneOnRecord ? 3000 : 1400);
+                    if (lastEl) lastEl.textContent = '✓ ' + match.name + (noneOnRecord ? ' (no stock on record: ask a manager)' : '');
                 }
             } else {
                 posToast('Barcode not registered: ' + code, 'err', 2800);

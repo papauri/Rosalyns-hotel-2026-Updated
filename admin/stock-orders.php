@@ -613,8 +613,12 @@ if (!$error && $_SERVER['REQUEST_METHOD'] === 'POST') {
                         $paymentExtras['mobile_wallet_provider'] = mb_substr($mobileProvider, 0, 50);
                         $paymentExtras['mobile_wallet_reference'] = mb_substr($mobileReference, 0, 100);
                     } elseif ($paymentMethod === 'card_manual') {
-                        if (!$cardLast4 || $cardAuthCode === '') {
-                            throw new RuntimeException('Card payment requires the last 4 digits AND the authorisation code from the slip.');
+                        // owner 2026-12-02: the last 4 card digits are optional (auth code still required); typed, they must be all 4
+                        if ($cardAuthCode === '') {
+                            throw new RuntimeException('Card payment requires the authorisation code from the slip.');
+                        }
+                        if ($cardLast4Raw !== '' && !$cardLast4) {
+                            throw new RuntimeException('Card last 4 digits: type all 4, or leave it empty.');
                         }
                         $paymentExtras['card_last4'] = $cardLast4;
                         $paymentExtras['card_auth_code'] = mb_substr($cardAuthCode, 0, 50);
@@ -829,8 +833,12 @@ if (!$error && $_SERVER['REQUEST_METHOD'] === 'POST') {
                     $paymentExtras['mobile_wallet_provider']  = $mobileProvider;
                     $paymentExtras['mobile_wallet_reference'] = $mobileReference;
                 } elseif ($paymentMethod === 'card_manual') {
-                    if (!$cardLast4 || $cardAuthCode === '') {
-                        throw new RuntimeException('Card payment requires the last 4 digits AND the authorisation code from the slip.');
+                    // owner 2026-12-02: the last 4 card digits are optional (auth code still required); typed, they must be all 4
+                    if ($cardAuthCode === '') {
+                        throw new RuntimeException('Card payment requires the authorisation code from the slip.');
+                    }
+                    if ($cardLast4Raw !== '' && !$cardLast4) {
+                        throw new RuntimeException('Card last 4 digits: type all 4, or leave it empty.');
                     }
                     $paymentExtras['card_last4']     = $cardLast4;
                     $paymentExtras['card_auth_code'] = $cardAuthCode;
@@ -2493,8 +2501,8 @@ $soReviewHref = 'stock-orders.php?' . http_build_query(array_merge(
                                 <?php if ($o['payment_method'] === 'mobile_money' && $o['mobile_wallet_reference']): ?>
                                     <div class="so-meta"><?php echo htmlspecialchars($o['mobile_wallet_provider']); ?>: <?php echo htmlspecialchars($o['mobile_wallet_reference']); ?></div>
                                 <?php endif; ?>
-                                <?php if ($o['payment_method'] === 'card_manual' && $o['card_last4']): ?>
-                                    <div class="so-meta">····<?php echo htmlspecialchars($o['card_last4']); ?> · <?php echo htmlspecialchars($o['card_auth_code']); ?></div>
+                                <?php if ($o['payment_method'] === 'card_manual' && ($o['card_last4'] || $o['card_auth_code'])): ?>
+                                    <div class="so-meta"><?php echo $o['card_last4'] ? '····' . htmlspecialchars($o['card_last4']) . ' · ' : ''; ?><?php echo htmlspecialchars((string)$o['card_auth_code']); ?></div>
                                 <?php endif; ?>
                             </td>
                             <td>
@@ -2799,7 +2807,7 @@ $soReviewHref = 'stock-orders.php?' . http_build_query(array_merge(
                     <div><label for="soSettleMobileRef">Transaction reference</label><input type="text" id="soSettleMobileRef" placeholder="e.g. P234567890"></div>
                 </div>
                 <div id="soSettleCardFields" class="so-settle-grid" hidden>
-                    <div><label for="soSettleCardLast4">Card last 4 digits</label><input type="text" id="soSettleCardLast4" maxlength="4" inputmode="numeric" placeholder="1234"></div>
+                    <div><label for="soSettleCardLast4">Card last 4 digits (optional)</label><input type="text" id="soSettleCardLast4" maxlength="4" inputmode="numeric" placeholder="1234"></div>
                     <div><label for="soSettleCardAuth">Auth code (from slip)</label><input type="text" id="soSettleCardAuth" placeholder="e.g. 123456"></div>
                 </div>
                 <?php if ($soCanForceServe): ?>
@@ -3214,7 +3222,8 @@ $soReviewHref = 'stock-orders.php?' . http_build_query(array_merge(
             } else if (method === 'card_manual') {
                 f.card_last4 = document.getElementById('soSettleCardLast4').value.trim();
                 f.card_auth_code = document.getElementById('soSettleCardAuth').value.trim();
-                if (!/^\d{4}$/.test(f.card_last4) || !f.card_auth_code) return fail('Enter exactly 4 card digits and the auth code.');
+                if (!f.card_auth_code) return fail('Enter the auth code from the card slip.');
+                if (f.card_last4 !== '' && !/^\d{4}$/.test(f.card_last4)) return fail('Card last 4 digits: type all 4, or leave it empty.');
             }
             if (_soSettle.splitPaid === 0 && a.leg === 1) {
                 if (_soSettle.deal.amount > 0) {

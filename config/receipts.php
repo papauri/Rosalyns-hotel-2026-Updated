@@ -860,8 +860,8 @@ if (!function_exists('receipt_build_restaurant_email_html_raw')) {
         $extras = '';
         if ($order['payment_method'] === 'mobile_money' && $order['mobile_wallet_reference']) {
             $extras .= '<div>Mobile: ' . receipt_h($order['mobile_wallet_provider']) . ' · Ref ' . receipt_h($order['mobile_wallet_reference']) . '</div>';
-        } elseif ($order['payment_method'] === 'card_manual' && $order['card_last4']) {
-            $extras .= '<div>Card: ···· ' . receipt_h($order['card_last4']) . ' · Auth ' . receipt_h($order['card_auth_code'] ?: '') . '</div>';
+        } elseif ($order['payment_method'] === 'card_manual' && ($order['card_last4'] || $order['card_auth_code'])) {     // last 4 optional since 2026-12-02
+            $extras .= '<div>Card: ' . ($order['card_last4'] ? '···· ' . receipt_h($order['card_last4']) . ' · ' : '') . 'Auth ' . receipt_h($order['card_auth_code'] ?: '') . '</div>';
         }
     
         $voidBanner = '';
@@ -1176,8 +1176,8 @@ if (!function_exists('receipt_render_restaurant_pdf_html')) {
         }
         if ($methodRaw === 'mobile_money' && !empty($order['mobile_wallet_reference'])) {
             $totals[] = ['label' => 'Mobile: ' . trim((string)($order['mobile_wallet_provider'] ?? '')) . ' ref ' . $order['mobile_wallet_reference'], 'value' => '', 'type' => 'note'];
-        } elseif ($methodRaw === 'card_manual' && !empty($order['card_last4'])) {
-            $totals[] = ['label' => 'Card **** ' . $order['card_last4'] . (!empty($order['card_auth_code']) ? ' auth ' . $order['card_auth_code'] : ''), 'value' => '', 'type' => 'note'];
+        } elseif ($methodRaw === 'card_manual' && (!empty($order['card_last4']) || !empty($order['card_auth_code']))) {     // last 4 optional since 2026-12-02
+            $totals[] = ['label' => 'Card' . (!empty($order['card_last4']) ? ' **** ' . $order['card_last4'] : '') . (!empty($order['card_auth_code']) ? ' auth ' . $order['card_auth_code'] : ''), 'value' => '', 'type' => 'note'];
         }
 
         $body = rh_pdf_items_table($cols, $rows) . rh_pdf_spacer(3) . rh_pdf_totals_table($totals);

@@ -610,8 +610,8 @@ if (!function_exists('rh_print_model_receipt')) {
         }
         if (($order['payment_method'] ?? '') === 'mobile_money' && !empty($order['mobile_wallet_reference'])) {
             $m[] = rh_pr_text('Mobile: ' . (string)($order['mobile_wallet_provider'] ?? '') . ' Ref ' . (string)$order['mobile_wallet_reference']);
-        } elseif (($order['payment_method'] ?? '') === 'card_manual' && !empty($order['card_last4'])) {
-            $m[] = rh_pr_text('Card: **** ' . (string)$order['card_last4'] . ' Auth ' . (string)($order['card_auth_code'] ?? ''));
+        } elseif (($order['payment_method'] ?? '') === 'card_manual' && (!empty($order['card_last4']) || !empty($order['card_auth_code']))) {
+            $m[] = rh_pr_text('Card: ' . (!empty($order['card_last4']) ? '**** ' . (string)$order['card_last4'] . ' ' : '') . 'Auth ' . (string)($order['card_auth_code'] ?? ''));
         }
         $legs = (array)($ctx['split_legs'] ?? []);
         if ($legs) {
