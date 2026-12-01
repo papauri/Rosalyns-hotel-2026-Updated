@@ -40,7 +40,6 @@ when prompted."
 - LATER (Assistant lead 2026-11-26, accounting lead to review): `rh_dec_base` (ai-decisions) counts payments made with a
   credit note as collected.
 - LATER (guides lead 2026-11-26): the KB search does not return the Bookings list Status-popup text for any query tried.
-- Owner decision (2026-11-26, open): offer "Suggest wording" for the Receipt Email template too? (It gets none now.)
 - LATER (sync review 2026-12-01): the Reactivate guide/Assistant answer does not say an expired tentative hold is
   refused; the permission label on screen is "Reactivate Expired Booking".
 - LATER (sync review 2026-12-01): "when were the menu prices last changed" answers "none matching 'menu'"; "bookings
@@ -56,6 +55,8 @@ when prompted."
 ## Synced 2026-12-01 (owner prompted "do the Guides and Assistant sync"; guides + Assistant: commit "Guides + Assistant sync 2026-12-01" in both repos · guides 01, 06, 07, 08, 09, 10, 13, 14, 17, 21, 22, 99, faq (Liwonde-only: 99 Section Headers hero badges icon line) · Assistant: staff activity counts value_change like setting_change + "who changed the price of X" answer, room type change card asks "I have told the guest" and sends package_ack only on Yes (a replaced card asks again), how-to answers for every entry below, conference package lines · Manager Guides: Housekeeping and Maintenance, Bookings, Stock, Money and End of Day, Staff and Permissions refreshed; Daily checklist, POS and Kitchen Screens no change) - entries kept for reference
 
 - Conference packages entry below = Liwonde 823e9bd / Rosalyn's c5753bf.
+- Owner decision 2026-12-01 (closes the 2026-11-26 question): no "Suggest wording" for the Receipt Email template. It
+  stays without it; do not add it.
 
 - 2026-11-28 Liwonde d8eda9e / Rosalyn's d645988 (owner FEATURE): Housekeeping > Needs action: on an Overdue or Checkout
   today row, users with Bookings + Check out guest see 'Check out' and 'Add nights'; they open the bookings list's own
