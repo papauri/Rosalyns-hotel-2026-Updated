@@ -67,6 +67,11 @@ function rh_ai_no_write_area(array $user, string $t): ?array
     if (preg_match('/\bhow (do|can|should|would|to|much|many)\b|\bwhere (do|can|is)\b|\bsteps?\b|\bguide\b|\bwhat(\'s| is| are| was| were| did| do| does| have| has)\b|\bwhy\b|\badd(ed)? up\b|\blog ?(in|out)\b|\blogin\b|^\s*(did|does|do|is|are|was|were|has|have|show|list|who|which|when)\b/u', $t)) {
         return null;
     }
+    // A how-to question about a screen ("can I edit many menu prices at once", "can I log several wastage items at
+    // once": sync 2026-12-01) is answered by the desk's pointer, never read as a change request
+    if (function_exists('rh_ai_desk_howto_key') && rh_ai_desk_howto_key(trim($t, " \t\n\r\0\x0B,.!?")) !== null) {
+        return null;
+    }
     if (preg_match('/\b(check(ed|ing)? ?(in|out)|book(ing)? (a|an|the)? ?room|new booking|cancel|extend|assign|room status|housekeeping|maintenance|email|whatsapp|reply)\b/u', $t)) {
         return null;
     }

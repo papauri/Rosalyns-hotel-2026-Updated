@@ -25,6 +25,38 @@ when prompted."
 
 ## Pending (oldest first)
 
+- LATER (Assistant lead 2026-11-25): admin/bookings.php `modify_booking` has no "changed by someone else" version check
+  (Edit Booking has one). A PATCH for the owner to decide.
+- Manager Guides left out 2026-11-25 (pages full): Stock: the import crates/bottles and "Which price is right?" questions;
+  Staff and Permissions: the VAT/bank password line; Housekeeping and Maintenance: one "Rooms needing work" sentence.
+  The staff guides cover all three. Left out 2026-11-26: Money and End of Day: "Taken this week = End of Day Cash
+  collected" (its Net taken line covers it).
+- LATER (sync review 2026-11-26): includes/ai/ai-desk.php ~1625 can still call an expired booking "cancelled" and does
+  not quote a reason staff typed; a capitalised word ("is Milk expired") still reads as a booking name.
+- LATER (sync review 2026-11-26): a named "when did X pay" is answered first by includes/ai/ai-money.php ~619 (last
+  payment only); add the Paid "i" pointer there.
+- LATER (sync review 2026-11-26): the Assistant's pre-arrival days are clamped differently from
+  guest-lifecycle-lib.php:48.
+- LATER (Assistant lead 2026-11-26, accounting lead to review): `rh_dec_base` (ai-decisions) counts payments made with a
+  credit note as collected.
+- LATER (guides lead 2026-11-26): the KB search does not return the Bookings list Status-popup text for any query tried.
+- Owner decision (2026-11-26, open): offer "Suggest wording" for the Receipt Email template too? (It gets none now.)
+- LATER (sync review 2026-12-01): the Reactivate guide/Assistant answer does not say an expired tentative hold is
+  refused; the permission label on screen is "Reactivate Expired Booking".
+- LATER (sync review 2026-12-01): "when were the menu prices last changed" answers "none matching 'menu'"; "bookings
+  made online today" gets only the Online tab pointer.
+- LATER (Assistant sync 2026-12-01): "where do model prices come from" full answer only tested on the refusal path
+  (test admin is not a super admin).
+- Manager Guides left out 2026-12-01 (pages full): Bookings: Reactivate "guest has not booked again" rule + old-vs-new
+  preview, "Checked in on" filter, Expiring soon tab, package recalculation on stay change. Stock: "Check this price",
+  Fix crate prices grid, heading sort, stock reports grid, Wastage estimated cost. Money and End of Day: Reports Grid
+  view copy to Excel. Housekeeping and Maintenance: maintenance bulk Priority / Start / Repeat / Extend. The staff guides
+  cover all of them.
+
+## Synced 2026-12-01 (owner prompted "do the Guides and Assistant sync"; guides + Assistant: commit "Guides + Assistant sync 2026-12-01" in both repos · guides 01, 06, 07, 08, 09, 10, 13, 14, 17, 21, 22, 99, faq (Liwonde-only: 99 Section Headers hero badges icon line) · Assistant: staff activity counts value_change like setting_change + "who changed the price of X" answer, room type change card asks "I have told the guest" and sends package_ack only on Yes (a replaced card asks again), how-to answers for every entry below, conference package lines · Manager Guides: Housekeeping and Maintenance, Bookings, Stock, Money and End of Day, Staff and Permissions refreshed; Daily checklist, POS and Kitchen Screens no change) - entries kept for reference
+
+- Conference packages entry below = Liwonde 823e9bd / Rosalyn's c5753bf.
+
 - 2026-11-28 Liwonde d8eda9e / Rosalyn's d645988 (owner FEATURE): Housekeeping > Needs action: on an Overdue or Checkout
   today row, users with Bookings + Check out guest see 'Check out' and 'Add nights'; they open the bookings list's own
   checkout / Add or take off nights dialogs and come back to Housekeeping with the result. Guides: housekeeping page
@@ -77,22 +109,6 @@ when prompted."
   must send `package_ack` after the guest-told confirm, else it is refused when a package is flagged; reprice
   previews already include the package. Guides: bookings / edit booking / room change pages. Manager Guide: Bookings (optional).
 
-- LATER (Assistant lead 2026-11-25): admin/bookings.php `modify_booking` has no "changed by someone else" version check
-  (Edit Booking has one). A PATCH for the owner to decide.
-- Manager Guides left out 2026-11-25 (pages full): Stock: the import crates/bottles and "Which price is right?" questions;
-  Staff and Permissions: the VAT/bank password line; Housekeeping and Maintenance: one "Rooms needing work" sentence.
-  The staff guides cover all three. Left out 2026-11-26: Money and End of Day: "Taken this week = End of Day Cash
-  collected" (its Net taken line covers it).
-- LATER (sync review 2026-11-26): includes/ai/ai-desk.php ~1625 can still call an expired booking "cancelled" and does
-  not quote a reason staff typed; a capitalised word ("is Milk expired") still reads as a booking name.
-- LATER (sync review 2026-11-26): a named "when did X pay" is answered first by includes/ai/ai-money.php ~619 (last
-  payment only); add the Paid "i" pointer there.
-- LATER (sync review 2026-11-26): the Assistant's pre-arrival days are clamped differently from
-  guest-lifecycle-lib.php:48.
-- LATER (Assistant lead 2026-11-26, accounting lead to review): `rh_dec_base` (ai-decisions) counts payments made with a
-  credit note as collected.
-- LATER (guides lead 2026-11-26): the KB search does not return the Bookings list Status-popup text for any query tried.
-- Owner decision (2026-11-26, open): offer "Suggest wording" for the Receipt Email template too? (It gets none now.)
 - e54c663 / Rosalyn's 6571a9c (2026-11-26, owner FEATURE): "Edit wording" before a booking email goes out, on the
   Resend email window and the single Confirm / Cancel dialogs (booking page + bookings list). Default template opens in an
   editor; money/payment fields are locked chips filled from the booking; one send only, never saved; typed prices refused.
@@ -243,6 +259,23 @@ when prompted."
   card's "?" on Orders & Tabs.
   Follow-up Liwonde 082e87e / Rosalyn's b4c808f: the Items popup shows amounts as 2,500.00 (currency in the column
   heading) and quantities as 1 / 1.5. Guides: screenshot/wording of the Items popup if shown. Assistant: no change.
+
+- 2026-11-28 Liwonde 9da2f3a / Rosalyn's abeab84 (owner FEATURE, guest phase G-B): the public booking page can ask for a
+  price check of the guest's booking (same calculation as the save, nothing saved, no email). Nothing visible yet (the
+  step-by-step guest page uses it in G-A / G-C). Guides: no change. Assistant: no change. Manager Guide: no change.
+- 2026-11-28 Liwonde c1a858a / Rosalyn's 1e1dc73 (owner FEATURE, guest phase G-A): the public booking page is now five
+  steps (dates, guests, room, your details, review). The price is checked by the server at each step and the Review
+  step shows the exact total that will be saved; a problem sends the guest back to the step it belongs to. Guides: any
+  guest-booking description or screenshot of the one-page form (front desk "how guests book online"). Assistant:
+  "how do guests book online / what does the guest see" = five steps, total checked before Book. Manager Guide:
+  Bookings guide if it shows the guest form.
+- 2026-11-29 Liwonde e604f09 / Rosalyn's 3764a85 (owner FEATURE, guest phase G-C): pressing Book on the guest page saves
+  without reloading. If the price changed since Review, nothing is saved and the guest sees the new total; a problem
+  opens the step it belongs to with everything kept; if the reply cannot be read the guest is told the booking may have
+  been saved (check email / contact the hotel) and pressing Book again never makes a second booking. Emails unchanged.
+  Guides: front desk "how guests book online" (a guest who says the price changed before booking saw a live re-check).
+  Assistant: "guest says the price changed when booking" = the total is re-checked at Book, nothing saved until they
+  accept the new one. Manager Guide: no change.
 
 ## Synced 2026-11-26 (owner prompted "assistant and guide sync"; guides + Assistant: commit "Guides + Assistant sync 2026-11-26" in both repos · guides 06, 07, 12, 13, 19, 99 (+ Liwonde-only brand fix in 01, 02, 14, 23; guide 07 Blocked Dates note) · Assistant: when-did-they-pay -> Paid "i", dashboard vs End of Day rule, email Tone, calendar arrow keys, bare pre-arrival question gets its own answer (payment chase needs "payment"), expired / cancelled / no-show answers point to the Status pill, movements arrows for tomorrow / next week, receipt comment per b145620, expiry questions never catch stock or gym questions · Manager Guides: Money and End of Day, Bookings, Daily checklist refreshed; others no change) - entries kept for reference
 
@@ -440,22 +473,6 @@ when prompted."
 - 2026-11-25 Liwonde d9475a0 / Rosalyn's 8926fd4 (owner FEATURE): Automated Emails > Recent activity has filters (job,
   sent/skipped/failed, dates, search) and 10/25/50/All pages instead of the last 100; every column has a "?". Guides:
   Automated Emails page. Assistant: "did the reminder go to X / why was it skipped". Manager Guide: no change.
-- 2026-11-28 Liwonde 9da2f3a / Rosalyn's abeab84 (owner FEATURE, guest phase G-B): the public booking page can ask for a
-  price check of the guest's booking (same calculation as the save, nothing saved, no email). Nothing visible yet (the
-  step-by-step guest page uses it in G-A / G-C). Guides: no change. Assistant: no change. Manager Guide: no change.
-- 2026-11-28 Liwonde c1a858a / Rosalyn's 1e1dc73 (owner FEATURE, guest phase G-A): the public booking page is now five
-  steps (dates, guests, room, your details, review). The price is checked by the server at each step and the Review
-  step shows the exact total that will be saved; a problem sends the guest back to the step it belongs to. Guides: any
-  guest-booking description or screenshot of the one-page form (front desk "how guests book online"). Assistant:
-  "how do guests book online / what does the guest see" = five steps, total checked before Book. Manager Guide:
-  Bookings guide if it shows the guest form.
-- 2026-11-29 Liwonde e604f09 / Rosalyn's 3764a85 (owner FEATURE, guest phase G-C): pressing Book on the guest page saves
-  without reloading. If the price changed since Review, nothing is saved and the guest sees the new total; a problem
-  opens the step it belongs to with everything kept; if the reply cannot be read the guest is told the booking may have
-  been saved (check email / contact the hotel) and pressing Book again never makes a second booking. Emails unchanged.
-  Guides: front desk "how guests book online" (a guest who says the price changed before booking saw a live re-check).
-  Assistant: "guest says the price changed when booking" = the total is re-checked at Book, nothing saved until they
-  accept the new one. Manager Guide: no change.
 
 ## Synced 2026-11-24 (owner prompted; guides + Assistant: commit "Guides + Assistant sync 2026-11-24" in both repos · Manager Guides: Stock, POS and Kitchen Screens, Bookings, Housekeeping and Maintenance, Money and End of Day, Daily checklist, Staff and Permissions refreshed) - entries kept for reference
 

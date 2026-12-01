@@ -849,6 +849,12 @@ function rh_ai_money_read_reply(PDO $db, array $user, int $conv, array $mi, arra
         $text = '**' . ($bk['guest_name'] ?? '') . '** (' . ($bk['reference'] ?? '') . ', ' . ($bk['kind'] ?? '') . '): '
             . ($owed <= BALANCE_TOLERANCE ? '**fully paid** - nothing is owed.' : '**' . rh_ai_fmt_cur($cur, $owed) . ' still to pay**')
             . (isset($bk['total']) ? ' (total ' . rh_ai_fmt_cur($cur, $bk['total']) . ')' : '') . '. Payment status: ' . ($bk['payment'] ?? '-') . '.';
+        // Conference packages (sync 2026-12-01): the lines the total includes, as the quotation shows them
+        $pk = is_array($bk['packages'] ?? null) ? $bk['packages'] : [];
+        if ($pk) {
+            $text .= "\n\nPackages in that total:" . rh_ai_local_lines(array_map(static fn($p) => ($p['name'] ?? '') . ': ' . ($p['charged'] ?? '') . ' = ' . rh_ai_fmt_cur($cur, $p['amount'] ?? 0)
+                . (!empty($p['needs_review']) ? ' (flagged for review)' : ''), $pk));
+        }
         return ['text' => $text, 'links' => $r['links'], 'chips' => []];
     }
     // A till or room-service order

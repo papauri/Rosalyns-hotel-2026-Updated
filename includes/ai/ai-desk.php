@@ -214,6 +214,155 @@ function rh_ai_desk_settings_text(array $r, string $when = ''): string
     return $head . ' (' . $since . '; secrets are stored hidden and stay hidden):' . rh_ai_local_lines($lines) . $more;
 }
 
+/** Screens that write 'value_change' rows (admin/includes/value-change-log.php callers) => the name staff see. */
+function rh_ai_value_change_screens(): array
+{
+    return ['menu-management.php' => 'Menu', 'stock-count.php' => 'Stock Count', 'purchase-orders.php' => 'Receiving', 'stock-recipes.php' => 'Recipes'];
+}
+
+/**
+ * Price & value changes from the activity log ('value_change' rows, admin/includes/value-change-log.php: Menu grid prices,
+ * opening count unit costs, receiving prices, recipe amounts), newest first, for the desk's local answer only (behind
+ * System Logs' own permission, as rh_ai_t_settings_changes; never a model tool). $a: 'item' (every word in the item or
+ * field), 'area' ('' | price | cost | delivery | recipe), 'from', 'to'. The total checked and the log's first day come
+ * along, so "none" always has a checked total behind it. Read only (sync 2026-12-01).
+ */
+function rh_ai_t_value_changes(PDO $db, array $user, array $a): array
+{
+    if (!function_exists('rh_value_log_parse')) {
+        $lib = dirname(__DIR__, 2) . '/admin/includes/value-change-log.php';
+        if (is_file($lib)) {
+            require_once $lib;
+        }
+    }
+    if (!function_exists('rh_value_log_parse')) {
+        return ['error' => 'The price & value change log is not installed here.'];
+    }
+    $from = (string)($a['from'] ?? '');
+    $to = (string)($a['to'] ?? '');
+    if ($from !== '' && $to !== '' && $to < $from) {
+        [$from, $to] = [$to, $from];
+    }
+    $area = (string)($a['area'] ?? '');
+    $want = trim((string)preg_replace('/^(?:the|a|an|our)\s+/u', '', mb_strtolower(trim((string)($a['item'] ?? '')))));
+    $words = array_values(array_filter(preg_split('/[\s_\-]+/u', $want) ?: [], static fn($w) => mb_strlen($w) >= 2 && !in_array($w, ['of', 'for', 'the', 'on', 'in'], true)));
+    $screens = rh_ai_value_change_screens();
+    $cap = 500;
+    try {
+        $first = $db->query("SELECT MIN(created_at) FROM admin_activity_log WHERE action = 'value_change'")->fetchColumn();
+        $st = $db->prepare("SELECT l.username, l.details, l.created_at, u.full_name FROM admin_activity_log l LEFT JOIN admin_users u ON u.id = l.user_id
+                            WHERE l.action = 'value_change' AND l.created_at >= ? AND l.created_at < ? ORDER BY l.created_at DESC, l.id DESC LIMIT " . $cap);
+        $st->execute([$from !== '' ? $from : '1970-01-01', $to !== '' ? date('Y-m-d', strtotime($to . ' +1 day')) : '2999-01-01']);
+        $raw = $st->fetchAll(PDO::FETCH_ASSOC);
+    } catch (Throwable $e) {
+        return ['error' => 'The price & value changes could not be read just now. Open System Logs > Staff activity to see them.', 'link' => 'system-logs.php', 'link_label' => 'Open System Logs'];
+    }
+    $rows = [];
+    $checked = 0;
+    $found = 0;
+    foreach ($raw as $r) {
+        $p = rh_value_log_parse((string)$r['details']);
+        if ($p === null) {
+            continue;
+        }
+        $checked++;
+        $field = mb_strtolower($p['field']);
+        if (($area === 'recipe' && $p['page'] !== 'stock-recipes.php') || ($area === 'delivery' && $p['page'] !== 'purchase-orders.php')
+            || ($area === 'cost' && $p['page'] !== 'stock-count.php') || ($area === 'price' && mb_strpos($field, 'price') === false)) {
+            continue;
+        }
+        $hay = mb_strtolower($p['item'] . ' ' . $p['field']);
+        foreach ($words as $w) {
+            if (mb_strpos($hay, $w) === false) {
+                continue 2;
+            }
+        }
+        $found++;
+        if (count($rows) < RH_AI_TOOL_ROWS) {
+            $who = trim((string)($r['full_name'] ?? '')) !== '' ? (string)$r['full_name'] : (string)$r['username'];
+            $rows[] = ['at' => substr((string)$r['created_at'], 0, 16), 'staff_name' => $who !== '' ? $who : 'unknown', 'screen' => $screens[$p['page']] ?? $p['page'],
+                'change' => rh_value_log_sentence((string)$r['details'])];
+        }
+    }
+    return ['from' => $from !== '' ? $from : null, 'to' => $to !== '' ? $to : null, 'item_asked' => $want !== '' ? $want : null, 'area' => $area,
+        'changes_found' => $found, 'changes_checked' => $checked, 'checked_all' => count($raw) < $cap,
+        'log_starts' => $first ? substr((string)$first, 0, 10) : null, 'changes' => $rows,
+        'log_holds' => 'Menu grid prices, opening count unit costs (Stock Count), receiving prices (purchase orders) and recipe amounts',
+        'link' => 'system-logs.php', 'link_label' => 'Open System Logs'];
+}
+
+/**
+ * PURE. "Who changed the price of chicken curry", "who changed the opening cost", "who changed the delivery price",
+ * "who changed the chips recipe", "when was the price of chips changed", "price changes today": ['item', 'area', 'from',
+ * 'to', 'when'] or null. A booking, room, rate or setting question is never one (booking History / settings log).
+ */
+function rh_ai_desk_values_intent(string $l): ?array
+{
+    $l = trim(mb_strtolower($l), " ?.!");
+    if (!preg_match('/\b(?:prices?|costs?|recipes?|value changes?)\b/u', $l)
+        || preg_match('/\b(?:bookings?|reservations?|stays?|guests?|rooms?|rates?|settings?|levy|vat|tax|deposits?|balance|invoices?|payments?|discounts?|deals?)\b/u', $l)) {
+        return null;
+    }
+    $l = trim((string)preg_replace('/\s*[,;]?\s*(?:and|&)\s+when(?:\s+(?:was (?:it|that)|did (?:it|that|they)|did (?:it|that) happen)(?:\s+(?:done|changed|happen))?)?$/u', '', $l), " ,?.!");
+    $l = (string)preg_replace('/^who\s+(?:and|&)\s+when\s+/u', 'who ', $l);
+    $p = rh_ai_period_parse($l);
+    $bare = $p !== null ? trim((string)preg_replace('/^(?:(?:in|over|during|for|from|on)\s+)?(?:the\s+)?/u', '', trim($p['match']))) : '';
+    if ($p !== null && $bare !== '' && preg_match('/\s+' . preg_quote($bare, '/') . '$/u', $l)) {
+        $l = trim((string)preg_replace('/(?:\s+(?:in|over|during|for|from|on|the))*\s+' . preg_quote($bare, '/') . '$/u', '', $l));
+    } else {
+        $p = null;
+    }
+    $chg = '(?:changed|edited|updated|altered|set|modified|raised|lowered|increased|reduced|put up)';
+    $ar = '(?<area>menu prices?|selling prices?|delivery prices?|receiving prices?|invoice prices?|supplier prices?|purchase prices?|opening (?:count )?(?:unit )?costs?|unit costs?|costs?|prices?|recipes?)';
+    $item = null;
+    $area = '';
+    if (preg_match('/^(?:who|when)(?: has| had| last)?\s+' . $chg . '\s+(?:the\s+)?' . $ar . '(?:\s+(?:of|for|on)\s+(?:the\s+)?(?<item>.+))?$/u', $l, $m)
+        || preg_match('/^(?:who|when)(?: has| had| last)?\s+' . $chg . '\s+(?:the\s+|our\s+)?(?<item>.+?)(?:\'s)?\s+' . $ar . '$/u', $l, $m)
+        || preg_match('/^when (?:was|were|did|has|have) (?:the\s+)?' . $ar . '\s+(?:of|for|on)\s+(?:the\s+)?(?<item>.+?) (?:last\s+)?(?:get\s+|been\s+)?' . $chg . '$/u', $l, $m)
+        || preg_match('/^when (?:was|were|did|has|have) (?:the\s+|our\s+)?(?<item>.+?)(?:\'s)?\s+' . $ar . ' (?:last\s+)?(?:get\s+|been\s+)?' . $chg . '$/u', $l, $m)) {
+        $item = trim((string)($m['item'] ?? ''));
+        $area = (string)$m['area'];
+    } elseif (preg_match('/^(?:show |list |see )?(?:me )?(?:the |all )?(?<area>price (?:and|&) value|price|value|recipe|cost)\s+changes$/u', $l, $m)
+        || preg_match('/^(?:what|which|any) (?<area>prices?|recipes?|costs?) (?:were|was|have been|has been|got)?\s*' . $chg . '$/u', $l, $m)) {
+        $item = '';
+        $area = (string)$m['area'];
+    }
+    if ($item === null || mb_strlen($item) > 60 || preg_match('/\b(?:it|this|that|them|they)\b/u', $item)) {
+        return null;
+    }
+    $kind = preg_match('/recipe/u', $area) ? 'recipe' : (preg_match('/delivery|receiving|invoice|supplier|purchase/u', $area) ? 'delivery'
+        : (preg_match('/cost/u', $area) ? 'cost' : (preg_match('/^price|menu|selling/u', $area) && strpos($area, 'value') === false ? 'price' : '')));
+    $today = rh_ai_today();
+    return ['item' => $item, 'area' => $kind, 'from' => $p !== null ? $p['from'] : '', 'to' => $p !== null ? min($p['to'], $today) : '', 'when' => $p !== null ? $p['label'] : ''];
+}
+
+/** The price & value changes answer in plain words (de-identified result: names are tokens). */
+function rh_ai_desk_values_text(array $r, string $when = ''): string
+{
+    if (!empty($r['error'])) {
+        return (string)$r['error'];
+    }
+    $what = (string)($r['item_asked'] ?? '');
+    $kind = ['recipe' => 'recipe amount', 'delivery' => 'receiving price', 'cost' => 'opening count cost', 'price' => 'price'][(string)($r['area'] ?? '')] ?? 'price or value';
+    $span = $when !== '' ? ' ' . $when : '';
+    $found = (int)($r['changes_found'] ?? 0);
+    $checked = (int)($r['changes_checked'] ?? 0);
+    $start = (string)($r['log_starts'] ?? '');
+    $since = $start !== '' ? 'the log starts on ' . date('D j M Y', (int)strtotime($start)) : 'nothing has been logged yet';
+    $holds = 'It holds ' . (string)($r['log_holds'] ?? 'price and value changes') . '; a change made elsewhere is not in it.';
+    if ($found === 0) {
+        return 'No ' . $kind . ' change' . ($what !== '' ? ' matching "' . $what . '"' : '') . ' is logged' . $span . ' (checked ' . $checked . ' price & value change' . ($checked === 1 ? '' : 's')
+            . (empty($r['checked_all']) ? ', the latest only' : '') . '; ' . $since . ', so older changes are not in it). ' . $holds;
+    }
+    $lines = [];
+    foreach ((array)$r['changes'] as $x) {
+        $lines[] = date('D j M Y, H:i', (int)strtotime((string)$x['at'])) . ' · ' . $x['staff_name'] . ' · ' . $x['screen'] . ' · ' . $x['change'];
+    }
+    $head = '**' . ucfirst($kind) . ' changes' . ($what !== '' ? ' matching "' . $what . '"' : '') . $span . ': ' . $found . '**, newest first';
+    $more = $found > count($lines) ? "\n(" . count($lines) . ' of ' . $found . ' shown - System Logs > Staff activity > Price & value changes has them all)' : '';
+    return $head . ' (' . $since . '):' . rh_ai_local_lines($lines) . $more . "\n\n" . $holds;
+}
+
 /**
  * Staff active between two dates: distinct people in admin_activity_log (every sign-in, change and Assistant card writes
  * a row) plus admin_presence (seen in the portal in that time, even with nothing logged). Counts, first / last activity,
@@ -232,11 +381,13 @@ function rh_ai_t_staff_activity(PDO $db, array $user, array $a): array
     $people = [];
     try {
         // 2026-11-14: one Settings save writes a 'setting_change' row per setting changed (on top of its 'page_action'
-        // save), so those rows are counted apart (settings_changed) and never inflate the logged actions.
-        $st = $db->prepare("SELECT user_id, SUM(action <> 'setting_change') AS n, SUM(action = 'page_action') AS saves, SUM(action = 'setting_change') AS sc, MIN(created_at) AS first_at, MAX(created_at) AS last_at FROM admin_activity_log WHERE created_at >= ? AND created_at < ? AND user_id > 0 GROUP BY user_id");
+        // save), so those rows are counted apart (settings_changed) and never inflate the logged actions. Sync 2026-12-01:
+        // the same for 'value_change' rows (admin/includes/value-change-log.php: one row per price / value a grid save
+        // changed, Staff activity "Price & value changes"), counted apart as values_changed.
+        $st = $db->prepare("SELECT user_id, SUM(action NOT IN ('setting_change', 'value_change')) AS n, SUM(action = 'page_action') AS saves, SUM(action = 'setting_change') AS sc, SUM(action = 'value_change') AS vc, MIN(created_at) AS first_at, MAX(created_at) AS last_at FROM admin_activity_log WHERE created_at >= ? AND created_at < ? AND user_id > 0 GROUP BY user_id");
         $st->execute([$from, $toEx]);
         foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
-            $people[(int)$r['user_id']] = ['actions' => (int)$r['n'], 'saves' => (int)$r['saves'], 'settings_changed' => (int)$r['sc'], 'first' => (string)$r['first_at'], 'last' => (string)$r['last_at'], 'seen' => '', 'signed_in' => ''];
+            $people[(int)$r['user_id']] = ['actions' => (int)$r['n'], 'saves' => (int)$r['saves'], 'settings_changed' => (int)$r['sc'], 'values_changed' => (int)$r['vc'], 'first' => (string)$r['first_at'], 'last' => (string)$r['last_at'], 'seen' => '', 'signed_in' => ''];
         }
     } catch (Throwable $e) {
         // no activity log: sign-ins below still count
@@ -298,7 +449,7 @@ function rh_ai_t_staff_activity(PDO $db, array $user, array $a): array
             // 2026-11-07: every staff save now also writes a 'page_action' row (page + action code words only). They read
             // through the System Logs wording ("Checked a guest in (Bookings)"), and repeats in a row fold into one
             // entry with a count, so a busy run of saves does not push the named events out of the list.
-            $st = $db->prepare("SELECT action, details, created_at FROM admin_activity_log WHERE user_id = ? AND created_at >= ? AND created_at < ? AND action <> 'setting_change' ORDER BY created_at DESC, id DESC LIMIT " . ($keep * 4));
+            $st = $db->prepare("SELECT action, details, created_at FROM admin_activity_log WHERE user_id = ? AND created_at >= ? AND created_at < ? AND action NOT IN ('setting_change', 'value_change') ORDER BY created_at DESC, id DESC LIMIT " . ($keep * 4));
             $st->execute([$hit, $from, $toEx]);
             $rows = $st->fetchAll(PDO::FETCH_ASSOC);
             $full = true;
@@ -326,7 +477,8 @@ function rh_ai_t_staff_activity(PDO $db, array $user, array $a): array
         $p = $people[$hit];
         return ['from' => $from, 'to' => $to, 'staff_name' => $names[$hit]['name'], 'role' => $roleLabel($names[$hit]['role']), 'active' => 'yes',
             'actions' => $p['actions'], 'screen_saves' => $p['saves'] ?? 0, 'signed_in' => $p['signed_in'] !== '' ? substr($p['signed_in'], 0, 16) : null, 'last_seen' => substr(max($p['seen'], $p['last']), 0, 16)]
-            + (($p['settings_changed'] ?? 0) > 0 ? ['settings_changed' => (int)$p['settings_changed'], 'settings_changed_means' => 'settings this person changed (not counted in actions); System Logs > Settings changes shows which, when, old and new'] : []) + [
+            + (($p['settings_changed'] ?? 0) > 0 ? ['settings_changed' => (int)$p['settings_changed'], 'settings_changed_means' => 'settings this person changed (not counted in actions); System Logs > Settings changes shows which, when, old and new'] : [])
+            + (($p['values_changed'] ?? 0) > 0 ? ['values_changed' => (int)$p['values_changed'], 'values_changed_means' => 'prices and values this person changed (menu prices, opening count costs, delivery prices, recipe amounts; not counted in actions); System Logs > Staff activity > Price & value changes shows which, when, old and new'] : []) + [
             'latest_actions' => $acts ?: 'none logged (seen in the portal only)',
             'actions_mean' => 'every logged entry: sign-ins, each save on a screen (screen_saves) and named changes, so one save can appear twice'];
     }
@@ -469,6 +621,8 @@ function rh_ai_desk_staff_text(array $r, string $when): string
         $why = $na > 0 ? $na . ' logged action' . ($na === 1 ? '' : 's') . ($sv > 0 ? ' (' . $sv . ' of them saves on a screen)' : '') : (!empty($r['signed_in']) ? 'signed in ' . date('D j M, H:i', strtotime((string)$r['signed_in'])) . ', nothing logged' : 'seen in the portal, nothing logged');
         $sc = (int)($r['settings_changed'] ?? 0);
         $why .= $sc > 0 ? ', and changed ' . $sc . ' setting' . ($sc === 1 ? '' : 's') . ' (System Logs > Settings changes shows which)' : '';
+        $vc = (int)($r['values_changed'] ?? 0);
+        $why .= $vc > 0 ? ', and changed ' . $vc . ' price' . ($vc === 1 ? ' or value' : 's or values') . ' (System Logs > Staff activity > Price & value changes shows which)' : '';
         return '**' . $r['staff_name'] . '** (' . ($r['role'] ?? '') . ') ' . $span . ': ' . $why . ', last seen ' . date('D j M, H:i', strtotime((string)$r['last_seen'])) . '.'
             . ($lines ? rh_ai_local_lines($lines) : '');
     }
@@ -1726,6 +1880,10 @@ function rh_ai_desk_stay_text(array $h, array $si): string
     if (empty($s['error']) && in_array($st, ['cancelled', 'expired', 'no-show'], true) && in_array($fact, ['cancelled', 'no_show', 'checked_in', 'checked_out'], true)) {
         $t .= "\n\nOn the Bookings list, hover the Status pill (tap it on a phone) for when, by whom and why.";
     }
+    // Who checked a guest in / out is on screen too (sync 2026-12-01, Liwonde 22cefb1)
+    if (empty($s['error']) && in_array($st, ['checked-in', 'checked-out'], true) && in_array($fact, ['checked_in', 'checked_out'], true)) {
+        $t .= "\n\nOn screen: Booking details has a **Check-in** block (each check-in and check-out step, its time and who did it), and the Bookings list shows \"Checked in <date time> by <name>\" under the Status.";
+    }
     return $t . "\n\n" . rh_ai_booking_line($h);
 }
 
@@ -2233,6 +2391,133 @@ function rh_ai_desk_pointer_intent(string $m): ?array
         || preg_match('/^(?:how (?:do|can) (?:i|we) |where (?:do|can) (?:i|we) |can (?:i|we) )?(?:turn on|switch on|set up|setup|enable|change|turn off|switch off|find)(?: the| our)? ' . $pre . '$/u', $l)) {
         return ['key' => 'prearrival', 'who' => ''];
     }
+    $k = rh_ai_desk_howto_key($l);
+    return $k !== null ? ['key' => $k, 'who' => ''] : null;
+}
+
+/**
+ * PURE. Guides + Assistant sync 2026-12-01: how-to questions whose answer is where a screen does it (housekeeping
+ * Needs action, bulk tasks, the total popup, Edit wording, New booking steps, the calendar, expired bookings, the
+ * Bookings tabs, the grids, model prices, the guest booking page). How / can / where / why shapes only, so a request
+ * ("check out room 5", "move Banda to room 4") or a figure question ("how many bookings came online") is never one.
+ * $l: lower case, cleaned. @return string|null the key rh_ai_desk_pointer_reply() answers
+ */
+function rh_ai_desk_howto_key(string $l): ?string
+{
+    $how = '(?:how (?:do|can|could|would|should|to) (?:i|we|you|staff)?\s*|how to |can (?:i|we|you|staff) |could (?:i|we) |is (?:there a way|it possible) to |where (?:do|can) (?:i|we) |is there (?:a way )?to )';
+    $howQ = (bool)preg_match('/^' . $how . '/u', $l);
+    if (preg_match('/\b(?:how many|how much|number of|count of|total of)\b/u', $l)) {
+        return null; // a figure question stays with the lookups
+    }
+    // The guest booking page (G-A c1a858a, G-C e604f09, c270eb9)
+    if (preg_match('/\bchecking price\b/u', $l)) {
+        return 'checking_price';
+    }
+    if (preg_match('/\bguests?\b/u', $l) && preg_match('/\b(?:price|total|amount)\b/u', $l) && preg_match('/\bchang(?:ed|es|ing)\b/u', $l)
+        && preg_match('/\b(?:online|website|(?:when|while|before|at) (?:booking|(?:they|he|she) (?:were |was )?book(?:ed|ing))|press(?:ed|ing)? book)\b/u', $l)) {
+        return 'guest_price_changed';
+    }
+    if (preg_match('/^(?:how (?:do|can|does|will) (?:the )?guests? |what does (?:the |a )?guest see\b|how does (?:the )?(?:online|website|guest) booking (?:page |form )?work)/u', $l)
+        && preg_match('/\b(?:book|booking|reserve|online|website)\b/u', $l)) {
+        return 'guest_online';
+    }
+    // Model prices (1ae0009, d7523a8): Assistant Settings
+    if (preg_match('/\bprice page\b/u', $l) || (preg_match('/\bmodels?\b/u', $l) && preg_match('/\bprices?\b/u', $l) && preg_match('/\b(?:come from|where|source|how are|how do)\b/u', $l))) {
+        return 'price_page';
+    }
+    // Housekeeping > Needs action (d8eda9e, 23bd6fd)
+    if (preg_match('/\bhousekeeping\b/u', $l) && preg_match('/\b(?:check[\s\-]?out|checkout|add nights|extend)\b/u', $l) && $howQ) {
+        return 'hk_checkout';
+    }
+    if (preg_match('/\boverdue\b/u', $l) && preg_match('/\b(?:housekeeping|rooms?|needs action)\b/u', $l)
+        && preg_match('/^(?:why\b|what (?:does|do) (?:the )?overdue\b|what is (?:the )?overdue\b|what\'s (?:the )?overdue\b|what (?:does|do) overdue)/u', $l)
+        && !preg_match('/\b(?:owe\w*|owing|payments?|balance|invoices?|bills?|money|paid|debt)\b/u', $l)) {
+        return 'hk_overdue';
+    }
+    if ($howQ && preg_match('/\b(?:tasks?|jobs?|cleans?|cleanings?)\b/u', $l) && preg_match('/\b(?:verify|delete|remove|assign|mark|complete|start|priority|repeat|extend)\b/u', $l)
+        && preg_match('/\b(?:several|many|multiple|all|a few|bulk|at once|together|more than one|in one go)\b/u', $l)) {
+        return 'hk_bulk';
+    }
+    // The booking total popup (ddda9f4)
+    if (preg_match('/\brate\b/u', $l) && preg_match('/\b(?:without|excluding|excl\.?|exclusive of|before|minus|less)\s+(?:the\s+)?(?:vat|levy|tax|tourism levy)\b/u', $l)
+        && preg_match('/^(?:what|how|where|why|show|see|is|the room rate|room rate)\b/u', $l)
+        && (!preg_match('/\bfor\b/u', $l) || preg_match('/\bfor (?:this|the|that|their|his|her|a) (?:booking|guest|stay|reservation)\b/u', $l))) { // "for Deluxe": the rates lookup
+        return 'rate_excl';
+    }
+    // Booking emails (e54c663 -> d570ccc -> ae6ec67)
+    if (preg_match('/\b(?:emails?|wording)\b/u', $l) && ($howQ || preg_match('/^(?:is|are|does)\b/u', $l))
+        && preg_match('/\b(?:before (?:it|they|the email|emails) (?:goes?|go|is sent|are sent|sends?|gets? sent)|edit (?:the )?(?:wording|text)|change (?:the )?(?:wording|text)|(?:wording|text) of (?:the |an |a )?\w*\s?email)\b/u', $l)) {
+        return 'email_edit';
+    }
+    if (preg_match('/^(?:does|do|is|are|will|would|did)\b/u', $l) && preg_match('/\b(?:guests?|they|them|him|her)\b/u', $l)
+        && preg_match('/\b(?:told|emailed|notified|informed|get an email|gets an email|know)\b/u', $l)
+        && preg_match('/\b(?:move|moved|moving|assign\w*|change (?:the |their |his |her )?room|room move|nights|check[\s\-]?out date)\b/u', $l)) {
+        return 'move_email';
+    }
+    // New booking (e9ecb8d, 500b072 + 4d77606, c262782)
+    if (preg_match('/\bmore than (?:the )?(?:balance|amount) (?:due|owed)\b/u', $l)) {
+        return 'over_balance';
+    }
+    if (preg_match('/^(?:how (?:do|can|should) (?:i|we) |how to |what are the steps to |steps to )(?:make|create|add|do|take|enter|put in) (?:a |an )?(?:new )?(?:room )?(?:booking|reservation)(?: on the system| in the system| here)?$/u', $l)
+        || preg_match('/^how does (?:the )?new booking(?: screen| page| form)? work$/u', $l)) {
+        return 'make_booking';
+    }
+    if (preg_match('/^(?:why|how come)\b/u', $l) && preg_match('/\b(?:can ?not|can\'t|cannot|won\'t|doesn\'t|does not|unable to|not able to)\b/u', $l)
+        && preg_match('/\b(?:next step|go (?:on|forward|to the next)|continue|move on)\b/u', $l) && preg_match('/\b(?:steps?|new booking|create booking|booking form)\b/u', $l)
+        && !preg_match('/\b(?:check[\s\-]?(?:in|out)|checkout|payment|till|order|import|stock count)\b/u', $l)) {
+        return 'next_step';
+    }
+    // The calendar timeline (ad886a7 + b9eb3af)
+    if (preg_match('/\b(?:calendar|timeline)\b/u', $l) && preg_match('/\b(?:next|previous|last|coming|following|further|later|earlier|other) (?:week|weeks|month|months|days?|dates?)\b/u', $l)
+        && ($howQ || preg_match('/^(?:how|where)\b/u', $l)) && preg_match('/\b(?:see|view|show|look at|scroll|go to|get to|move to|jump to|browse)\b/u', $l)
+        && !preg_match('/\b(?:block|book|reserve|move (?:a |the )?(?:booking|stay|guest))\b/u', $l)) {
+        return 'calendar_next';
+    }
+    if (preg_match('/^(?:' . $how . ')?(?:move|drag|shift|change) (?:a |the |that |this )?(?:booking|stay|reservation|bar)(?:\'s dates)? (?:to|onto) (?:another|a different|other|a new|new|later|earlier) (?:dates?|days?)(?: on the (?:calendar|timeline))?$/u', $l)) {
+        return 'move_dates';
+    }
+    // Expired bookings (6cd9af3, 5823058)
+    if (preg_match('/\bexpired\b/u', $l) && preg_match('/\b(?:bookings?|reservations?|this one|it)\b/u', $l)) {
+        if (preg_match('/\b(?:bring (?:it |them )?back|reactivat\w*|restore|revive|un-?expire|get (?:it )?back|re-?open|undo)\b/u', $l)) {
+            return 'reactivate';
+        }
+        if (preg_match('/^(?:why|how come|can (?:i|we)|how (?:do|can) (?:i|we))\b/u', $l) && preg_match('/\b(?:payments?|pay|paid|balance|record|owe\w*|money)\b/u', $l)) {
+            return 'expired_pay';
+        }
+    }
+    if (preg_match('/\breactivat\w*\b/u', $l) && preg_match('/\b(?:bookings?|reservations?)\b/u', $l) && preg_match('/^(?:how|can|what|where|who|why)\b/u', $l)) {
+        return 'reactivate';
+    }
+    // Bookings list tabs (3d80a94 + 4e734b1)
+    if (preg_match('/\bbookings?\b/u', $l) && preg_match('/\b(?:website|online|booking link)\b/u', $l)
+        && preg_match('/^(?:show(?: me)?|list|see|find|where (?:do|can|are|is)|which tab|how (?:do|can) (?:i|we) (?:see|find|filter|list))\b/u', $l)
+        && preg_match('/\b(?:made|booked|came|come|from|through|via|on the|online)\b/u', $l)) {
+        return 'online_tab';
+    }
+    if (preg_match('/^(?:where (?:do|can) (?:i|we) (?:see|find)|which tab (?:shows|has|lists|holds)|how (?:do|can) (?:i|we) (?:see|find|filter)) (?:the |all |our )?(?:active|current) bookings$/u', $l)) {
+        return 'current_tab';
+    }
+    // Spreadsheet grids (4fd68a8, 53739ed, 52ffee4, 5d6a6b0, 99fcd9c, 48027ca, 303693d)
+    $many = '\b(?:many|several|multiple|all|at once|in one go|bulk|together|more than one|spreadsheet|excel|grid|a lot of)\b';
+    if ($howQ && preg_match('/\bmenu\b/u', $l) && preg_match('/\bprices?\b/u', $l) && preg_match('/' . $many . '/u', $l)) {
+        return 'menu_grid';
+    }
+    if ($howQ && preg_match('/\b(?:paste|excel|spreadsheet|copy)\b/u', $l) && preg_match('/\b(?:stock )?counts?\b|\bcounted\b/u', $l)) {
+        return 'count_paste';
+    }
+    if ($howQ && preg_match('/\bwast(?:age|e)\b/u', $l) && preg_match('/' . $many . '/u', $l)) {
+        return 'wastage_grid';
+    }
+    if ($howQ && preg_match('/\breports?\b/u', $l) && preg_match('/\b(?:excel|spreadsheet|copy|ctrl\s?\+?\s?c)\b/u', $l)) {
+        return 'report_excel';
+    }
+    if (preg_match('/^(?:' . $how . ')?sort(?:ing)?\b(?! out\b)/u', $l) && !preg_match('/\bsort(?:ing)? (?:it|this|that|them|things?) out\b/u', $l) && preg_match('/\b(?:stock|items?|list|adjustments?|grid|menu|reorder|budget|reports?|counts?|wastage|recipes?)\b/u', $l)) {
+        return preg_match('/\b(?:adjustments?|stock reports?|movements?)\b/u', $l) ? 'stock_report_sort' : 'grid_sort';
+    }
+    // Orders & Tabs cards (ad3e789)
+    if (preg_match('/\bcash\b/u', $l) && preg_match('/\brefunds?\b/u', $l) && preg_match('/^(?:where|how (?:do|can) (?:i|we) (?:see|find|check)|which card)\b/u', $l)) {
+        return 'cash_refunds';
+    }
     return null;
 }
 
@@ -2356,7 +2641,176 @@ function rh_ai_desk_pointer_reply(PDO $db, array $user, int $conv, array $pi, ar
         }
         return ['text' => $t, 'links' => $links, 'chips' => ['Payment reminders before arrival']];
     }
-    return $no();
+    $howto = rh_ai_desk_howto_reply($db, $user, $key);
+    return $howto ?? $no();
+}
+
+/**
+ * The answer to a rh_ai_desk_howto_key() question (sync 2026-12-01): where the screen does it, for people who may open
+ * that screen (rhCanOpenPage: its permission and module). No figure is worked out here and nothing is prepared.
+ * null = this person may not open any of those screens (the caller says the out-of-scope line).
+ */
+function rh_ai_desk_howto_reply(PDO $db, array $user, string $key): ?array
+{
+    $uid = (int)($user['id'] ?? 0);
+    $can = static function (string ...$pages) use ($user, $uid): ?string {
+        if (!rh_ai_desk_may($user, []) || !function_exists('rhCanOpenPage')) {
+            return null;
+        }
+        foreach ($pages as $p) {
+            if (rhCanOpenPage($uid, $p)) {
+                return $p;
+            }
+        }
+        return null;
+    };
+    $out = static fn(string $text, array $links = []): array => ['text' => $text, 'links' => $links, 'chips' => []];
+    $open = static fn(string $label, string $url): array => [['label' => $label, 'url' => $url]];
+    switch ($key) {
+        case 'hk_checkout':
+            if ($can('housekeeping.php') === null) {
+                return null;
+            }
+            $both = rh_ai_has_perm($uid, 'checkout_guest') && $can('bookings.php') !== null;
+            return $out('On **Housekeeping > Needs action**, an **Overdue** or **Checkout today** row has **Check out** and **Add nights** buttons. They open the Bookings list\'s own check-out and "Add or take off nights" windows (a balance still owed is settled there as usual), then bring you back to Housekeeping with the result.'
+                . ($both ? '' : "\n\nThose buttons show only for staff with the Bookings and Check out guest permissions, so you do not see them."), $open('Open Housekeeping', 'housekeeping.php'));
+        case 'hk_overdue':
+            if ($can('housekeeping.php') === null) {
+                return null;
+            }
+            return $out('**Overdue** on Housekeeping > Needs action means the booking is still checked in after its check-out date: hover the Overdue pill for "Due out <date> (N days ago)". To clear it, check the guest out on the booking (or with the row\'s **Check out** button), or extend the stay with **Add nights** if they are staying on.',
+                $open('Open Housekeeping', 'housekeeping.php'));
+        case 'hk_bulk':
+            $p = $can('housekeeping.php', 'room-maintenance.php');
+            if ($p === null) {
+                return null;
+            }
+            return $out('On **Housekeeping** (tasks) and **Room Maintenance** (jobs), either tick the rows in the list, or on the timeline drag (or Shift-click) across the cells, past days too. The bar at the bottom then offers the bulk actions for the tasks or jobs picked: Assign, Priority, Start, Mark done, Verify, Repeat / Extend and Delete; right-click on the picked cells shows the same. A plain click on a task still opens it, and a new task or job is only for today onwards.',
+                $open($p === 'housekeeping.php' ? 'Open Housekeeping' : 'Open Room Maintenance', $p));
+        case 'rate_excl':
+            if ($can('bookings.php') === null) {
+                return null;
+            }
+            return $out('Open the booking total\'s **"How this total is worked out"** popup: the line **"Room rate x nights (excl. VAT & levy)"** shows "N nights at X", right above the Tourism levy line. It is shown for information and not added again (the total is unchanged): VAT and levy are included in the all-in room rate. Booking details > Payment breakdown shows the same as "N nights × X" under "Room base (excl. VAT and levy)".');
+        case 'email_edit':
+            if ($can('bookings.php') === null) {
+                return null;
+            }
+            return $out('Yes, for that one send: press **Edit wording** before it goes. It is on the Resend email window, the Confirm and Cancel dialogs (booking page and Bookings list), the bulk Confirm, Cancel, Send a reminder and Resend confirmation (one wording for the whole batch, each guest gets their own figures), New booking (on Review, beside the email tick), Edit booking (the "Booking updated" email; its list of changes stays locked), Convert on Booking details, and "Confirm and edit email" in the All Bookings row menu. The ticks "Email the guest about this change" on room assign, Add / take off nights and Change checkout date have it too.'
+                . "\n\nThe hotel's template opens in an editor; money and payment figures are locked and filled from the booking, typed prices are refused, and your wording is used once and never saved (the template stays as it is). Invoices, receipts, refunds and credit notes cannot be edited this way.", $open('Open Bookings', 'bookings.php'));
+        case 'move_email':
+            if ($can('bookings.php') === null) {
+                return null;
+            }
+            return $out('Only if you tick it. Assigning or moving a room, **Add / take off nights** and **Change checkout date** have a tick **"Email the guest about this change"**, off by default (with Edit wording beside it). Left unticked, the guest is not emailed about the change. A room type change (upgrade or downgrade) has its own email choice in that window.');
+        case 'over_balance':
+            if ($can('create-booking.php') === null) {
+                return null;
+            }
+            return $out('On New booking, "more than the balance due" shows only when the amount received really is above what is owed (the total less any credit applied). The amount fills itself from the total until you type your own. If the guest really paid more, tick **"The guest paid more than owed"**: the extra is kept as a credit note.', $open('Open New booking', 'create-booking.php'));
+        case 'checking_price':
+            if (!rh_ai_desk_may($user, [])) {
+                return null;
+            }
+            return $out('That is normal for a few seconds. After the dates or the party change, the guest booking page shows "Checking price…" and keeps Confirm waiting until the price for exactly that stay is back from the server; then the total shows and Confirm works.');
+        case 'make_booking':
+            if ($can('create-booking.php') === null) {
+                return null;
+            }
+            return $out('**New booking** goes in 5 steps: **1 Dates and guests**, **2 Rooms**, **3 Guest**, **4 Status and payment** (Tentative turns payment off and shows the quotation options), **5 Review and create**. Step 4 and Review show the same figures the save uses: rate per room, nights, plan, child charge, before VAT, VAT, levy, total, paid now, credit to apply and still owed. '
+                . 'The step bar goes back to any earlier step; forward only once the step\'s checks pass. Edit wording for the guest email is on Review (changing the status or payment after editing clears it). A refused save opens the step it belongs to.'
+                . "\n\nI can also prepare a booking card here: say \"make a booking\".", $open('Open New booking', 'create-booking.php'));
+        case 'next_step':
+            if ($can('create-booking.php') === null) {
+                return null;
+            }
+            return $out('Each step of New booking checks its own fields before you can go on, and the message on the step names the field to fix (for example the dates, a room, the guest\'s name or phone, or the payment). Fix it and press Next again; the step bar always lets you go back to an earlier step.');
+        case 'calendar_next':
+            if ($can('bookings.php') === null || !rh_ai_desk_may($user, ['calendar', 'bookings'])) {
+                return null;
+            }
+            return $out('On **Calendar > Timeline**, scroll sideways (mouse wheel with Shift, a trackpad, the scroll bar or the arrow keys): earlier and later days load by themselves. **Prev / Next** (or Alt+Page Up / Alt+Page Down) move one screen, the 3 / 7 / 14 / 30 days buttons set how many days fit on one screen, and the From date jumps to a date.');
+        case 'move_dates':
+            if ($can('bookings.php') === null || !rh_ai_desk_may($user, ['calendar', 'bookings'])) {
+                return null;
+            }
+            return $out('On **Calendar > Timeline**, drag the booking\'s bar to the new dates; dragging it to the left or right edge scrolls the grid, so you can drop it on dates off screen. Confirmed, pending and tentative stays can be dragged. The drop opens the booking\'s **Change dates** screen with the new dates and price, and nothing is saved until you save there. Moving a stay to another room on the calendar works only once it is confirmed.');
+        case 'expired_pay':
+            if ($can('bookings.php') === null) {
+                return null;
+            }
+            return $out('An expired booking (it lapsed before it was confirmed) owes nothing, unless it carries the group no-show / expiry charge. Its page shows Balance 0, no Record payment, and the note "Expired before it was confirmed: nothing is owed". To take the money, make a new booking, or **Reactivate** it if it qualifies (ask "can I bring back an expired booking").');
+        case 'reactivate':
+            if ($can('bookings.php') === null) {
+                return null;
+            }
+            $ready = function_exists('rh_reactivated_at_present') && rh_reactivated_at_present($db);
+            $mine = rh_ai_has_perm($uid, 'reactivate_booking');
+            return $out('Yes, with **Reactivate** on the expired booking\'s page (permission "Reactivate expired bookings": administrators and managers by default), when check-in is today or later, nothing was paid, the guest has not booked the same again and its rooms are still free. '
+                . 'It goes back to **pending** with the same reference, priced again at **today\'s** rate (the old and new totals are shown first); the group no-show / expiry charge is voided; its room or joined pair is given back (a single room already taken is left unassigned: assign one as usual); a group comes back whole. The pending hold time restarts from then, and no email is sent.'
+                . (!$ready ? "\n\nThe button is not on this system yet: it shows once its database update (migration 093) has been run." : (!$mine ? "\n\nYou do not have that permission, so the button is not shown to you." : '')));
+        case 'online_tab':
+        case 'current_tab':
+            if ($can('bookings.php') === null) {
+                return null;
+            }
+            return $out($key === 'online_tab'
+                ? 'On **Bookings**, the **Online** tab lists the bookings guests made on the website or through a booking link; **Front desk** holds every other booking (Online + Front desk = All). Each tab\'s hover says what it holds.'
+                : 'The **Current** tab on Bookings: pending, tentative, confirmed and checked-in bookings. Cancelled, Expired, Checked out and No-show bookings have their own tabs.', $open('Open Bookings', 'bookings.php'));
+        case 'price_page':
+            if ($can('ai-settings.php') === null) {
+                return null;
+            }
+            return $out('Model prices come from **Google\'s own price page** first (its prices always win and are never overwritten), then the public price list for any model that page does not show; they are read once a day. Google moved its page (now aistudio.google.com/docs/pricing); the Assistant reads the new one since 2026-11-29, so the "price page could not be read" notice stops and prices fill in on the next daily check. '
+                . 'The notice says "no prices read yet" when none were ever saved. Image, speech and video models never get a per-image or per-minute amount shown as a token price.', $open('Open Assistant Settings', 'ai-settings.php'));
+        case 'menu_grid':
+            if ($can('menu-management.php') === null) {
+                return null;
+            }
+            return $out('Yes: on a tablet or desktop, **Menu** (Food / Drinks) opens as a spreadsheet: Name, Category, Price, Available, Station, Show on till, Show on room service. Type, paste from Excel, fill down, undo. **Save** shows a review list first (prices first; "Check this price" when a price moves by more than half), and all rows save together or none. Description, tags, recipe and image stay in the Edit form (Open, or double-click the name); **List view** gives the old list back, and phones keep the list. '
+                . 'Each price change is in System Logs > Staff activity > Price & value changes (who, when, old -> new).', $open('Open Menu', 'menu-management.php'));
+        case 'count_paste':
+            if ($can('stock-count.php') === null) {
+                return null;
+            }
+            return $out('Yes: on a tablet or desktop, **Stock Count** opens as a spreadsheet. Copy the counts in Excel and paste them straight down the **Counted** column (edits on every page are kept); bottle + shot lines edit in place, and a "Small unit" column shows the small unit. An opening count\'s unit cost shows a review list before saving and is logged. **List view** gives the old screen; phones keep the list.', $open('Open Stock Count', 'stock-count.php'));
+        case 'wastage_grid':
+            if ($can('stock-wastage.php') === null) {
+                return null;
+            }
+            return $out('Yes: on a tablet or desktop, **Wastage** opens as a spreadsheet, so you can enter several items at once. Save shows a review window with an estimated cost per line and a total (the saved cost still comes from the stock batches), and all lines save together or none. **List view** gives the old screen; phones keep the list.', $open('Open Wastage', 'stock-wastage.php'));
+        case 'report_excel':
+            if ($can('reports.php', 'stock-reports.php') === null) {
+                return null;
+            }
+            return $out('Switch that table to **Grid view** (tablet or desktop; Table view is the default), select the cells and press **Ctrl+C**, then paste into Excel. Grid view is read only with the same figures; you can filter and sort by any column, and totals stay under the grid. For the whole report, use **Export CSV**.');
+        case 'grid_sort':
+            if ($can('menu-management.php', 'stock-count.php', 'stock-ingredients.php', 'reports.php', 'stock-budget.php') === null) {
+                return null;
+            }
+            return $out('In **Grid view** (Menu, Stock Count, Stock Items, Reorder, Budget and Reports), click a column heading: the first click sorts up, the second down, the third goes back to the original order; blanks go last. On the Stock Items grid, "Current" shows bottles + shots.');
+        case 'stock_report_sort':
+            if ($can('stock-reports.php') === null) {
+                return null;
+            }
+            return $out('Open **Stock reports** and switch to **Grid view**: it loads the whole date range (up to 2,000 rows; Table view keeps paging). Then tap the **Quantity** column heading to sort (again for the other way, a third time for the original order). Quantities also show the small unit, for example "-2 bottles (-50 shots)".', $open('Open Stock reports', 'stock-reports.php'));
+        case 'cash_refunds':
+            if ($can('stock-orders.php') === null) {
+                return null;
+            }
+            return $out('On **Orders & Tabs**, open the **"?"** on the **Cash** card: it shows the refund payouts and the cash expected after payouts (the card itself shows only the figure and one short line).', $open('Open Orders & Tabs', 'stock-orders.php'));
+        case 'guest_online':
+            if (!rh_ai_desk_may($user, [])) {
+                return null;
+            }
+            return $out('Guests book on the website in five steps: dates, guests, room, their details, then Review. The server checks the price at each step, and Review shows the exact total that will be saved; a problem sends the guest back to the step it belongs to with everything kept. Pressing **Book** saves without reloading, and the total is checked once more at that moment.');
+        case 'guest_price_changed':
+            if (!rh_ai_desk_may($user, [])) {
+                return null;
+            }
+            return $out('The total is checked again when the guest presses **Book**. If the price changed since Review, nothing is saved and the guest sees the new total to accept before booking. If the reply could not be read, the guest is told the booking may have been saved (check the email or contact the hotel), and pressing Book again never makes a second booking.');
+    }
+    return null;
 }
 
 function rh_ai_desk_local(PDO $db, array $user, int $conv, string $message, array $state, int $pageBooking = 0, string $raw = ''): ?array
@@ -2494,6 +2948,17 @@ function rh_ai_desk_local(PDO $db, array $user, int $conv, string $message, arra
         $res = rh_ai_t_settings_changes($db, $user, array_filter(['setting' => $sc['setting'], 'from' => $sc['from'], 'to' => $sc['to']], static fn($v) => $v !== ''));
         $res = rh_ai_vault_protect($db, $conv, $res); // names as tokens and values scrubbed, as every lookup result (shown real on screen)
         return ['text' => rh_ai_desk_settings_text($res, $sc['when']), 'links' => [['label' => 'Open System Logs', 'url' => 'system-logs.php#log-settings']], 'chips' => []];
+    }
+    // 8. Who changed a price, cost or recipe amount and when (sync 2026-12-01, the price & value change log): local only,
+    // behind the same permissions as the settings changes (System Logs shows these rows). Never a model tool.
+    if (($vq = rh_ai_desk_values_intent($l)) !== null) {
+        if (!rh_ai_settings_changes_allowed($user)) {
+            return rh_ai_desk_declined($user, 'staff_activity');
+        }
+        rh_ai_step_set($db, (int)$user['id'], 'Checking price & value changes');
+        $res = rh_ai_t_value_changes($db, $user, array_filter(['item' => $vq['item'], 'area' => $vq['area'], 'from' => $vq['from'], 'to' => $vq['to']], static fn($v) => $v !== ''));
+        $res = rh_ai_vault_protect($db, $conv, $res); // names as tokens and values scrubbed, as every lookup result (shown real on screen)
+        return ['text' => rh_ai_desk_values_text($res, $vq['when']), 'links' => [['label' => 'Open System Logs', 'url' => 'system-logs.php']], 'chips' => []];
     }
     return null;
 }

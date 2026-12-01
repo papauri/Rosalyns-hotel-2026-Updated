@@ -894,9 +894,34 @@ function rh_ai_pv_room_type_change(PDO $db, array $user, array $a): array
     ]);
     $chosen = isset($a['reason_code']) && isset($reasons[$a['reason_code']]) ? (string)$a['reason_code'] : $code;
     $card['choices'][0]['value'] = $chosen;
-    $steps = [rh_ai_step('bookings.php', [['action', 'upgrade_room_type'], ['booking_id', (string)(int)$b['id']], ['new_room_id', (string)(int)$t['id']], ['pricing', 'charge'],
-        ['reason_code', $chosen], ['note', trim('Via the Assistant. ' . (string)($a['note'] ?? ''))], ['send_email', !empty($a['email_guest']) ? '1' : '0']])];
-    return ['card' => $card, 'steps' => $steps, 'fp' => [round((float)$qt['charge_total'], 2), true], 'facts' => rh_ai_bk_facts($b) + ['new_room_type' => $t['name'], 'new_total' => $qt['charge_total'], 'direction' => $qt['direction']], 'new_room_id' => (int)$t['id']];
+    $fields = [['action', 'upgrade_room_type'], ['booking_id', (string)(int)$b['id']], ['new_room_id', (string)(int)$t['id']], ['pricing', 'charge'],
+        ['reason_code', $chosen], ['note', trim('Via the Assistant. ' . (string)($a['note'] ?? ''))], ['send_email', !empty($a['email_guest']) ? '1' : '0']];
+    // Room packages (d9a3bb8, owner 2026-11-26): a package the new room type does not offer is refused by the screen
+    // unless staff confirm they told the guest (package_ack). The card asks the same; only the person's own choice on
+    // the card sends package_ack=1 (never in the schema, never a server-side extra, so the model cannot set it).
+    $pkgFlags = array_values(array_filter(array_map('strval', (array)($qt['package_flags'] ?? []))));
+    $fp = [round((float)$qt['charge_total'], 2), true];
+    $facts = rh_ai_bk_facts($b) + ['new_room_type' => $t['name'], 'new_total' => $qt['charge_total'], 'direction' => $qt['direction']];
+    $steps = [];
+    if ($pkgFlags) {
+        $flagText = trim((string)($qt['package_flag_text'] ?? '')) !== '' ? (string)$qt['package_flag_text'] : rh_room_change_package_flag_text($pkgFlags, (string)$t['name']);
+        $ack = (string)($a['package_ack'] ?? '0') === '1';
+        $card['warn'][] = $flagText . ' The package is not offered for the new room type; it stays on the bill at its booked price. Tell the guest before you confirm.';
+        $card['choices'][] = ['name' => 'package_ack', 'label' => 'I have told the guest about the package', 'value' => $ack ? '1' : '0',
+            'options' => [['0', 'Not yet'], ['1', 'Yes, I have told the guest']]];
+        $fp[] = $pkgFlags; // a package flagged or cleared since the card was made gives a new card
+        $facts['packages_not_offered'] = $pkgFlags;
+        $facts['needs'] = 'the person to confirm on the card that they told the guest';
+        if ($ack) {
+            $fields[] = ['package_ack', '1'];
+            $steps[] = rh_ai_step('bookings.php', $fields);
+        } else {
+            $card['notes'][] = 'Choose "Yes, I have told the guest" before confirming.';
+        }
+    } else {
+        $steps[] = rh_ai_step('bookings.php', $fields);
+    }
+    return ['card' => $card, 'steps' => $steps, 'fp' => $fp, 'facts' => $facts, 'new_room_id' => (int)$t['id']] + ($pkgFlags ? ['incomplete' => !$steps] : []);
 }
 
 function rh_ai_pv_cancel_booking(PDO $db, array $user, array $a): array
@@ -2197,6 +2222,17 @@ function rh_ai_confirm(PDO $db, array $user, int $id, array $edits = [], string 
             // Price or availability moved since the card was made: never act on the old figures.
             $db->prepare("UPDATE ai_actions SET status = 'expired', result_json = ? WHERE id = ?")->execute([json_encode(['message' => 'Replaced: the price or availability changed.']), $id]);
             $newArgs = array_merge($args, (array)($new['args_extra'] ?? []));
+            if (array_key_exists('package_ack', $newArgs)) {
+                // "I have told the guest" answered the old card's package list; the new card asks again (sync review 2026-12-01).
+                unset($newArgs['package_ack']);
+                $new = rh_ai_action_preview($db, $user, $key, $newArgs);
+                if (!empty($new['error'])) {
+                    $db->prepare("UPDATE ai_actions SET status = 'failed', result_json = ? WHERE id = ?")->execute([json_encode(['message' => 'Not done: ' . $new['error']]), $id]);
+                    $r = $done(['success' => false, 'error' => 'Not done: ' . $new['error'], 'card' => rh_ai_card_public($db, $id)]);
+                    rh_ai_audit_seal($db, $id);
+                    return $r;
+                }
+            }
             $uuid = rh_ai_uuid4();
             $db->prepare("INSERT INTO ai_actions (conversation_id, user_id, action_key, params_json, preview_json, status, client_uuid, expires_at) VALUES (?, ?, ?, ?, ?, 'proposed', ?, DATE_ADD(NOW(), INTERVAL " . (int)RH_AI_CARD_MINUTES . " MINUTE))")
                 ->execute([(int)$row['conversation_id'], $uid, $key, json_encode(['args' => $newArgs], JSON_UNESCAPED_UNICODE), json_encode($new, JSON_UNESCAPED_UNICODE | JSON_PARTIAL_OUTPUT_ON_ERROR), $uuid]);

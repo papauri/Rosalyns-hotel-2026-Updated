@@ -651,6 +651,18 @@ function rh_ai_events_lookup(PDO $db, array $user, string $q, bool $fuzzy = true
         if (!empty($confIds[0])) { // one conference booking: open that enquiry, as the Conference screen's ?id= does
             $out['link'] = 'conference-management.php?id=' . $confIds[0];
             $out['link_label'] = 'Open this conference booking';
+            // Conference packages (sync 2026-12-01, migration 092): the package lines as the quotation words them, already
+            // in the total above (never added again). No 092 tables: nothing added.
+            try {
+                $pkgLines = function_exists('rh_conf_package_lines') && function_exists('rh_conf_line_text') ? rh_conf_package_lines($db, (int)$confIds[0]) : [];
+            } catch (Throwable $e) {
+                $pkgLines = [];
+            }
+            if ($pkgLines) {
+                $found[0]['packages'] = array_map(static fn($p) => ['name' => rh_ai_plain((string)$p['package_name'], 80), 'charged' => rh_conf_line_text($p),
+                    'amount' => rh_ai_money((float)$p['total_cost'])] + (!empty($p['needs_review']) ? ['needs_review' => trim((string)($p['review_reason'] ?? '')) !== '' ? rh_ai_plain((string)$p['review_reason'], 120) : 'yes'] : []), $pkgLines);
+                $found[0]['packages_mean'] = 'package lines as on the quotation (amount on the same price basis as the room rate), already included in total';
+            }
         }
         return $out + ['match' => 'one', 'booking' => $found[0]];
     }

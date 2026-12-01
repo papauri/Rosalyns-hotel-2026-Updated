@@ -557,6 +557,15 @@
   <p>Admin menu &rarr; <strong>Restaurant &amp; Bar</strong> &rarr; <strong>Menu</strong> (<code>/admin/menu-management.php</code>, page title <strong>Menu Management</strong>). Permission: <strong>Menu</strong>. Only shown when the <strong>POS Till</strong> switch is on.</p>
   <p>One list feeds the website menu, the till, room service and the Kitchen, Bar and Coffee Bar screens. An item you save here appears on each of them, depending on the boxes you tick. Stock comes off for every item that has a stock link.</p>
   <p>The page has three tabs: <strong>Food</strong>, <strong>Drinks</strong> and <strong>Room service</strong>. The Food and Drinks tabs each show how many items they hold. Items are grouped by category. Each row shows the item, its price (or <strong>Free</strong>), where it shows (the station, <strong>Till</strong>, <strong>Room service</strong> or <strong>Website only</strong>), <strong>Uses from stock</strong> (or <strong>Not linked to stock</strong>) and its status.</p>
+  <h3 id="menu-grid">Change many items at once (Grid view)</h3>
+  <p>On a tablet or computer, the <strong>Food</strong> and <strong>Drinks</strong> tabs open as a spreadsheet. A <strong>Grid view</strong> | <strong>List view</strong> switch is at the top of the list. <strong>List view</strong> gives the old list back. Phones always show the list. Staff who can only view the menu see the grid in grey.</p>
+  <ul>
+    <li>The grid columns are <strong>Name</strong>, <strong>Category</strong>, <strong>Price</strong>, <strong>Available</strong>, <strong>Station</strong>, <strong>Show on till</strong> and <strong>Show on room service</strong>. Type in a cell, paste from Excel, fill down and undo (Ctrl+Z). Click a column heading to sort: up, down, then back to the original order.</li>
+    <li>Press save. A list <strong>Check your changes</strong> opens first, with the prices at the top. A price that moves by more than half is marked <strong>Check this price</strong>. Nothing is saved until you press <strong>Save N changes</strong>.</li>
+    <li>All the rows save together or none. If someone else changed an item while you had it open, you see <em>"[item] was changed by someone else: reload"</em>. Reload and type it again.</li>
+    <li>The description, tags, recipe and image stay in the item's <strong>Edit</strong> form. Open it with the <strong>Open</strong> button, or double-click the name.</li>
+    <li>Every price change is written to <strong>Settings</strong> &rarr; <strong>System Logs</strong> &rarr; <strong>Staff activity</strong>, type <strong>Price &amp; value changes</strong>: who, when, old &rarr; new (see <a href="99-admin-dashboard-full-guide.html#logs-staff-activity">See what a staff member did on a day</a>).</li>
+  </ul>
   <h3>Find an item</h3>
   <ol class="steps">
     <li>Type in <strong>Search by item name, category or barcode</strong>. The list narrows as you type. Click the <strong>&times;</strong> to clear it.</li>

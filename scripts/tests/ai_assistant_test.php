@@ -874,6 +874,7 @@ if (getenv('AI_TEST_BOOKED_RATE_ONLY')) { goto rh_ai_test_booked_rate; } // only
 if (getenv('AI_TEST_ATTN_NOTE_ONLY')) { goto rh_ai_test_attn_note; } // only the Dashboard Needs-attention note checks (2026-11-12)
 if (getenv('AI_TEST_MONEY_1121_ONLY')) { goto rh_ai_test_money_1121; } // only the 2026-11-21 money faults (unpaid by name, booking ids, the group total)
 if (getenv('AI_TEST_SYNC_ONLY')) { goto rh_ai_test_sync_1113; } // only the 2026-11-13 sync checks (stay permissions, company split, guest history, refund day)
+if (getenv('AI_TEST_SYNC_1201_ONLY')) { goto rh_ai_test_sync_1201; } // only the 2026-12-01 sync checks (price & value changes, package_ack, how-to pointers)
 
 // ════ Tools: read only, no forbidden tool ════
 $reg = rh_ai_tool_registry();
@@ -7856,6 +7857,303 @@ if (getenv('AI_TEST_MONEY_1121_ONLY')) {
     exit($fail ? 1 : 0);
 }
 if (getenv('AI_TEST_SYNC_ONLY')) {
+    echo "$pass passed, $fail failed" . ($skip ? ", $skip skipped" : '') . "\n";
+    exit($fail ? 1 : 0);
+}
+
+// ── Sync 2026-12-01 (Guides + Assistant): 'value_change' rows counted apart in staff activity and read back for "who
+//    changed the price of X"; the room type card sends package_ack only after the person confirms they told the guest;
+//    the how-to pointers and their routes. Run alone: AI_TEST_SYNC_1201_ONLY=1 php scripts/tests/ai_assistant_test.php
+//    Pure first, then Liwonde-only database checks inside one transaction that is rolled back (no network, no email). ──
+rh_ai_test_sync_1201:
+echo "\n-- Sync 2026-12-01 --\n";
+try {
+    require_once $root . '/includes/ai/ai-actions.php';
+    require_once $root . '/includes/ai/ai-money.php';
+    require_once $root . '/includes/ai/ai-desk.php';
+    require_once $root . '/includes/ai/ai-lookups.php';
+    require_once $root . '/admin/includes/value-change-log.php';
+    require_once $root . '/includes/booking-room-change.php';
+    // 1. "Who changed the price of X" words (pure)
+    $vI = static fn(string $q) => rh_ai_desk_values_intent(mb_strtolower(rh_ai_desk_clean($q)));
+    check(($vI('Who changed the price of chicken curry?')['item'] ?? null) === 'chicken curry' && ($vI('who changed the price of chicken curry')['area'] ?? '') === 'price'
+        && ($vI('who changed the opening cost')['area'] ?? '') === 'cost' && ($vI('who changed the opening cost')['item'] ?? null) === ''
+        && ($vI('who changed the delivery price')['area'] ?? '') === 'delivery' && ($vI('who changed the chips recipe')['area'] ?? '') === 'recipe'
+        && ($vI('who changed the chips recipe')['item'] ?? null) === 'chips' && ($vI('when was the price of chips changed')['item'] ?? null) === 'chips'
+        && ($vI('price changes today')['when'] ?? '') === 'today' && ($vI('who changed the price of chips, and when?')['item'] ?? null) === 'chips',
+        '"who changed the price of X / the opening cost / the delivery price / the chips recipe", "price changes today": read as price & value change questions');
+    check($vI('who changed the price on the booking') === null && $vI('who changed the VAT setting') === null && $vI('who changed the room rate') === null
+        && $vI('what is the price of chips') === null && $vI('change the price of chips') === null && $vI('who changed the dates on the booking') === null
+        && $vI('who changed it') === null && $vI('who changed the price of it') === null,
+        'a booking, room rate or setting question, a price question and a change request are never a price & value change question');
+    // 2. How-to pointers (pure): each sync answer, and what must not be caught
+    $hk = static fn(string $q) => rh_ai_desk_pointer_intent(rh_ai_desk_clean($q))['key'] ?? null;
+    $hkWant = [
+        'how do I check out an overdue room from housekeeping' => 'hk_checkout', 'why are rooms overdue in housekeeping' => 'hk_overdue',
+        'what does overdue mean in housekeeping' => 'hk_overdue', 'how do I verify several tasks at once' => 'hk_bulk', 'can I delete many housekeeping tasks at once' => 'hk_bulk',
+        'what is the room rate without VAT' => 'rate_excl', 'room rate excluding levy' => 'rate_excl', 'can I change the email before it goes' => 'email_edit',
+        'how do I edit the wording of the confirmation email' => 'email_edit', 'does the guest get told when I move their room' => 'move_email',
+        'why does it say more than the balance due' => 'over_balance', 'the total said Checking price' => 'checking_price', 'how do I make a booking' => 'make_booking',
+        "why can't I go to the next step" => 'next_step', 'how do I see next week on the calendar' => 'calendar_next', 'move a booking to another date' => 'move_dates',
+        'how can I move a booking to another date on the calendar' => 'move_dates', "why can't I take a payment on this expired booking" => 'expired_pay',
+        'can I bring back an expired booking' => 'reactivate', 'show bookings made on the website' => 'online_tab', 'where do I see the current bookings' => 'current_tab',
+        "why does it say Google's price page could not be read" => 'price_page', 'where do the model prices come from' => 'price_page',
+        'can I edit many menu prices at once' => 'menu_grid', 'can I paste my count from Excel' => 'count_paste', 'how do I sort the stock list' => 'grid_sort',
+        'can I copy a report into Excel' => 'report_excel', 'can I log several wastage items at once' => 'wastage_grid', 'sort stock adjustments by quantity' => 'stock_report_sort',
+        'where do I see cash refunds paid out today' => 'cash_refunds', 'how do guests book online' => 'guest_online', 'what does the guest see when booking online' => 'guest_online',
+        'the guest says the price changed when booking' => 'guest_price_changed',
+    ];
+    $hkBad = [];
+    foreach ($hkWant as $q => $want) {
+        if ($hk($q) !== $want) {
+            $hkBad[] = $q . ' -> ' . var_export($hk($q), true);
+        }
+    }
+    check(!$hkBad, 'sync 2026-12-01 how-to questions each get their pointer (housekeeping, total popup, Edit wording, New booking steps, calendar, expired, tabs, grids, model prices, guest page)', implode('; ', $hkBad));
+    $hkNo = ['check out room 5', 'check them out', 'is milk expired', 'when did chicken expire', "has Banda's membership expired", 'how many bookings came from the website this month',
+        'move Banda to room 4', 'what rooms are overdue', 'who owes money overdue', 'why is the invoice overdue', 'how do I change the guest email', 'what is the room rate for deluxe without vat',
+        'show payments today', 'send a reminder', 'make a booking', 'make a booking for Mr Banda', 'how much were the cash refunds today', 'refund the guest', 'change the price of chips',
+        'why did the price change', 'sort it out', 'who checked this guest in', 'how many staff were active today', 'sort out the stock count', 'how do I sort out the stock count',
+        "why can't I continue the check-out", "why can't I move on", 'how do I block the room on the calendar next week', 'how do I book room 5 on the calendar next week'];
+    $hkHit = array_values(array_filter($hkNo, static fn($q) => $hk($q) !== null));
+    check(!$hkHit && ($hk('when did the guest pay') ?? '') === 'paid_dates' && ($hk('pre-arrival reminders') ?? '') === 'prearrival' && ($hk('how do I make the reminder sound firmer') ?? '') === 'tone',
+        'requests, figure questions and stock / gym "expired" are never a how-to pointer; the 2026-11-26 pointers still answer', implode('; ', $hkHit));
+    $nwU = ['id' => 0, 'role' => 'admin'];
+    check(rh_ai_no_write_area($nwU, 'can i edit many menu prices at once') === null && rh_ai_no_write_area($nwU, 'can i log several wastage items at once') === null
+        && rh_ai_no_write_area($nwU, 'change the price of chips') !== null && rh_ai_no_write_area($nwU, 'log 2 bottles of wastage') !== null,
+        'a how-to question about a grid is not a change request; "change the price of chips" and "log 2 bottles of wastage" still get the can\'t-change line');
+    $noU1201 = ['id' => 0, 'role' => 'receptionist'];
+    $hkDecl = [];
+    foreach (array_unique(array_values($hkWant)) as $k) {
+        $r = rh_ai_desk_pointer_reply($pdo, $noU1201, 0, ['key' => $k, 'who' => ''], [], 0);
+        if (($r['route'] ?? '') !== 'declined') {
+            $hkDecl[] = $k;
+        }
+    }
+    check(!$hkDecl, 'every new pointer checks the person: without the Assistant / screen permission the answer is the out-of-scope line', implode(', ', $hkDecl));
+    // 3. Who checked a guest in: the Check-in block pointer on a checked-in / checked-out booking only
+    $ciS = rh_ai_stay_facts_from([['at' => '2026-11-28 14:00:00', 'who' => 'Front Desk', 'what' => 'Guest checked in', 'detail' => 'Status: Confirmed → Checked in', 'kind' => 'checkin']]);
+    $ciT = rh_ai_desk_stay_text(['guest_name' => 'Qd Guest', 'reference' => 'LSH-QD3', 'status' => 'checked-in', 'stay' => $ciS], ['fact' => 'checked_in', 'who' => '', 'yesno' => false]);
+    $ciX = rh_ai_desk_stay_text(['guest_name' => 'Qd Guest', 'reference' => 'LSH-QD3', 'status' => 'cancelled', 'stay' => rh_ai_stay_facts_from([])], ['fact' => 'checked_in', 'who' => '', 'yesno' => true]);
+    check(strpos($ciT, '**Check-in** block') !== false && strpos($ciT, 'Checked in <date time> by <name>') !== false && strpos($ciX, 'Check-in** block') === false,
+        '"who checked this guest in": the answer also points to the Booking details Check-in block and the Bookings list Status line (not on a booking that never stayed)', json_encode([$ciT, $ciX]));
+    // 4. The room type card: package_ack is never something the model can send
+    $rtReg = rh_ai_action_registry()['room_type_change'];
+    [$rtOk, $rtClean] = rh_ai_tool_validate($rtReg['schema'], ['booking_id' => 5, 'new_room_type' => 'Deluxe', 'package_ack' => '1']);
+    $actSrc = (string)file_get_contents($root . '/includes/ai/ai-actions.php');
+    check($rtOk && !array_key_exists('package_ack', $rtClean) && !isset($rtReg['schema']['properties']['package_ack'])
+        && strpos($actSrc, "in_array(\$k, ['room_id', 'scope', 'reason_code', 'email_guest'], true)") !== false,
+        'room type card: package_ack is not in the schema and not a server-side extra, so only the person\'s choice on the card can set it');
+} catch (Throwable $e) {
+    bad('Sync 2026-12-01 pure checks threw', get_class($e) . ': ' . $e->getMessage() . ' @' . $e->getLine());
+}
+try {
+    if (stripos((string)DB_NAME, 'rosalyn') !== false) {
+        skip('Sync 2026-12-01 database checks: Rosalyn\'s is LIVE, they run at the test hotel only');
+    } elseif (!$chatReady || !rh_ai_memory_ready($pdo)) {
+        skip('Sync 2026-12-01 database checks: the Assistant migrations are not run here');
+    } else {
+        $mods1201 = static function (array $on): array {
+            $all = ['bookings', 'housekeeping', 'pos', 'stock', 'conference', 'gym', 'finance', 'website_cms', 'station_kds', 'station_bds', 'station_cds', 'station_room_service', 'restaurant_page', 'events'];
+            return array_merge(array_fill_keys($all, false), array_fill_keys($on, true));
+        };
+        $modsPrev1201 = $GLOBALS['__rh_ai_module_override'] ?? null;
+        $trPrev1201 = $GLOBALS['__rh_ai_transport'] ?? null;
+        $pdo->beginTransaction();
+        try {
+            $pw1201 = 'Aitest-1201-' . bin2hex(random_bytes(4));
+            $adm1201 = ait_temp_user($pdo, 'admin', $pw1201);
+            $rec1201 = ait_temp_user($pdo, 'receptionist', 'Aitest-1201r-' . bin2hex(random_bytes(3)));
+            rh_ai_save_settings(['ai_enabled' => '1', 'ai_paused_reason' => '', 'ai_paused_kind' => '', 'ai_provider' => 'google', 'ai_cloud_enabled' => '1', 'ai_user_daily_token_cap' => '50000000', 'ai_monthly_budget_usd' => '1000',
+                'ai_rate_limit_per_10min' => '5000', 'ai_turn_token_cap' => '60000', 'ai_swarm_models' => '0', 'ai_actions_enabled' => '1', 'ai_router_enabled' => '0'], $pdo);
+            $pdo->exec("INSERT INTO enabled_modules (module_key, module_name, description, is_enabled, sort_order) VALUES ('ai_assistant', 'Assistant', '', 1, 90) ON DUPLICATE KEY UPDATE is_enabled = 1");
+            rh_ai_store_key('google', 'AIzaFAKEKEYFORTESTSONLY0123456789abcd', (int)$adm1201['id'], $pdo);
+            $pdo->exec("UPDATE ai_models SET is_selected = 0, role = NULL WHERE is_selected = 1");
+            $mi1201 = $pdo->prepare("INSERT INTO ai_models (provider, model_id, label, capability_rank, source, is_selected, role, price_in_per_mtok, price_out_per_mtok) VALUES ('google', ?, ?, ?, 'catalog', 1, ?, ?, ?)
+                                    ON DUPLICATE KEY UPDATE is_selected = 1, role = VALUES(role)");
+            $mi1201->execute(['gemini-3.8-flash', 'Gemini 3.8 Flash', 92, 'primary', 0.75, 3.75]);
+            $mi1201->execute(['gemini-3.5-flash-lite', 'Gemini 3.5 Flash-Lite', 86, 'fast', 0.30, 2.50]);
+            rh_ai_set_transport(static function ($method, $url, $headers, $body, $timeout) { // any model call is counted (a local answer makes none)
+                $GLOBALS['ai2_calls'][] = ['url' => $url];
+                return ['http' => 200, 'body' => json_encode(rh_ai_fake_body(ai2_prov($url), ['text' => 'MODEL ANSWER', 'usage' => ['in' => 100, 'out' => 20]], ''))];
+            });
+            $GLOBALS['__rh_ai_module_override'] = $mods1201(['bookings', 'housekeeping', 'pos', 'stock', 'conference', 'gym', 'finance', 'restaurant_page', 'events']);
+            // a) value_change rows: counted apart in staff activity, read back for "who changed the price of X"
+            $at1201 = (string)$pdo->query("SELECT CONCAT(CURDATE(), ' 12:00:00')")->fetchColumn();
+            $log1201 = $pdo->prepare("INSERT INTO admin_activity_log (user_id, username, action, details, ip_address, created_at) VALUES (?, ?, ?, ?, '127.0.0.1', ?)");
+            $log1201->execute([(int)$adm1201['id'], $adm1201['username'], 'page_action', 'menu-management.php', $at1201]);
+            $log1201->execute([(int)$adm1201['id'], $adm1201['username'], 'value_change', rh_value_log_details('menu-management.php', 'Aitestcurry Special', 991, 'Price (food)', '8500', '9000', 'money'), $at1201]);
+            $log1201->execute([(int)$adm1201['id'], $adm1201['username'], 'value_change', rh_value_log_details('stock-recipes.php', 'Aitestchips Large', 992, 'Amount of potatoes', '0.25', '0.3', 'number'), $at1201]);
+            $day1201 = substr($at1201, 0, 10);
+            $sa1201 = rh_ai_t_staff_activity($pdo, $adm1201, ['staff' => 'Aitest Temp', 'from' => $day1201, 'to' => $day1201]);
+            $saAll1201 = rh_ai_t_staff_activity($pdo, $adm1201, ['from' => $day1201, 'to' => $day1201]);
+            $saMine = array_values(array_filter(is_array($saAll1201['staff'] ?? null) ? $saAll1201['staff'] : [], static fn($x) => ($x['staff_name'] ?? '') === 'Aitest Temp'));
+            $saTxt = rh_ai_desk_staff_text($sa1201, 'today');
+            check((int)($sa1201['actions'] ?? -1) === 1 && (int)($sa1201['values_changed'] ?? 0) === 2 && strpos(json_encode($sa1201['latest_actions'] ?? ''), 'Aitestcurry') === false
+                && strpos($saTxt, 'changed 2 prices or values (System Logs > Staff activity > Price & value changes') !== false && (!$saMine || (int)$saMine[0]['actions'] === 1),
+                'staff activity: value changes are counted apart (2 prices or values changed), never as logged actions (1) or listed actions; the answer points to Price & value changes', json_encode([$sa1201, $saTxt]));
+            $vcP = rh_ai_t_value_changes($pdo, $adm1201, ['item' => 'aitestcurry', 'area' => 'price']);
+            $vcR = rh_ai_t_value_changes($pdo, $adm1201, ['item' => 'aitestchips', 'area' => 'recipe']);
+            $vcX = rh_ai_t_value_changes($pdo, $adm1201, ['item' => 'aitestchips', 'area' => 'price']);
+            $vcN = rh_ai_t_value_changes($pdo, $adm1201, ['item' => 'aitest nothing like this']);
+            $vcT = rh_ai_desk_values_text($vcP);
+            check((int)$vcP['changes_found'] === 1 && ($vcP['changes'][0]['staff_name'] ?? '') === 'Aitest Temp' && ($vcP['changes'][0]['screen'] ?? '') === 'Menu'
+                && strpos($vcT, 'from 8,500.00 to 9,000.00') !== false && (int)$vcR['changes_found'] === 1 && strpos(rh_ai_desk_values_text($vcR), 'Amount of potatoes from 0.25 to 0.3') !== false
+                && (int)$vcX['changes_found'] === 0,
+                'who changed the price / the recipe: who, when, the screen, old -> new exactly as logged; a recipe amount is not a price', json_encode([$vcP, $vcR['changes'] ?? null]));
+            check((int)$vcN['changes_found'] === 0 && (int)$vcN['changes_checked'] >= 2 && strpos(rh_ai_desk_values_text($vcN), 'checked ') !== false && strpos(rh_ai_desk_values_text($vcN), 'a change made elsewhere is not in it') !== false
+                && !rh_ai_settings_changes_allowed($rec1201) && rh_ai_settings_changes_allowed($adm1201),
+                'no matching change: said with the number checked, where the log starts and what the log holds (never a bare "none"); a receptionist cannot use the lookup', rh_ai_desk_values_text($vcN));
+            // b) Routes: each new question is answered locally (no model call)
+            $ask1201 = static function (string $msg, int $conv = 0) use ($pdo, $adm1201): array {
+                $pdo->exec('DELETE FROM ai_tool_cache');
+                $GLOBALS['ai2_calls'] = [];
+                $r = rh_ai_turn($pdo, $adm1201, ['conversation_id' => $conv, 'message' => $msg, 'page' => 'dashboard.php']);
+                return ['route' => (string)($r['route'] ?? ''), 'text' => (string)($r['reply'] ?? ''), 'calls' => count($GLOBALS['ai2_calls'] ?? []), 'error' => (string)($r['error'] ?? ''), 'conv' => (int)($r['conversation_id'] ?? 0)];
+            };
+            $routes1201 = [
+                'Who changed the price of Aitestcurry Special?' => 'from 8,500.00 to 9,000.00', 'who changed the aitestchips recipe' => 'Amount of potatoes',
+                'who changed the opening cost' => 'opening count cost', 'who changed the delivery price' => 'receiving price',
+                'How do I check out an overdue room from housekeeping?' => 'Needs action', 'Why are rooms overdue in housekeeping?' => 'Overdue pill',
+                'How do I verify several tasks at once?' => 'Mark done, Verify', 'What is the room rate without VAT?' => 'excl. VAT & levy',
+                'Can I change the email before it goes?' => 'Edit wording', 'Does the guest get told when I move their room?' => 'Only if you tick it',
+                'Why does it say more than the balance due?' => 'The guest paid more than owed', 'The total said Checking price' => 'normal for a few seconds',
+                'How do I make a booking?' => '5 Review and create', "Why can't I go to the next step?" => 'names the field',
+                'How do I see next week on the calendar?' => 'scroll sideways', 'Move a booking to another date' => 'Change dates',
+                "Why can't I take a payment on this expired booking?" => 'owes nothing', 'Can I bring back an expired booking?' => 'Reactivate',
+                'Show bookings made on the website' => 'Online',
+                'Can I edit many menu prices at once?' => 'spreadsheet', 'Can I paste my count from Excel?' => 'Counted', 'How do I sort the stock list?' => 'column heading',
+                'Can I copy a report into Excel?' => 'Ctrl+C', 'Can I log several wastage items at once?' => 'Wastage', 'Sort stock adjustments by quantity' => 'Quantity',
+                'Where do I see cash refunds paid out today?' => 'Cash', 'How do guests book online?' => 'five steps', 'The guest says the price changed when booking' => 'checked again',
+            ];
+            $rtBad = [];
+            $conv1201 = 0;
+            foreach ($routes1201 as $q => $want) {
+                $a = $ask1201($q);
+                $conv1201 = $conv1201 ?: $a['conv'];
+                if ($a['route'] !== 'local' || $a['calls'] !== 0 || $a['error'] !== '' || strpos($a['text'], $want) === false) {
+                    $rtBad[] = $q . ' => ' . json_encode([$a['route'], $a['calls'], $a['error'], mb_substr($a['text'], 0, 160)]);
+                }
+            }
+            check(!$rtBad, 'every sync 2026-12-01 question is answered locally from its own route (no model call), none caught by an earlier route', implode(' | ', $rtBad));
+            // Model prices: Assistant Settings is a super-admin permission (rh_super_only_permissions), so a plain
+            // administrator without it gets the out-of-scope line, never the settings detail; with it, the answer
+            $mp = $ask1201('Where do the model prices come from?');
+            $mpCan = function_exists('rhCanOpenPage') && rhCanOpenPage((int)$adm1201['id'], 'ai-settings.php');
+            check($mp['calls'] === 0 && ($mpCan ? $mp['route'] === 'local' && strpos($mp['text'], 'public price list') !== false : $mp['route'] === 'declined' && strpos($mp['text'], 'public price list') === false),
+                '"where do the model prices come from": answered locally for people who may open Assistant Settings, the out-of-scope line for others (no model call)', json_encode([$mpCan, $mp]));
+            // c) The room type card and room packages (d9a3bb8): flagged -> warn + "told the guest" choice, no replay until
+            //    the person picks Yes, then package_ack=1; a booking with no flagged package is unchanged
+            $rtTypes = $pdo->query("SELECT id, name FROM rooms WHERE is_active = 1 ORDER BY id")->fetchAll(PDO::FETCH_ASSOC);
+            $rtDay = static fn(int $d): string => date('Y-m-d', strtotime(rh_ai_today() . ' +' . $d . ' days'));
+            $rtDone = false;
+            foreach (array_slice($rtTypes, 0, 6) as $rtFrom) {
+                $ref = 'AITPK' . random_int(100000, 999999);
+                $pdo->prepare("INSERT INTO bookings (booking_reference, room_id, guest_name, guest_email, guest_phone, check_in_date, check_out_date, number_of_nights, number_of_guests, adult_guests, child_guests,
+                               total_amount, total_with_vat, amount_paid, amount_due, status) VALUES (?, ?, 'Aitest Pkgcheck', 'aitpk@example.invalid', '+265 991 000 120', ?, ?, 2, 1, 1, 0, 200000, 200000, 0, 200000, 'confirmed')")
+                    ->execute([$ref, (int)$rtFrom['id'], $rtDay(200), $rtDay(202)]);
+                $bkId = (int)$pdo->lastInsertId();
+                $opts = rh_room_change_options($pdo, $bkId)['options'];
+                $to = null;
+                foreach ($opts as $o) {
+                    if (!empty($o['available']) && (int)$pdo->query('SELECT COUNT(*) FROM rooms WHERE is_active = 1 AND name = ' . $pdo->quote((string)$o['name']))->fetchColumn() === 1) {
+                        $to = $o;
+                        break;
+                    }
+                }
+                if ($to === null) {
+                    continue;
+                }
+                $pdo->prepare("INSERT INTO room_packages (name, slug, price_type, price_amount, inclusions, applies_to, room_type_ids, is_active) VALUES ('AITest Pkg Breakfast', ?, 'per_stay', 0, '[]', 'room_types', ?, 1)")
+                    ->execute(['aitest-pkg-' . bin2hex(random_bytes(3)), json_encode([(int)$rtFrom['id']])]);
+                $pkgId = (int)$pdo->lastInsertId();
+                $pdo->prepare("INSERT INTO booking_packages (booking_id, package_id, package_name, price_type, price_amount, quantity, total_cost) VALUES (?, ?, 'AITest Pkg Breakfast', 'per_stay', 0, 1, 0)")->execute([$bkId, $pkgId]);
+                $args = ['booking_id' => $bkId, 'new_room_type' => (string)$to['name']];
+                $pv0 = rh_ai_pv_room_type_change($pdo, $adm1201, $args);
+                $pv1 = rh_ai_pv_room_type_change($pdo, $adm1201, $args + ['package_ack' => '1']);
+                $ch0 = array_values(array_filter((array)($pv0['card']['choices'] ?? []), static fn($c) => $c['name'] === 'package_ack'));
+                $f1 = (array)($pv1['steps'][0]['fields'] ?? []);
+                check(empty($pv0['error']) && $pv0['steps'] === [] && !empty($pv0['incomplete']) && ($ch0[0]['value'] ?? '') === '0'
+                    && strpos(implode(' ', (array)$pv0['card']['warn']), 'AITest Pkg Breakfast is not offered for ' . $to['name']) !== false
+                    && strpos(implode(' ', (array)$pv0['card']['warn']), 'it stays on the bill at its booked price') !== false
+                    && in_array(['package_ack', '1'], $f1, true) && in_array(['action', 'upgrade_room_type'], $f1, true) && empty($pv1['incomplete']) && $pv1['fp'] === $pv0['fp'],
+                    'room type card, package not offered for the new type: the warning and an "I have told the guest" choice (default Not yet), nothing replayed until Yes; then package_ack=1 is sent, same price check', json_encode([$pv0['card']['warn'] ?? $pv0, $pv0['steps'] ?? null, $f1]));
+                // Confirm: "Not yet" is refused with the note and the card stays open; "Yes" gives the replay with package_ack=1
+                $pp = rh_ai_propose($pdo, $adm1201, $conv1201, 'room_type_change', $args, false);
+                $cid = (int)($pp['card']['id'] ?? 0);
+                $cf0 = rh_ai_confirm($pdo, $adm1201, $cid, ['package_ack' => '0'], $pw1201);
+                $cf1 = rh_ai_confirm($pdo, $adm1201, $cid, ['package_ack' => '1'], $pw1201);
+                $cfF = (array)($cf1['steps'][0]['fields'] ?? []);
+                check(!empty($pp['ok']) && empty($cf0['success']) && strpos((string)($cf0['error'] ?? ''), 'told the guest') !== false && !empty($cf1['success']) && in_array(['package_ack', '1'], $cfF, true)
+                    && (string)$pdo->query('SELECT status FROM ai_actions WHERE id = ' . $cid)->fetchColumn() === 'confirmed' && (int)$pdo->query('SELECT room_id FROM bookings WHERE id = ' . $bkId)->fetchColumn() === (int)$rtFrom['id'],
+                    'confirm: "Not yet" is refused ("told the guest") and the card stays open; "Yes, I have told the guest" confirms and the replay carries package_ack=1 (the booking itself is changed only by the screen)', json_encode([$pp['error'] ?? '', $cf0, $cf1['error'] ?? '']));
+                // Review 2026-12-01: a card replaced because the price check moved never carries the old "Yes" over
+                $ppR = rh_ai_propose($pdo, $adm1201, $conv1201, 'room_type_change', $args, false);
+                $cidR = (int)($ppR['card']['id'] ?? 0);
+                $pvR = json_decode((string)$pdo->query('SELECT preview_json FROM ai_actions WHERE id = ' . $cidR)->fetchColumn(), true);
+                $pvR['fp'] = [-1];
+                $pdo->prepare('UPDATE ai_actions SET preview_json = ? WHERE id = ?')->execute([json_encode($pvR), $cidR]);
+                $cfR = rh_ai_confirm($pdo, $adm1201, $cidR, ['package_ack' => '1'], $pw1201);
+                $nidR = (int)($cfR['new_card']['id'] ?? 0);
+                $nRow = $nidR ? $pdo->query('SELECT params_json, preview_json FROM ai_actions WHERE id = ' . $nidR)->fetch(PDO::FETCH_ASSOC) : [];
+                $nArgs = (array)(json_decode((string)($nRow['params_json'] ?? ''), true)['args'] ?? []);
+                $nPv = json_decode((string)($nRow['preview_json'] ?? ''), true) ?: [];
+                $nCh = array_values(array_filter((array)($nPv['card']['choices'] ?? []), static fn($c) => $c['name'] === 'package_ack'));
+                check(!empty($ppR['ok']) && empty($cfR['success']) && !empty($cfR['changed']) && $nidR > 0 && !array_key_exists('package_ack', $nArgs)
+                    && ($nCh[0]['value'] ?? '') === '0' && ($nPv['steps'] ?? null) === [],
+                    'replaced card (price check moved): the new card asks "I have told the guest" again (Not yet, nothing to replay); the old Yes is not carried over', json_encode([$cfR['error'] ?? '', $nArgs, $nCh]));
+                // No flagged package: exactly the old card (no choice, no warning, replayed at once, two-item price check)
+                $pdo->prepare('DELETE FROM booking_packages WHERE booking_id = ?')->execute([$bkId]);
+                $pv2 = rh_ai_pv_room_type_change($pdo, $adm1201, $args);
+                $f2 = (array)($pv2['steps'][0]['fields'] ?? []);
+                check(empty($pv2['error']) && count((array)$pv2['steps']) === 1 && !array_key_exists('incomplete', $pv2) && count((array)$pv2['fp']) === 2
+                    && !array_filter((array)$pv2['card']['choices'], static fn($c) => $c['name'] === 'package_ack') && !array_filter($f2, static fn($f) => $f[0] === 'package_ack') && (array)$pv2['card']['warn'] === [],
+                    'room type card with no flagged package: unchanged (no choice, no warning, no package_ack, replayed on Confirm)', json_encode([$pv2['card']['warn'] ?? $pv2, $f2]));
+                $rtDone = true;
+                break;
+            }
+            if (!$rtDone) {
+                skip('room type card + package checks: no room type free to move to at the test hotel');
+            }
+            // d) Conference packages (migration 092): the lookup and the money answer list the package lines (already in the total)
+            require_once $root . '/includes/conference-pricing.php';
+            if (!function_exists('rh_conf_has_packages') || !rh_conf_has_packages($pdo)) {
+                skip('conference packages lookup: migration 092 is not run here');
+            } else {
+                $cfRef = 'AITCF' . random_int(100000, 999999);
+                $pdo->prepare("INSERT INTO conference_inquiries (inquiry_reference, conference_room_id, company_name, contact_person, email, phone, event_date, start_time, end_time, number_of_attendees, status, total_amount, package_total, vat_amount, total_with_vat, amount_paid, amount_due, created_at)
+                               VALUES (?, 0, 'Aitestconf Widgets', 'Aitest Person', 'aitcf@example.invalid', '+265000000000', DATE_ADD(CURDATE(), INTERVAL 700 DAY), '09:00:00', '17:00:00', 40, 'confirmed', 2050000, 1800000, 0, 2050000, 0, 2050000, NOW())")
+                    ->execute([$cfRef]);
+                $cfId = (int)$pdo->lastInsertId();
+                $pdo->prepare("INSERT INTO conference_inquiry_packages (inquiry_id, package_id, package_name, price_type, unit_price, days, delegates, total_cost) VALUES (?, NULL, 'AITest Lunch', 'per_delegate_per_day', 15000, 3, 40, 1800000)")
+                    ->execute([$cfId]);
+                $cfL = rh_ai_events_lookup($pdo, $adm1201, $cfRef);
+                $cfP = (array)($cfL['booking']['packages'] ?? []);
+                $cfA = $ask1201('Is conference ' . $cfRef . ' fully paid?');
+                check(($cfL['match'] ?? '') === 'one' && ($cfP[0]['name'] ?? '') === 'AITest Lunch' && ($cfP[0]['charged'] ?? '') === '15,000 × 40 delegates × 3 days' && abs((float)($cfP[0]['amount'] ?? 0) - 1800000) <= BALANCE_TOLERANCE
+                    && $cfA['route'] === 'local' && strpos($cfA['text'], 'Packages in that total') !== false && strpos($cfA['text'], 'AITest Lunch: 15,000 × 40 delegates × 3 days = ') !== false && strpos($cfA['text'], '1,800,000.00') !== false,
+                    'conference: the lookup and "is conference X fully paid" list the package lines as the quotation words them (name, how charged, amount), already in the total', json_encode([$cfL['booking'] ?? $cfL, $cfA]));
+            }
+        } finally {
+            $pdo->rollBack();
+            rh_ai_vault_forget();
+            rh_ai_vault_people_reset();
+            if (function_exists('clearSettingsCache')) {
+                clearSettingsCache();
+            }
+            rh_ai_settings($pdo, true); // the rolled-back Assistant settings are read again (no in-memory "on" left behind)
+            $GLOBALS['__rh_ai_module_override'] = $modsPrev1201;
+            if ($modsPrev1201 === null) {
+                unset($GLOBALS['__rh_ai_module_override']);
+            }
+            rh_ai_set_transport($trPrev1201 ?: $queueTransport);
+            $GLOBALS['ai2_calls'] = [];
+        }
+    }
+} catch (Throwable $e) {
+    bad('Sync 2026-12-01 database checks threw', get_class($e) . ': ' . $e->getMessage() . ' @' . $e->getLine());
+}
+if (getenv('AI_TEST_SYNC_1201_ONLY')) {
     echo "$pass passed, $fail failed" . ($skip ? ", $skip skipped" : '') . "\n";
     exit($fail ? 1 : 0);
 }

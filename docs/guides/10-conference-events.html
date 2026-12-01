@@ -47,7 +47,7 @@
       <li><a href="#add-room">How to add a conference room</a></li>
       <li><a href="#edit-room">How to edit, switch off or delete a conference room</a></li>
       <li><a href="#conf-confirm">How to confirm a conference enquiry</a></li>
-      <li><a href="#conf-amount">How to set the price and send a quotation</a></li>
+      <li><a href="#conf-amount">How to set the price, add packages and send a quotation</a></li>
       <li><a href="#conf-amount">How to change a conference date or time</a></li>
       <li><a href="#conf-paid">How to record payment and send the invoice</a></li>
       <li><a href="#conf-finish">How to complete or cancel a conference enquiry</a></li>
@@ -217,25 +217,37 @@
   </ul>
   <div class="note"><p>Two pending enquiries can ask for the same room at the same time. Only confirming commits the room. If another confirmed or completed enquiry already holds that room on that date with overlapping times, the system will not confirm (see the table at the end).</p></div>
 
-  <h2 id="conf-amount">How to set the price and send a quotation</h2>
+  <h2 id="conf-amount">How to set the price, add packages and send a quotation</h2>
   <p>You need the permission <strong>Conference Invoicing &amp; Pricing</strong> for this section.</p>
   <h3>Change the amount</h3>
   <ol class="steps">
     <li>Click <strong>Details</strong> on the enquiry.</li>
-    <li>In <strong>Update Total Amount:</strong> type the new amount (for example 450000). When VAT is set to <strong>VAT added on top of prices</strong>, the label reads <strong>Update Total Amount (before VAT; VAT is added on top):</strong>. Type the price <em>before</em> VAT. The list and details then show the bigger amount with VAT added, marked <strong>incl. VAT</strong>.</li>
-    <li>Click <strong>Update Amount</strong>. You will see <em>"Total amount updated successfully!"</em>.</li>
+    <li>In <strong>Venue price (room hire):</strong> type the new amount (for example 450000). This is the room hire only: packages are added on top to make the <strong>Total Amount</strong>. When VAT is set to <strong>VAT added on top of prices</strong>, the label reads <strong>Venue price (room hire) (before VAT; VAT is added on top):</strong>. Type the price <em>before</em> VAT. The list and details then show the bigger amount with VAT added, marked <strong>incl. VAT</strong>.</li>
+    <li>Click <strong>Update Venue Price</strong>. You will see <em>"Venue price updated. Total now ..."</em>.</li>
   </ol>
-  <p>The amount starts from the room's rates: the half-day rate for a single day of 5 hours or less (when the room has one), otherwise the full day rate times the number of days. Change it here if you agreed a different price. You cannot change the amount of a cancelled enquiry.</p>
+  <p>The venue price starts from the room's rates: the half-day rate for a single day of 5 hours or less (when the room has one), otherwise the full day rate times the number of days. Change it here if you agreed a different price. You cannot change the amount of a cancelled enquiry.</p>
   <h3>Change the dates or times (reschedule)</h3>
   <ol class="steps">
     <li>Click <strong>Details</strong> on a <strong>Pending</strong> or <strong>Confirmed</strong> enquiry.</li>
-    <li>Change <strong>Event Date:</strong>, <strong>End date (multi-day):</strong> (leave empty for a single day, at most 14 days), <strong>Start Time:</strong> and <strong>End Time:</strong>.</li>
-    <li>Click <strong>Update Dates</strong>. You will see <em>"Event dates updated (Half day)."</em> (or the number of days).</li>
+    <li>Change <strong>Event Date:</strong>, <strong>End date (multi-day):</strong> (leave empty for a single day, at most 14 days), <strong>Start Time:</strong> and <strong>End Time:</strong>. With <strong>Conference Invoicing &amp; Pricing</strong> you can also change <strong>Delegates:</strong> and <strong>Conference room:</strong> here.</li>
+    <li>Click <strong>Update Event</strong>. You will see <em>"Event updated (Half day)."</em> (or the number of days, the delegates and the new room).</li>
   </ol>
   <ul>
     <li>Dates cannot be moved into the past. The room is checked for clashes: a multi-day booking holds the room for every day in its date range.</li>
-    <li>The amount is replaced with the new price only if you have <strong>Conference Invoicing &amp; Pricing</strong>. If the amount was set by hand, it is kept and the message tells you the suggested price. Tick <strong>Replace the amount with the suggested price even if it was set manually</strong> to replace it anyway.</li>
+    <li>The venue price is replaced with the new price only if you have <strong>Conference Invoicing &amp; Pricing</strong>. If the price was set by hand, it is kept and the message tells you the suggested price. Tick <strong>Replace the venue price with the suggested price even if it was set manually</strong> to replace it anyway.</li>
+    <li>If you move the event to a conference room that has no rate, the change is refused: <em>"[room] has no rate set. Set its rate in Conference Rooms, or enter a manual venue price."</em> Nothing is changed. Set the room's rate in <strong>Conference Rooms</strong> first, or type a <strong>Venue price (manual)</strong>.</li>
+    <li>Events over 500 delegates can still be moved to other dates.</li>
+    <li>Packages follow the change. A package priced <strong>per day</strong> or <strong>per delegate per day</strong> is worked out again from the new days and delegates, at the price saved on its line. A package priced <strong>per event</strong> stays as it is. If the new room does not offer a package, the line shows a <strong>Check:</strong> badge. Click <strong>Keep</strong> or <strong>Remove</strong> on that line.</li>
   </ul>
+  <h3 id="conf-packages">Conference packages (add-ons)</h3>
+  <p>Open <strong>Conference &amp; Events</strong> &rarr; <strong>Conference Packages</strong> (needs <strong>Conference Bookings</strong> to view; creating and editing needs <strong>Manage Conference Rooms</strong>). It lists add-ons for conference rooms: catering, equipment, stationery and more. This page needs the system update that sets it up. Until then it says <em>"Conference packages are not set up on this system yet."</em></p>
+  <ol class="steps">
+    <li>Click <strong>New Package</strong>. Type the <strong>Package name</strong>, an optional icon (type a name or press <strong>Choose icon</strong>), a <strong>Short description</strong>, and <strong>Inclusions (one per line)</strong>.</li>
+    <li>Under <strong>Priced</strong> choose how it is charged: <strong>Per event</strong> (once), <strong>Per day</strong> (times the event days) or <strong>Per delegate per day</strong> (times the delegates and the days). Type the <strong>Price</strong>. A price of 0 means included free.</li>
+    <li>Under <strong>Offered in</strong> choose <strong>All conference rooms</strong> or <strong>Chosen conference rooms only</strong> and tick the rooms.</li>
+    <li>Set <strong>Sort order</strong>, tick <strong>Featured</strong> if you like, and keep <strong>On (clients can pick it)</strong> ticked. Save.</li>
+  </ol>
+  <p>Clients can tick packages on the conference page. Staff with <strong>Conference Invoicing &amp; Pricing</strong> manage them on the enquiry: in <strong>Details</strong>, under <strong>Packages</strong>, pick <strong>Add a package...</strong> and click <strong>Add</strong>, or click <strong>Remove</strong> on a line. Each line keeps the price it was added at. The <strong>Total Amount</strong> is the venue price plus the package lines. VAT is added to the venue and the packages. There is no tourism levy on conferences. The quotation, the invoice and the emails list the package lines.</p>
   <h3>Send a quotation</h3>
   <ol class="steps">
     <li>On a <strong>Pending</strong> or <strong>Confirmed</strong> enquiry open <strong>More</strong> and click <strong>Send quotation</strong>.</li>
@@ -257,6 +269,7 @@
   </ol>
   <ul>
     <li>Part payments are allowed: record each payment as it arrives.</li>
+    <li>On the invoice, the deposit line shows the <strong>amount</strong> of the deposit (it used to show only yes or no). The emailed invoice shows the same paid, total and due figures as the PDF.</li>
     <li>The <strong>More</strong> menu offers only the document that fits. <strong>Send quotation</strong> shows only while nothing is paid. <strong>Send invoice (balance due)</strong> shows only while something is owed. <strong>Send receipt</strong> shows once a payment has come in; it is the only one left when the account is fully paid. With one payment you confirm; with several you pick from a list with the latest selected.</li>
     <li>If you try to take a payment when nothing is owed you will see <em>"Nothing is owed on this booking. Use a credit note or refund instead."</em> If the amount is too high and the tick is empty: <em>"That is more than the balance due. Tick 'The guest paid more than owed' to record it &mdash; the extra becomes a credit note."</em></li>
   </ul>
@@ -414,7 +427,7 @@
       <tr><td><em>"This conference is on Oct 20, 2026 and has not taken place yet - it cannot be marked completed."</em> / <em>"This conference runs until ... and has not taken place yet - it cannot be marked completed."</em></td><td>Complete was pressed before the event's last day.</td><td>Wait until the event has taken place, then complete it.</td></tr>
       <tr><td><em>"This enquiry has payments recorded — cancel it instead so the money trail stays."</em></td><td>You tried <strong>Delete enquiry</strong> on an enquiry that has a payment or credit note.</td><td>Open <strong>More</strong> &rarr; <strong>Cancel enquiry</strong> instead.</td></tr>
       <tr><td><em>"This conference still has an outstanding balance of ... Confirm the completion explicitly to proceed."</em></td><td>Money is still owed on the enquiry.</td><td>Record the payment first, or confirm the window to complete with the balance open.</td></tr>
-      <tr><td><em>"An event cannot be rescheduled to a date in the past."</em> / <em>"The end date cannot be before the event date."</em> / <em>"Multi-day events can span at most 14 days."</em> / <em>"End time must be after start time."</em></td><td>The new dates or times are not valid.</td><td>Correct the dates or times and click Update Dates again.</td></tr>
+      <tr><td><em>"An event cannot be rescheduled to a date in the past."</em> / <em>"The end date cannot be before the event date."</em> / <em>"Multi-day events can span at most 14 days."</em> / <em>"End time must be after start time."</em></td><td>The new dates or times are not valid.</td><td>Correct the dates or times and click Update Event again.</td></tr>
       <tr><td><em>"This room is already confirmed for those dates under CONF-... Choose different dates or times."</em></td><td>Another confirmed enquiry holds the room on those days.</td><td>Pick other dates or times.</td></tr>
       <tr><td><em>"Only pending or confirmed enquiries can be rescheduled."</em></td><td>The enquiry is cancelled or completed.</td><td>Nothing to do.</td></tr>
       <tr><td><em>"Half day rate must be a number (0 or more), or left blank."</em></td><td>The half-day rate was not a number.</td><td>Enter a number or leave it blank.</td></tr>
@@ -429,7 +442,7 @@
       <tr><td><em>Error: Only confirmed enquiries can be marked completed.</em></td><td>The enquiry is pending, cancelled or already completed.</td><td>Confirm it first, or leave it as it is.</td></tr>
       <tr><td><em>Error: This booking is already cancelled.</em></td><td>Cancel was pressed twice, or a colleague cancelled it.</td><td>Nothing to do.</td></tr>
       <tr><td><em>Error: Payment can only be recorded for confirmed or completed bookings.</em></td><td>Conference Paid was used on an enquiry that is not confirmed or completed.</td><td>Confirm the enquiry first.</td></tr>
-      <tr><td><em>Error: Set a total amount before recording payment.</em></td><td>The amount is zero. This also shows on events.</td><td>Set the amount with <strong>Update Amount</strong> (conference) or <strong>Save Amount</strong> (events).</td></tr>
+      <tr><td><em>Error: Set a total amount before recording payment.</em></td><td>The amount is zero. This also shows on events.</td><td>Set the amount with <strong>Update Venue Price</strong> (conference) or <strong>Save Amount</strong> (events).</td></tr>
       <tr><td><em>Error: Total amount must be a number (0 or more).</em></td><td>The amount is empty, negative or not a number. Events show the same text without "Error:".</td><td>Enter a number, for example 450000.</td></tr>
       <tr><td><em>A cancelled booking's bill is void; its amount cannot be changed.</em> (On the Conference page it starts with <em>Error:</em>.)</td><td>You tried to change the amount of a cancelled enquiry or booking.</td><td>None needed. Create a new booking if work is needed.</td></tr>
       <tr><td><em>Failed to send quotation: ...</em></td><td>The quotation email could not be sent.</td><td>Check the guest's email address and try again. If it keeps failing, tell your manager.</td></tr>

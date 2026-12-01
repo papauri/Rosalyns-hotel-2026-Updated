@@ -55,7 +55,7 @@
       <tr><td><strong>Bookings</strong></td><td>Booking status breakdown, bookings by room type, recent bookings. Booking values are the full amount including VAT and levy: <strong>Total Value (incl. VAT &amp; levy)</strong>, <strong>Avg Booking Value (incl. VAT &amp; levy)</strong>. In the room-type table the column <strong>Revenue (excl. VAT, incl. levy)</strong> is the room income before VAT, with the levy counted in.</td></tr>
       <tr><td><strong>Occupancy</strong></td><td>Overall occupancy rate (rooms sold against sellable rooms: all rooms minus out of order and maintenance), occupancy by room type, ADR and RevPAR by room type. In <strong>Occupancy by Room Type</strong>, the <strong>Rooms</strong> figure is the rooms that can be sold now. A joined room with no active pair shows a dash, and the same figure is used in ADR, RevPAR and the CSV.</td></tr>
       <tr><td><strong>Guests</strong></td><td>Guest origin countries, guest reviews summary, repeat guests. Spend figures include VAT and levy: <strong>Avg Spend per Guest (incl. VAT &amp; levy)</strong>, <strong>Revenue (incl. VAT &amp; levy)</strong>, <strong>Total Spent (incl. VAT &amp; levy)</strong>.</td></tr>
-      <tr><td><strong>Conference</strong></td><td>Status tables for conference, gym and event enquiries, conference room utilisation, gym and event revenue trends. Conference money is the full amount: <strong>Conference Revenue (incl. VAT)</strong>, <strong>Value (incl. VAT)</strong>, <strong>Revenue (incl. VAT)</strong>.</td></tr>
+      <tr><td><strong>Conference</strong></td><td>Status tables for conference, gym and event enquiries, conference room utilisation, <strong>Conference Packages</strong> (the packages sold: name, times sold and revenue incl. VAT), gym and event revenue trends. Conference money is the full amount: <strong>Conference Revenue (incl. VAT)</strong>, <strong>Value (incl. VAT)</strong>, <strong>Revenue (incl. VAT)</strong>.</td></tr>
       <tr><td><strong>POS</strong> (named after your till), <strong>Stock</strong>, <strong>Staff</strong>, <strong>Voids</strong></td><td>Till sales, stock value and wastage, activity per user, and voided orders and refunds, for the chosen dates.</td></tr>
     </tbody>
   </table>
@@ -68,7 +68,16 @@
     <li>Click <strong>Export CSV</strong> to download the data of the tab you are on for those dates. The file is named like <code>hotel-report-revenue-2026-10-07.csv</code>.</li>
   </ol>
   <p>Each tab's <strong>Export CSV</strong> exports that tab's own data, including P&amp;L Overview, Revenue, VAT Register (the <strong>Export for Filing</strong> button), Bookings, Occupancy, Guests, Conference, the till (F&amp;B), Stock, Staff and Voids tabs. On the Aging &amp; AR tab the file holds the age buckets (<em>Age (days)</em>, <em>Count</em>, <em>Amount</em>, with a Total) followed by the detail rows (<em>Reference</em>, <em>Client</em>, <em>Type</em>, <em>Method</em>, <em>Status</em>, <em>Date</em>, <em>Days outstanding</em>, <em>Amount</em>).</p>
+  <p>On the Conference tab, the export lists confirmed conferences only, by event date, and ends with a packages section.</p>
   <p>You need <strong>Reports</strong> or <strong>Accounting</strong> permission to export.</p>
+  <h3 id="grid-view">Grid view and copy to Excel</h3>
+  <p>On a tablet or computer, most report tables have a <strong>Grid view</strong> | <strong>Table view</strong> switch. <strong>Table view</strong> is the normal list and is what you see first. Phones always show the table.</p>
+  <ul>
+    <li>In <strong>Grid view</strong> the same figures show in a read-only grid. You cannot change anything there.</li>
+    <li>Type in the filter box to narrow the rows. Click a column heading to sort: first click up, second click down, third click back to the original order. Blanks go last. There is no separate <strong>Sort by</strong> box any more.</li>
+    <li>Click a cell, or drag across cells, then press Ctrl+C (or right-click &rarr; <strong>Copy</strong>) and paste into Excel.</li>
+    <li>Totals stay under the grid. <strong>Export CSV</strong> and printing work as before and always use the whole report.</li>
+  </ul>
   <p>A Dashboard link can open Reports already set up. A link for today's accounting figures opens <strong>Reports</strong> on today's date, and an orange notice says <em>"Opened from a Dashboard link"</em> with a <strong>Clear</strong> link that goes back to the normal view.</p>
 
   <h2 id="deferred">The deferred revenue notice</h2>
@@ -112,6 +121,7 @@
     <li><strong>Surcharges added</strong>: rate plan surcharges times the nights. They are already in the room rates, so they have their own figure and are not part of the discount total.</li>
     <li><strong>Package add-on revenue</strong>: packages on bookings made today, VAT included. Deleted bookings are not counted.</li>
   </ul>
+  <p>When the Conference service is on, End of Day also has a <strong>Conference packages</strong> block. It shows <strong>Conference package revenue</strong>, <strong>Packages sold</strong> and the <strong>Top conference package</strong> for confirmed or completed conferences that start on that day. The revenue includes VAT and is already inside the conference revenue.</p>
 
   <h2 id="send">How to email, WhatsApp, print or download the End of Day report</h2>
   <ol class="steps">

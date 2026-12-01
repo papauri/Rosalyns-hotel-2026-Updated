@@ -250,7 +250,7 @@
   <ol class="steps">
     <li>Open <strong>Settings</strong> &rarr; <strong>Room Packages</strong> and click <strong>New Package</strong>.</li>
     <li>Under <strong>Identity</strong> type the <strong>Package Name</strong> (required, up to 100 characters), for example <em>Bed &amp; Breakfast</em>. If the name is already used, the form warns you while you type.</li>
-    <li>Choose an <strong>Icon (Font Awesome class)</strong> if you want, for example <em>fas fa-coffee</em> (up to 60 characters). If you leave it empty, a gift icon is shown.</li>
+    <li>Choose an <strong>Icon (Font Awesome class)</strong> if you want: type a name such as <em>coffee</em> or press <strong>Choose icon</strong> and click one in the grid (up to 60 characters). If you leave it empty, a gift icon is shown.</li>
     <li>Type a <strong>Short Description</strong> (up to 255 characters, shown on the booking form) and, if you want, a <strong>Full Description (optional)</strong>.</li>
     <li>Type the <strong>Inclusions (one per line)</strong>. Each line appears as a tick on the booking form.</li>
     <li>Under <strong>Pricing</strong> choose the button <strong>Priced Add-on</strong> or <strong>Complimentary (FREE)</strong>. With Complimentary the hint reads <em>This package will be offered at no charge to guests.</em></li>
@@ -278,6 +278,10 @@
   <h2 id="rules">Rules the system enforces</h2>
   <ul>
     <li>Changes to a room, rate plan or package affect new bookings only. Existing bookings keep the price they were made with, and packages already on a booking stay on it.</li>
+    <li><strong>A package follows a stay change.</strong> When the nights or the adults on a booking change (Edit Booking, Adjust Stay Dates, Add or take off nights), a <strong>Per Night</strong> or <strong>Per Person Per Night</strong> package is worked out again. A <strong>Per Stay</strong> package stays as booked. In a group, the lead room's party package uses the party's adults times the lead room's nights. The preview shows old &rarr; new, and the History says <em>Package recalculated</em> or <em>Party package recalculated</em>.</li>
+    <li><strong>Changing the room type.</strong> If the new room type is one the package is not offered for, staff must tick <strong>I have told the guest. Keep the package on the bill at the booked price.</strong> The package then stays at its booked price and the History says <em>Package check</em>.</li>
+    <li>Switching a package on or off is written in System Logs.</li>
+    <li>A package that is switched off, or not offered for the room, is refused at booking, and the message names the package.</li>
     <li>A room type needs a name. <strong>Rooms Available</strong> cannot be more than <strong>Total Rooms</strong> when you edit a room (<em>"Availability cannot exceed total rooms."</em>). When you add a room, an Available number above Total is lowered to match Total.</li>
     <li>The triple tier can only be switched on when <strong>Max Guests</strong> is 3 or more. Single and double tiers are on when Max Guests allows them (1 and 2 or more).</li>
     <li>If <strong>Allow Children for this Room Type</strong> is not ticked, a booking with children for that room is refused. The message starts <em>"Children are not allowed"</em>.</li>
