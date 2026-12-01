@@ -25,7 +25,13 @@ when prompted."
 
 ## Pending (oldest first)
 
-(nothing pending)
+- 2026-12-02 Products screen keeps the stock link on rename / category move (owner PATCH; Liwonde + Rosalyn's commit
+  "Products screen: a product keeps its stock item when renamed or moved to another category"). Only for presets with
+  the restaurant off (Menu Management shows "Products"). Staff SEE: moving a product to another category while it is on
+  an open order is refused ("This product is on an open order, so it cannot move to another category yet. Close or
+  settle those orders first ..."), same rule as the restaurant menu. Before, rename + move in one save made a second
+  stock item at 0. Guides: the Products/retail section (if any) can add the open-order rule. Assistant: no overlap
+  (stock_recipes.menu_type now follows the category slug on the Products screen too, as it already did on the menu).
 
 ## Done 2026-12-02 (2) (owner "yes fix"; commit "Sync log LATER fixes 2026-12-02" in both repos · ai_review_engine_test isolates today's cached reviews inside its rolled-back transaction (the engine was right; the test was date-dependent) · Assistant guide reads show each long section once, also across parts; FAQ list lists split sections once and keeps "How to block a room" · guide search scores a who/why match like a heading instead of a flat bonus tuned by one point; the 20 common queries keep their first result) - entries kept for reference
 

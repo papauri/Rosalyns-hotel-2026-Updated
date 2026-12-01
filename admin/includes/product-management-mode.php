@@ -195,7 +195,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['pm_action'])) {
             if ($price < 0 || $price > 99999999) {
                 $pm_json(false, 'Price must be zero or a positive amount.');
             }
-            $catStmt = $pdo->prepare("SELECT id, name FROM menu_categories WHERE id = ?");
+            $catStmt = $pdo->prepare("SELECT id, name, slug FROM menu_categories WHERE id = ?");
             $catStmt->execute([$catId]);
             $cat = $catStmt->fetch(PDO::FETCH_ASSOC);
             if (!$cat) {
@@ -216,8 +216,43 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['pm_action'])) {
             }
 
             if ($itemId > 0) {
-                $stmt = $pdo->prepare("UPDATE menu_items SET category_id = ?, category = ?, item_name = ?, price = ?, barcode = ?, description = ?, display_order = ? WHERE id = ?");
-                $stmt->execute([$catId, $cat['name'], $name, $price, $barcode !== '' ? $barcode : null, $desc, max(0, $order), $itemId]);
+                // The stock link (stock_recipes) is keyed by the category slug. A product that changes category takes
+                // its link along (as Menu Management does, rh_menu_pos_sync_item); without it the next sale took
+                // nothing off, and a rename in the same save made a second stock item at 0 (owner PATCH 2026-12-02).
+                $oldStmt = $pdo->prepare("SELECT mi.id, mc.slug FROM menu_items mi LEFT JOIN menu_categories mc ON mc.id = mi.category_id WHERE mi.id = ?");
+                $oldStmt->execute([$itemId]);
+                $oldRow = $oldStmt->fetch(PDO::FETCH_ASSOC);
+                if (!$oldRow) {
+                    $pm_json(false, 'This product no longer exists. Reload the page.');
+                }
+                $oldSlug = (string)($oldRow['slug'] ?? '');
+                $newSlug = (string)$cat['slug'];
+                $moving = $oldSlug !== '' && $newSlug !== '' && $oldSlug !== $newSlug;
+                // An open order line keeps the old slug: moving now would stop that sale taking its stock off.
+                if ($moving && rh_menu_pos_open_lines($pdo, $itemId) > 0) {
+                    $pm_json(false, 'This product is on an open order, so it cannot move to another category yet. Close or settle those orders first (changing the category would stop its stock being taken off).');
+                }
+                $pdo->beginTransaction();
+                try {
+                    $stmt = $pdo->prepare("UPDATE menu_items SET category_id = ?, category = ?, item_name = ?, price = ?, barcode = ?, description = ?, display_order = ? WHERE id = ?");
+                    $stmt->execute([$catId, $cat['name'], $name, $price, $barcode !== '' ? $barcode : null, $desc, max(0, $order), $itemId]);
+                    if ($moving) {
+                        // Only when the new category has no link of its own (left by a move before this fix):
+                        // two links for one product would take its stock off twice.
+                        $hasNew = $pdo->prepare("SELECT COUNT(*) FROM stock_recipes WHERE menu_item_id = ? AND menu_type = ?");
+                        $hasNew->execute([$itemId, $newSlug]);
+                        if ((int)$hasNew->fetchColumn() === 0) {
+                            $pdo->prepare("UPDATE stock_recipes SET menu_type = ? WHERE menu_item_id = ? AND menu_type = ?")
+                                ->execute([$newSlug, $itemId, $oldSlug]);
+                        }
+                    }
+                    $pdo->commit();
+                } catch (Throwable $e) {
+                    if ($pdo->inTransaction()) {
+                        $pdo->rollBack();
+                    }
+                    throw $e;
+                }
                 pm_syncProductStockLink($pdo, $itemId, $name, $barcode, (int)($user['id'] ?? 0));
                 $pm_json(true, 'Product updated.');
             }
