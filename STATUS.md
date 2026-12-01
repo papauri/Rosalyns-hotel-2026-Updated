@@ -1,7 +1,7 @@
 # STATUS: Rosalyn's Beach Hotel 2026 (hotel PMS / HMS)
 
 **Read this first.** Any agent (Claude, Cline, another provider) should be able to continue from this file alone. Keep it
-current during work. Last updated: **2026-12-01**.
+current during work. Last updated: **2026-12-02**.
 
 This is the original platform; `../Liwonde_Sun_Hotel_2026` is its fork. Most fixes go into both repos with the same
 commit message.
@@ -28,6 +28,11 @@ Measured 10-17 Nov: about 55 model calls per commit, 97% on Opus, department-lea
   (one copy; plain node, no AI calls) reads Claude Code's own session logs for ALL projects and writes
   `MSP/usage-reports/<date>.md` + a row in `MSP/usage-reports/HISTORY.md`. COST_LOG.md is retired.
   Baseline 10-16 Nov: 22,793 calls, 50 per hotel commit, 95% Opus, 53 agent runs past today's caps.
+
+## Shipped 2026-12-02: every open sync-log item cleared (owner; port of Liwonde 666c0e8) - 34f5232
+- Quick Modify stale-save check (new includes/booking-stale-edit.php), Assistant fixes (incl. rh_dec_base leaving out
+  credit-note payments), guide search no longer cuts long sections, guides 07/18/23/faq. Tests ran at Liwonde only
+  (this folder is live). Details: Liwonde STATUS.md, same date.
 
 ## Shipped 2026-12-01: Guides + Assistant sync (owner prompted; port of Liwonde daab98f) - f3d37ac
 - Staff guides 01, 06, 07, 08, 09, 10, 13, 14, 17, 21, 22, 99, faq and the Assistant (includes/ai) for the 2026-11-26..30
