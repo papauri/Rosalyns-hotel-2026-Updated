@@ -491,8 +491,7 @@ function pos_applyPaymentToOrder(PDO $pdo, array $user, int $orderId, string $re
         $extras['mp'] = mb_substr($mobileProvider, 0, 50);
         $extras['mr'] = mb_substr($mobileReference, 0, 100);
     } elseif ($paymentMethod === 'card_manual') {
-        // owner 2026-12-02: the last 4 card digits are optional (auth code still required); typed, they must be all 4
-        if ($cardAuthCode === '') throw new RuntimeException('Card requires the authorisation code from the slip.');
+        // owner 2026-12-02: the last 4 card digits and the auth code are both optional (no card payment link); typed digits must be all 4
         if ($cardLast4Raw !== '' && !$cardLast4) throw new RuntimeException('Card last 4 digits: type all 4, or leave it empty.');
         $extras['l4']   = $cardLast4;
         $extras['auth'] = mb_substr($cardAuthCode, 0, 50);
@@ -3249,7 +3248,7 @@ Use for dine-in: staff can prepare while the customer is still seated."><span id
                     <div id="ext-card_manual" style="display:none;">
                         <label class="field-label">Card last 4 digits (optional)</label>
                         <input type="text" name="card_last4" maxlength="4" pattern="\d{4}" placeholder="1234">
-                        <label class="field-label">Authorisation code (from slip)</label>
+                        <label class="field-label">Authorisation code from slip (optional)</label>
                         <input type="text" name="card_auth_code" maxlength="50">
                     </div>
                     <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
@@ -3793,7 +3792,7 @@ Use for dine-in: staff can prepare while the customer is still seated."><span id
                     </div>
                     <div id="ext-tab-card_manual" style="display:none;">
                         <label class="field-label">Card last 4 (optional)</label><input type="text" name="card_last4" maxlength="4" pattern="\d{4}">
-                        <label class="field-label">Auth code</label><input type="text" name="card_auth_code" maxlength="50">
+                        <label class="field-label">Auth code (optional)</label><input type="text" name="card_auth_code" maxlength="50">
                     </div>
                 </div>
                 <div class="modal-foot modal-footer">

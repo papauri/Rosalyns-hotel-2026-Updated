@@ -126,10 +126,7 @@ function rt_apply_payment_to_order(PDO $pdo, array $user, array $order, string $
         $extras['mp'] = mb_substr($mobileProvider, 0, 50);
         $extras['mr'] = mb_substr($mobileReference, 0, 100);
     } elseif ($paymentMethod === 'card_manual') {
-        // owner 2026-12-02: the last 4 card digits are optional (auth code still required); typed, they must be all 4
-        if ($cardAuthCode === '') {
-            throw new RuntimeException('Card requires the authorisation code from the slip.');
-        }
+        // owner 2026-12-02: the last 4 card digits and the auth code are both optional (no card payment link); typed digits must be all 4
         if ($cardLast4Raw !== '' && !$cardLast4) {
             throw new RuntimeException('Card last 4 digits: type all 4, or leave it empty.');
         }
@@ -1346,7 +1343,7 @@ foreach ($tables as $table) {
                     <div class="rt-settle-section" id="rt-settle-card_manual">
                         <label for="rtSettleCardLast4">Card last 4 (optional)</label>
                         <input type="text" name="card_last4" id="rtSettleCardLast4" class="rt-modal-input" inputmode="numeric" pattern="\d{4}" maxlength="4">
-                        <label for="rtSettleCardAuth">Auth code</label>
+                        <label for="rtSettleCardAuth">Auth code (optional)</label>
                         <input type="text" name="card_auth_code" id="rtSettleCardAuth" class="rt-modal-input" maxlength="50">
                     </div>
                 </div>

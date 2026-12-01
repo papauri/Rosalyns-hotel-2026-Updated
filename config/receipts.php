@@ -861,7 +861,7 @@ if (!function_exists('receipt_build_restaurant_email_html_raw')) {
         if ($order['payment_method'] === 'mobile_money' && $order['mobile_wallet_reference']) {
             $extras .= '<div>Mobile: ' . receipt_h($order['mobile_wallet_provider']) . ' · Ref ' . receipt_h($order['mobile_wallet_reference']) . '</div>';
         } elseif ($order['payment_method'] === 'card_manual' && ($order['card_last4'] || $order['card_auth_code'])) {     // last 4 optional since 2026-12-02
-            $extras .= '<div>Card: ' . ($order['card_last4'] ? '···· ' . receipt_h($order['card_last4']) . ' · ' : '') . 'Auth ' . receipt_h($order['card_auth_code'] ?: '') . '</div>';
+            $extras .= '<div>Card: ' . implode(' · ', array_filter([$order['card_last4'] ? '···· ' . receipt_h($order['card_last4']) : '', $order['card_auth_code'] ? 'Auth ' . receipt_h($order['card_auth_code']) : ''])) . '</div>';
         }
     
         $voidBanner = '';

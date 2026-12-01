@@ -836,14 +836,13 @@ $o = zz_order($O1);
 zz_check($o['status'] === 'paid' && (int)$o['paid_by'] === $ADMIN && zz_money($o['tip_amount'], 0), 'O1 paid, paid_by = cashier');
 $legs = [
     1 => ['payment_method' => 'cash', 'tendered_amount' => '5000'],
-    2 => ['payment_method' => 'card_manual', 'card_last4' => '', 'card_auth_code' => 'ZZ1234'],      // owner 2026-12-02: the last 4 digits are optional
+    2 => ['payment_method' => 'card_manual', 'card_last4' => '', 'card_auth_code' => ''],      // owner 2026-12-02: the last 4 digits and the auth code are optional
     3 => ['payment_method' => 'mobile_money', 'mobile_wallet_provider' => 'Airtel Money', 'mobile_wallet_reference' => 'ZZPT-MM-1'],
 ];
-// card: no auth code -> refused; 1-3 digits typed -> refused ("type all 4, or leave it empty"); nothing is recorded
-$rNoAuth = zz_pos(['action' => 'pay_existing', 'order_id' => (string)$O2, 'split_count' => '3', 'split_number' => '1', 'payment_method' => 'card_manual', 'card_last4' => '4242', 'card_auth_code' => '']);
+// card: 1-3 digits typed -> refused ("type all 4, or leave it empty"); nothing is recorded
 $rPart = zz_pos(['action' => 'pay_existing', 'order_id' => (string)$O2, 'split_count' => '3', 'split_number' => '1', 'payment_method' => 'card_manual', 'card_last4' => '42', 'card_auth_code' => 'ZZ1234']);
-zz_check(!zz_jok($rNoAuth) && !zz_jok($rPart) && $payRow($O2) === [] && (int)zz_one("SELECT COUNT(*) FROM stock_order_splits WHERE order_id = ?", [$O2]) === 0,
-    'Card: refused without the auth code and with only 2 of the 4 digits; nothing recorded', [zz_err($rNoAuth), zz_err($rPart)]);
+zz_check(!zz_jok($rPart) && $payRow($O2) === [] && (int)zz_one("SELECT COUNT(*) FROM stock_order_splits WHERE order_id = ?", [$O2]) === 0,
+    'Card: refused with only 2 of the 4 digits; nothing recorded', zz_err($rPart));
 foreach ($legs as $n => $leg) {
     $r = zz_pos(['action' => 'pay_existing', 'order_id' => (string)$O2, 'split_count' => '3', 'split_number' => (string)$n] + $leg);
     zz_check(zz_jok($r) && ($n < 3 ? !empty($r['json']['split_intermediate']) : empty($r['json']['split_intermediate'])), "Split leg $n/3 ({$leg['payment_method']})", zz_err($r));
@@ -857,7 +856,7 @@ zz_check($vatAll && zz_money(array_sum(array_column($p, 'total_amount')), $FP + 
 zz_check(count(array_unique(array_column($p, 'receipt_number'))) === 3 && array_column($p, 'payment_type') === ['partial_payment', 'partial_payment', 'full_payment'], 'Each leg its own receipt number (by design: one receipt per leg), last leg full_payment');
 zz_check((int)zz_one("SELECT COUNT(*) FROM stock_order_splits WHERE order_id = ?", [$O2]) === 3 && zz_order($O2)['status'] === 'paid', 'O2: 3 split rows, order paid after the last leg');
 $cardLeg = zz_q("SELECT card_last4, card_auth_code FROM stock_order_splits WHERE order_id = ? AND split_number = 2", [$O2]);
-zz_check(count($cardLeg) === 1 && $cardLeg[0]['card_last4'] === null && $cardLeg[0]['card_auth_code'] === 'ZZ1234', 'Card leg paid with the auth code only (no last 4 digits): stored with no digits', $cardLeg);
+zz_check(count($cardLeg) === 1 && $cardLeg[0]['card_last4'] === null && in_array($cardLeg[0]['card_auth_code'], ['', null], true), 'Card leg paid with no digits and no auth code (owner 2026-12-02): accepted, stored empty', $cardLeg);
 $r = zz_pos(['action' => 'pay_existing', 'order_id' => (string)$O3, 'payment_method' => 'mobile_money', 'mobile_wallet_provider' => 'TNM Mpamba', 'mobile_wallet_reference' => 'ZZPT-MM-2', 'tip_amount' => '500']);
 zz_check(zz_jok($r), 'pay_existing mobile money with a 500 tip', zz_err($r));
 $p = $payRow($O3);
