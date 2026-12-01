@@ -2097,10 +2097,17 @@ function rh_ai_t_how_to(PDO $db, array $user, array $a): array
     rh_ai_kb_load();
     $r = rh_kb_search((string)$a['question'], 12);
     $out = [];
+    $shown = [];
     foreach ($r['results'] as $e) {
         if (!rh_ai_guide_visible($user, (string)$e['file'])) {
             continue;
         }
+        foreach ($shown as $s) {
+            if ((!empty($e['bullet']) || !empty($s['bullet'])) && (rh_kb_holds($s, $e) || rh_kb_holds($e, $s))) {
+                continue 2; // the same guide text is already in the answer (a long section and one of its bullets)
+            }
+        }
+        $shown[] = $e;
         $title = (string)$e['title'];
         if (($e['page'] ?? '') === 'booking-settings.php' && in_array($title, ['Hotel Settings', 'Business Settings'], true)) {
             $title = rh_ai_settings_screen();
@@ -2177,8 +2184,23 @@ function rh_ai_t_summarise_guide(PDO $db, array $user, array $a): array
             }
             $anchor = $anchor ?: (string)$e['anchor'];
         }
-        $parts[] = '## ' . $e['title'] . "\n" . trim((string)$e['text']);
+        $last = $parts ? $parts[count($parts) - 1] : null;
+        if (isset($e['part'], $last['part']) && $last['anchor'] === $e['anchor'] && $last['title'] === $e['title']) {
+            $parts[count($parts) - 1]['text'] = trim((string)$last['text']) . ' ' . trim((string)$e['text']); // a long section read whole, once
+            continue;
+        }
+        $parts[] = $e;
     }
+    // Each section's text once: a sub-section or bullet is left out when the section holding its text is read too
+    $parts = array_values(array_filter($parts, static function (array $e) use ($parts): bool {
+        foreach ($parts as $c) {
+            if (rh_kb_holds($c, $e)) {
+                return false;
+            }
+        }
+        return true;
+    }));
+    $parts = array_map(static fn(array $e): string => '## ' . $e['title'] . "\n" . trim((string)$e['text']), $parts);
     if (!$parts) {
         return ['error' => 'That guide has no section matching "' . ($a['section'] ?? '') . '".'];
     }

@@ -420,6 +420,11 @@ function rh_kb_sys_help_for_page(string $page, array $index, int $limit = 10): a
     $seen = [];
     $take = static function (array $e) use (&$out, &$seen): void {
         $key = $e['file'] . '#' . $e['anchor'] . '|' . $e['title'];
+        foreach ($out as $o) {
+            if ((!empty($e['bullet']) || !empty($o['bullet'])) && function_exists('rh_kb_holds') && (rh_kb_holds($o, $e) || rh_kb_holds($e, $o))) {
+                return; // its text is already in the list (a long section and one of its bullets)
+            }
+        }
         if (!isset($seen[$key])) {
             $seen[$key] = true;
             $out[] = $e;

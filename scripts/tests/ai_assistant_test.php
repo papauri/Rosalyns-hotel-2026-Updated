@@ -8440,6 +8440,92 @@ try {
 } catch (Throwable $e) {
     bad('Later items 2026-12-01 database checks threw', get_class($e) . ': ' . $e->getMessage() . ' @' . $e->getLine());
 }
+// Later items 2026-12-02 (read-only: the guides' index and a read of one guide, no writes, no network)
+echo "\n-- Later items 2026-12-02 (guide reads and search) --\n";
+try {
+    require_once $root . '/includes/guide-knowledge-base.php';
+    $kbAdm = $pdo->query("SELECT id, role FROM admin_users WHERE is_active = 1 AND role = 'admin' ORDER BY id LIMIT 1")->fetch(PDO::FETCH_ASSOC);
+    $kbAdm['id'] = (int)$kbAdm['id'];
+    // A long section's bullets are their own search entries, but a section read shows each section's text once
+    $kbHeads = static function (array $r): array {
+        preg_match_all('/^## (.*)$/m', (string)($r['guide_text'] ?? ''), $m);
+        return $m[1];
+    };
+    $rPop = rh_ai_t_summarise_guide($pdo, $kbAdm, ['guide' => '07-reception-bookings', 'section' => 'popup']);
+    $rScr = rh_ai_t_summarise_guide($pdo, $kbAdm, ['guide' => '07-reception-bookings', 'section' => 'screen']);
+    $rCan = rh_ai_t_summarise_guide($pdo, $kbAdm, ['guide' => '07-reception-bookings', 'section' => 'cancel']);
+    $hCan = $kbHeads($rCan);
+    check($kbHeads($rPop) === ['Status and Payment popup'] && strpos((string)$rPop['guide_text'], 'why it expired') !== false
+        && $kbHeads($rScr) === ['What is on the screen (the Bookings list)']
+        && !in_array('Cancel', $hCan, true) && count(array_keys($hCan, 'How to cancel a booking or mark a no-show', true)) === 1,
+        'guide section read: a bullet is read alone ("popup"); a long section is read once, without its bullets or sub-sections again ("screen", "cancel": one "How to cancel…", no separate "Cancel")',
+        json_encode([$kbHeads($rPop), $kbHeads($rScr), $hCan]));
+    $hTo = array_column(rh_ai_t_how_to($pdo, $kbAdm, ['question' => 'status popup'])['matches'], 'title');
+    check(($hTo[0] ?? '') === 'Status and Payment popup' && !in_array('What is on the screen (the Bookings list)', $hTo, true),
+        'how-to answer: a long section and its own bullet are not both given (the bullet that matched, not the section again)', json_encode($hTo));
+    // A bullet that runs across two parts of a long section is still never given twice: how-to answers and every
+    // page's help list show a section or its bullet, not both (owner 2026-12-02: three such bullets, e.g. "Default order")
+    $kbIdx = rh_kb_index();
+    $kbCross = [];
+    foreach ($kbIdx['entries'] as $b) {
+        if (empty($b['bullet'])) {
+            continue;
+        }
+        $holders = array_filter($kbIdx['entries'], static fn($c) => isset($c['part']) && rh_kb_holds($c, $b));
+        if ($holders && !array_filter($holders, static fn($c) => mb_strpos((string)$c['text'], (string)$b['text']) !== false)) {
+            $kbCross[] = $b;
+        }
+    }
+    $kbTwice = [];
+    foreach ($kbCross as $b) {
+        $titles = array_column(rh_ai_t_how_to($pdo, $kbAdm, ['question' => (string)$b['title']])['matches'], 'title');
+        if (in_array($b['title'], $titles, true) && array_intersect((array)$b['in'], $titles)) {
+            $kbTwice[] = 'how-to: ' . $b['title'];
+        }
+    }
+    foreach (rh_kb_sys_menu() as $kbP) {
+        $help = rh_kb_sys_help_for_page((string)$kbP['page'], $kbIdx, 14);
+        foreach ($help as $h1) {
+            foreach ($help as $h2) {
+                if (!empty($h2['bullet']) && rh_kb_holds($h1, $h2)) {
+                    $kbTwice[] = 'page help ' . $kbP['page'] . ': ' . $h2['title'];
+                }
+            }
+        }
+    }
+    check(count($kbCross) >= 1 && in_array('Default order', array_column($kbCross, 'title'), true) && !$kbTwice,
+        'a bullet across two parts of a long section is not given twice (how-to answers and every page\'s help list)', json_encode([array_column($kbCross, 'title'), $kbTwice]));
+    // The guides' FAQ list: a bullet is left out only when its section is listed; a how-to bullet on its own stays
+    $kbFaq = (static function () use ($root): array {
+        $_GET = ['faq' => '1'];
+        ob_start();
+        @include $root . '/docs/guides/assets/kb-index.php'; // @: its header() calls after the test's own output
+        $_GET = [];
+        return (array)(json_decode((string)ob_get_clean(), true)['faq'] ?? []);
+    })();
+    $kbFaqKeys = array_map(static fn($f) => $f['file'] . '|' . $f['title'], $kbFaq);
+    check(in_array('07-reception-bookings.html|How to block a room', $kbFaqKeys, true) && count($kbFaqKeys) === count(array_unique($kbFaqKeys)),
+        'guides FAQ list: "How to block a room" (a how-to bullet, the only entry for that task) is listed, and nothing is listed twice', (string)count($kbFaqKeys));
+    // Search: a who / why question finds the entry that answers it (the Bookings Status / Payment popup)
+    $kbRank = static function (string $q): int {
+        foreach (rh_kb_search($q, 10)['results'] as $i => $e) {
+            if ($e['file'] === '07-reception-bookings.html' && $e['title'] === 'Status and Payment popup') {
+                return $i + 1;
+            }
+        }
+        return 99;
+    };
+    $kbRanks = array_map($kbRank, ['who cancelled this booking', 'who cancelled', 'why did this booking expire', 'status popup', 'hover status']);
+    check(max($kbRanks) <= 3, 'guide search: the Status / Payment popup is in the top 3 for "who cancelled (this booking)", "why did this booking expire", "status popup", "hover status"', json_encode($kbRanks));
+    $kbTop = static fn(string $q): string => (string)((rh_kb_search($q, 1)['results'][0]['title'] ?? ''));
+    check($kbTop('wastage') === 'How to record wastage (spoiled or thrown-away food)' && $kbTop('payment reminder') === 'Payment reminders before arrival'
+        && strpos(json_encode(array_column(rh_kb_search('who can delete a booking', 1)['results'], 'type')), 'permission') !== false
+        && $kbTop('who checked this guest in') === 'Who checked the guest in',
+        'guide search: questions without who / why keep their first answer; "who can …" still leads with the permission; "who checked this guest in" finds the line that says it (not "a guest who is checked in")',
+        json_encode([$kbTop('wastage'), $kbTop('payment reminder'), $kbTop('who can delete a booking'), $kbTop('who checked this guest in')]));
+} catch (Throwable $e) {
+    bad('Later items 2026-12-02 guide checks threw', get_class($e) . ': ' . $e->getMessage() . ' @' . $e->getLine());
+}
 if (getenv('AI_TEST_LATER_1201_ONLY')) {
     echo "$pass passed, $fail failed" . ($skip ? ", $skip skipped" : '') . "\n";
     exit($fail ? 1 : 0);

@@ -25,6 +25,10 @@ when prompted."
 
 ## Pending (oldest first)
 
+(nothing pending)
+
+## Done 2026-12-02 (2) (owner "yes fix"; commit "Sync log LATER fixes 2026-12-02" in both repos · ai_review_engine_test isolates today's cached reviews inside its rolled-back transaction (the engine was right; the test was date-dependent) · Assistant guide reads show each long section once, also across parts; FAQ list lists split sections once and keeps "How to block a room" · guide search scores a who/why match like a heading instead of a flat bonus tuned by one point; the 20 common queries keep their first result) - entries kept for reference
+
 - LATER (review 2026-12-02, not caused by that change): ai_review_engine_test "nothing to add for this person" fails
   because a real 7% bk_gaps card shows for the test person on the current Liwonde data (it shows under the old base too).
 - LATER (review 2026-12-02): the Assistant's guide-section read repeats bullet text for long guide sections, since the

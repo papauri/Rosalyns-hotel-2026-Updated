@@ -403,6 +403,9 @@ try {
     $ids = array_column($merged['findings'], 'id');
     check(in_array('dec_tst_fixture', $ids, true) && !in_array('wastage', $ids, true) && in_array('hk_queue', $ids, true) && isset($merged['lens'], $merged['lens_label'], $merged['date'], $merged['currency']),
         'the existing briefing keeps its shape: a covered finding is replaced by its decision, the others stay', json_encode($ids));
+    // Today's real, worded reviews of the other areas (e.g. a genuine bookings card) are set aside (rolled back below):
+    // the narrow person holds bookings, so the checks below would otherwise depend on this database's live figures
+    $pdo->exec("DELETE FROM ai_review_cache WHERE cache_day = CURDATE() AND area <> 'stock'");
     $narrow = $mkUser($pdo, 'narrow', ['dashboard', 'ai_assistant_use', 'bookings']);
     $nb = rh_dec_brief($pdo, ['id' => $narrow, 'role' => 'receptionist'], true);
     check($nb === null || !in_array('tst_fixture', array_column((array)$nb['decisions'], 'key'), true), 'Today\'s brief: shaped by permission (no stock decisions without a stock permission)');

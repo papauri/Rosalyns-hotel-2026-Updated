@@ -486,8 +486,11 @@ function rh_kb_parse_file(string $path, string $file): ?array
             }
             if (mb_strlen($e['text']) > 4000) {
                 foreach ($bullets as $b) {
+                    // 'bullet': for the search only. 'in': titles of the entries (same file and anchor) whose text
+                    // already holds this text, so a section read shows it once (rh_kb_holds)
                     $entries[] = ['type' => 'section', 'file' => $e['file'], 'guide' => $e['guide'], 'anchor' => $e['anchor'],
-                        'parent' => $e['parent'] ?? $e['title'], 'heading' => $b['lead'], 'title' => $b['lead'], 'text' => $b['text']]
+                        'parent' => $e['parent'] ?? $e['title'], 'heading' => $b['lead'], 'title' => $b['lead'], 'text' => $b['text'],
+                        'bullet' => true, 'in' => array_merge([$e['title']], $e['in'] ?? [])]
                         + ($b['mods'] ? ['mods' => $b['mods']] : []);
                 }
             }
@@ -527,6 +530,7 @@ function rh_kb_parse_file(string $path, string $file): ?array
                 $h3['mods'][] = rh_kb_mod_attr($n); // its text stays out of the parent section's entry
             } else {
                 $h2['text'] .= ' ' . $h3['title'] . '.';
+                $h3['in'] = [$h2['title']]; // its text is also in the parent section's entry
             }
             continue;
         }
@@ -640,6 +644,17 @@ function rh_kb_parse_file(string $path, string $file): ?array
     $entries = $split;
 
     return ['guide' => $guide, 'entries' => $entries];
+}
+
+/**
+ * True when entry $c's text already holds entry $e's text: a sub-section inside its section, or a bullet inside
+ * the section it came from (see 'in' in rh_kb_parse_file). Any part of a split section stands for the whole section
+ * (a bullet can run across two parts), so a section shown by one part never shows its bullet again.
+ */
+function rh_kb_holds(array $c, array $e): bool
+{
+    return ($c['file'] ?? '') === ($e['file'] ?? '') && ($c['anchor'] ?? '') === ($e['anchor'] ?? '')
+        && in_array((string)($c['title'] ?? ''), (array)($e['in'] ?? []), true);
 }
 
 function rh_kb_list_items(DOMXPath $xp, DOMElement $ol): array
@@ -971,6 +986,45 @@ function rh_kb_search(string $q, int $limit = 10, ?array $state = null): array
         'module' => (bool)preg_match('/\b(module|modules|switch(ed)? (on|off)|turn (on|off)|enable|disable|feature)\b/i', $q),
         'hint' => (bool)preg_match('/\b(what (does|is|are)|button|field|tick ?box|toggle|mean|means|for\?)\b/i', $q),
     ];
+    // "Who …" / "why …" asks for a person or a reason, but both words are filler to the matching (rh_kb_query_terms),
+    // so the entry that answers it in so many words ("who cancelled it", "why it expired") scored like any other that
+    // merely mentions the subject. The question word followed by one of the query's own words (in the heading or
+    // the text) is found here; it only ever applies to a who / why question. The word paired is the
+    // query's subject: of the words it must match, the one the fewest entries hold ("cancelled", not "booking").
+    $askRe = null;
+    $subject = null; // the query word the who / why is paired with
+    $askNot = [];  // file#anchor|title of sections that hold the phrase only through a bullet or sub-section inside them
+    $norm = [];    // entry position => [heading, text] normalized (worked out once, reused below)
+    $askReq = array_values(array_filter($terms, static fn($t) => empty($t['optional'])));
+    if ($askReq && !$want['permission'] && preg_match_all('/\b(who|why)\b/i', $q, $qm)) { // "who can …" asks for a permission (above)
+        $df = array_fill(0, count($askReq), 0);
+        foreach ($index['entries'] as $i => $e) {
+            $norm[$i] = [rh_kb_normalize($e['title'] . ' ' . ($e['parent'] ?? '')), rh_kb_normalize($e['text'])];
+            foreach ($askReq as $k => $term) {
+                foreach (array_merge([$term['stem']], $term['alts']) as $s) {
+                    if (rh_kb_hits($norm[$i][0] . $norm[$i][1], (string)$s) > 0) {
+                        $df[$k]++;
+                        break;
+                    }
+                }
+            }
+        }
+        $subject = $askReq[array_search(min($df), $df, true)];
+        $askStems = array_map(static fn($s) => preg_quote((string)$s, '/') . (mb_strlen((string)$s) <= 3 ? ' ' : ''), // short words whole, as rh_kb_hits
+            array_merge([$subject['stem']], $subject['alts']));
+        // "who" names the doer straight before the word ("who cancelled it"; "a guest who is checked in" is not it);
+        // "why" may have up to two words between ("why it expired")
+        $askQ = array_map(static fn($w) => $w === 'who' ? 'who' : 'why(?: \S+){0,2}', array_unique(array_map('strtolower', $qm[1])));
+        $askRe = '/ (?:' . implode('|', $askQ) . ') (?:' . implode('|', array_unique($askStems)) . ')/u';
+        // The most exact entry carrying the phrase gets it: not the long section that holds that bullet's text too
+        foreach ($index['entries'] as $i => $e) {
+            if (!empty($e['in']) && preg_match($askRe, $norm[$i][0] . $norm[$i][1]) && rh_kb_entry_allowed($e, $state)) {
+                foreach ((array)$e['in'] as $holder) {
+                    $askNot[$e['file'] . '#' . $e['anchor'] . '|' . $holder] = true;
+                }
+            }
+        }
+    }
     // A query that names a module (see rh_kb_module_words) prefers that module's guide and module card.
     $named = rh_kb_named_modules($terms);
     $namedAnchor = [];  // module card anchor => key, for the named modules
@@ -994,7 +1048,7 @@ function rh_kb_search(string $q, int $limit = 10, ?array $state = null): array
     $namedSet = array_flip($named);
     $full = [];
     $part = [];
-    foreach ($index['entries'] as $e) {
+    foreach ($index['entries'] as $i => $e) {
         if (!rh_kb_entry_allowed($e, $state)) {
             continue; // a guide or page for a module this business has switched off
         }
@@ -1005,12 +1059,14 @@ function rh_kb_search(string $q, int $limit = 10, ?array $state = null): array
             $full[] = [500, $e];
             continue;
         }
-        $t = rh_kb_normalize($e['title'] . ' ' . ($e['parent'] ?? ''));
+        $t = $norm[$i][0] ?? rh_kb_normalize($e['title'] . ' ' . ($e['parent'] ?? ''));
         $g = rh_kb_normalize($e['guide']);
-        $x = rh_kb_normalize($e['text']);
+        $x = $norm[$i][1] ?? rh_kb_normalize($e['text']);
         $score = 0;
         $matched = 0;
         $inTitle = 0;
+        $askHit = $askRe !== null && !isset($askNot[$e['file'] . '#' . $e['anchor'] . '|' . $e['title']]) && preg_match($askRe, $t . $x);
+        $subjectInTitle = false;
         foreach ($terms as $term) {
             $best = 0;
             $titleHit = false;
@@ -1032,9 +1088,20 @@ function rh_kb_search(string $q, int $limit = 10, ?array $state = null): array
                 $score += $best;
             }
             $inTitle += $titleHit ? 1 : 0;
+            $subjectInTitle = $subjectInTitle || ($titleHit && $subject !== null && $term['stem'] === $subject['stem']);
         }
         if ($matched === 0) {
             continue;
+        }
+        if ($askHit) {
+            // It answers the who / why asked in so many words: scored as if that phrase were its heading, the same
+            // way a heading scores: the subject word in the heading (one hit 12 + whole word 6) when it is not there
+            // already, so every word may count as in the heading (+20 below), and the phrase there (+25)
+            if (!$subjectInTitle) {
+                $score += 18;
+                $inTitle++;
+            }
+            $score += 25;
         }
         if ($inTitle === $required) {
             $score += 20; // every word is in the heading itself

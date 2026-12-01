@@ -69,11 +69,21 @@ try {
 
     // FAQ payload: how-to sections (with their steps), problems and curated questions.
     $faq = [];
+    $howToRe = '/^(how to|what (happens|to do)|checking)\b/i';
+    $listed = []; // file#anchor|title of the how-to sections listed below (not bullets)
     foreach ($index['entries'] as $e) {
-        if (!rh_kb_entry_allowed($e, $state)) {
-            continue;
+        if (empty($e['bullet']) && $e['type'] === 'section' && preg_match($howToRe, $e['title']) && rh_kb_entry_allowed($e, $state)) {
+            $listed[$e['file'] . '#' . $e['anchor'] . '|' . $e['title']] = true;
         }
-        $isHowTo = $e['type'] === 'section' && preg_match('/^(how to|what (happens|to do)|checking)\b/i', $e['title']);
+    }
+    foreach ($index['entries'] as $e) {
+        if (!rh_kb_entry_allowed($e, $state) || (int)($e['part'] ?? 0) > 0) {
+            continue; // a long section split into parts is listed once (its first part carries the steps)
+        }
+        if (!empty($e['bullet']) && array_filter((array)($e['in'] ?? []), static fn($h) => isset($listed[$e['file'] . '#' . $e['anchor'] . '|' . $h]))) {
+            continue; // a bullet whose section is listed already: its text is there (a how-to bullet on its own stays)
+        }
+        $isHowTo = $e['type'] === 'section' && preg_match($howToRe, $e['title']);
         if (($e['type'] === 'section' && !$isHowTo) || !in_array($e['type'], ['section', 'problem', 'faq'], true)) {
             continue; // the FAQ lists how-tos, problems and curated questions; the system map has the rest
         }
