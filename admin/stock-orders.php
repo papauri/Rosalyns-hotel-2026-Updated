@@ -1921,7 +1921,9 @@ $soReviewHref = 'stock-orders.php?' . http_build_query(array_merge(
                         <span class="ops-panel__header-note">By the hour each order was started &middot; click an hour bar to list it</span>
                     </div>
                     <?php if (!empty($hourlyBreakdown)): ?>
-                        <div style="display:flex;align-items:flex-end;gap:4px;height:100px;margin-top:14px;padding-bottom:22px;position:relative;">
+                        <?php /* Hour labels sit in flow under each bar (they were absolutely placed at the
+                                 link's bottom, which landed on top of the bar and hid them on tall bars). */ ?>
+                        <div style="display:flex;align-items:flex-end;gap:4px;height:122px;margin-top:14px;position:relative;">
                             <?php foreach ($hourlyBreakdown as $h):
                                 $isPeak = $peakHour && (int)$h['hour'] === (int)$peakHour['hour'];
                                 $barPct = $maxHourRev > 0 ? round(((float)$h['revenue'] / $maxHourRev) * 78, 0) : 0;
@@ -1932,13 +1934,13 @@ $soReviewHref = 'stock-orders.php?' . http_build_query(array_merge(
                             ?>
                                 <a class="ops-panel__chart-link<?php echo $isHourActive ? ' ops-panel__chart-link--active' : ''; ?>"
                                     href="<?php echo htmlspecialchars($hourHref, ENT_QUOTES, 'UTF-8'); ?>"
-                                    style="flex:1;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;height:100px;position:relative;"
+                                    style="flex:1;min-width:0;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;height:100%;"
                                     title="<?php echo $hlbl; ?>: <?php echo (int)$h['orders_count']; ?> orders started · <?php echo $currency_symbol . ' ' . number_format((float)$h['revenue'], 2); ?> value of orders started this hour, paid or completed">
                                     <?php if ((int)$h['orders_count'] > 0): ?>
                                         <span style="font-size:9px;color:#7E684B;margin-bottom:2px;"><?php echo (int)$h['orders_count']; ?></span>
                                     <?php endif; ?>
                                     <div class="ops-panel__chart-bar" style="width:100%;background:<?php echo $isPeak ? '#8F6A35' : '#c8b89a'; ?>;height:<?php echo max($barPct, $h['revenue'] > 0 ? 4 : 0); ?>px;border-radius:3px 3px 0 0;min-height:<?php echo $h['revenue'] > 0 ? '4' : '0'; ?>px;transition:height .3s;"></div>
-                                    <span style="font-size:9px;color:<?php echo $isPeak ? '#8F6A35' : '#999'; ?>;font-weight:<?php echo $isPeak ? '700' : '400'; ?>;position:absolute;bottom:0;white-space:nowrap;"><?php echo htmlspecialchars($hlbl); ?></span>
+                                    <span style="font-size:9px;color:<?php echo $isPeak ? '#8F6A35' : '#999'; ?>;font-weight:<?php echo $isPeak ? '700' : '400'; ?>;margin-top:4px;line-height:1.2;white-space:nowrap;"><?php echo htmlspecialchars($hlbl); ?></span>
                                 </a>
                             <?php endforeach; ?>
                         </div>
@@ -3310,7 +3312,9 @@ $soReviewHref = 'stock-orders.php?' . http_build_query(array_merge(
             } else {
                 var statusColors = { pending: '#6c757d', in_progress: '#fd7e14', preparing: '#fd7e14', ready: '#0d6efd', collection: '#0d6efd', served: '#198754', void: '#dc3545' };
                 var stationLabels = { kitchen: 'Kitchen', bar: 'Bar', coffee_bar: 'Coffee Bar' };
-                var cur = esc(REVIEW_CURRENCY || '');
+                // SO_CUR, not REVIEW_CURRENCY: that one lives in the first script block, which the admin SPA runs
+                // in its own scope after in-place navigation, so reading it here threw and the popup failed.
+                var cur = esc(SO_CUR || '');
                 // 2,500.00 with thousands commas; quantities without trailing zeros (1.000 -> 1, 1.500 -> 1.5).
                 var money = function(v) { return Number(v || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); };
                 var qty = function(v) { var n = Number(v); return isFinite(n) ? n.toLocaleString('en-US', { maximumFractionDigits: 3 }) : esc(v || ''); };
