@@ -439,33 +439,33 @@ if ($_admin_back_target !== null) {
             <p class="admin-nav-empty" id="adminFavoritesEmpty">Star menus you use often and they will stay here.</p>
         </section>
 
-        <?php foreach ($_nav_groups as $group_label => $items):
-            $visibleCount = 0;
-            $isActiveGroup = false;
-            foreach ($items as $it) {
-                if (!_navItemVisible((string)$it[0], $it[3] ?? null, $it[5] ?? null)) continue;
-                $visibleCount++;
-                if (basename($it[0]) === $current_page) {
-                    $isActiveGroup = true;
+        <?php foreach ($_nav_groups as $_nav_group_label => $_nav_items):
+            $_nav_visible_count = 0;
+            $_nav_is_active_group = false;
+            foreach ($_nav_items as $_nav_it) {
+                if (!_navItemVisible((string)$_nav_it[0], $_nav_it[3] ?? null, $_nav_it[5] ?? null)) continue;
+                $_nav_visible_count++;
+                if (basename($_nav_it[0]) === $current_page) {
+                    $_nav_is_active_group = true;
                 }
             }
-            if ($visibleCount === 0) continue;
-            $group_id = trim((string)preg_replace('/[^a-z0-9]+/', '-', strtolower($group_label)), '-');
-            $group_icon = $_nav_group_icons[$group_label] ?? 'fas fa-folder';
+            if ($_nav_visible_count === 0) continue;
+            $_nav_group_id = trim((string)preg_replace('/[^a-z0-9]+/', '-', strtolower($_nav_group_label)), '-');
+            $_nav_group_icon = $_nav_group_icons[$_nav_group_label] ?? 'fas fa-folder';
             // Words on screen follow the modules (a shop never sees "Restaurant & Bar"); the key and id stay fixed.
-            [$group_title, $_group_icon_override] = rh_admin_nav_group_display((string)$group_label);
-            if ($_group_icon_override !== null) { $group_icon = $_group_icon_override; }
+            [$_nav_group_title, $_group_icon_override] = rh_admin_nav_group_display((string)$_nav_group_label);
+            if ($_group_icon_override !== null) { $_nav_group_icon = $_group_icon_override; }
         ?>
-            <?php $_group_default_collapsed = in_array($group_label, $_nav_default_collapsed, true); $_group_start_folded = $_group_default_collapsed && !$isActiveGroup; ?>
-            <section class="nav-group <?php echo $isActiveGroup ? 'is-active-group' : ''; ?><?php echo $_group_start_folded ? ' collapsed' : ''; ?>" data-nav-group="<?php echo htmlspecialchars($group_id); ?>"<?php echo $_group_default_collapsed ? ' data-nav-default-collapsed="1"' : ''; ?>>
-                <button type="button" class="nav-group-toggle" aria-expanded="<?php echo $_group_start_folded ? 'false' : 'true'; ?>" aria-controls="nav-group-<?php echo htmlspecialchars($group_id); ?>">
-                    <span class="nav-group-label"><i class="<?php echo htmlspecialchars($group_icon); ?>"></i><span class="nav-group-title"><?php echo htmlspecialchars($group_title); ?></span></span>
-                    <span class="nav-group-count"><?php echo (int)$visibleCount; ?></span>
+            <?php $_group_default_collapsed = in_array($_nav_group_label, $_nav_default_collapsed, true); $_group_start_folded = $_group_default_collapsed && !$_nav_is_active_group; ?>
+            <section class="nav-group <?php echo $_nav_is_active_group ? 'is-active-group' : ''; ?><?php echo $_group_start_folded ? ' collapsed' : ''; ?>" data-nav-group="<?php echo htmlspecialchars($_nav_group_id); ?>"<?php echo $_group_default_collapsed ? ' data-nav-default-collapsed="1"' : ''; ?>>
+                <button type="button" class="nav-group-toggle" aria-expanded="<?php echo $_group_start_folded ? 'false' : 'true'; ?>" aria-controls="nav-group-<?php echo htmlspecialchars($_nav_group_id); ?>">
+                    <span class="nav-group-label"><i class="<?php echo htmlspecialchars($_nav_group_icon); ?>"></i><span class="nav-group-title"><?php echo htmlspecialchars($_nav_group_title); ?></span></span>
+                    <span class="nav-group-count"><?php echo (int)$_nav_visible_count; ?></span>
                     <i class="fas fa-chevron-down nav-group-chevron"></i>
                 </button>
-                <ul class="nav-group-items" id="nav-group-<?php echo htmlspecialchars($group_id); ?>">
-                    <?php foreach ($items as $it): ?>
-                        <?php _renderNavLink($it[0], $it[1], $it[2], $it[3] ?? null, $current_page, $it[4] ?? '', $it[5] ?? null); ?>
+                <ul class="nav-group-items" id="nav-group-<?php echo htmlspecialchars($_nav_group_id); ?>">
+                    <?php foreach ($_nav_items as $_nav_it): ?>
+                        <?php _renderNavLink($_nav_it[0], $_nav_it[1], $_nav_it[2], $_nav_it[3] ?? null, $current_page, $_nav_it[4] ?? '', $_nav_it[5] ?? null); ?>
                     <?php endforeach; ?>
                 </ul>
             </section>

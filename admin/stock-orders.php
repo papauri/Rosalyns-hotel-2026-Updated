@@ -1562,6 +1562,20 @@ $soReviewHref = 'stock-orders.php?' . http_build_query(array_merge(
                 $peakHour = $hourlyBreakdown[0] ?? null;
                 usort($hourlyBreakdown, fn(array $a, array $b): int => (int)$a['hour'] - (int)$b['hour']);
             }
+            /* Owner 2026-12-02: the chart shows every hour of the day (empty hours as gaps) so the peaks stand out,
+               in trading-day order from the hour the window opens. */
+            $hourlySlots = [];
+            if (!empty($hourlyBreakdown)) {
+                $byHour = [];
+                foreach ($hourlyBreakdown as $h) {
+                    $byHour[(int)$h['hour']] = $h;
+                }
+                $slotStart = (int)substr((string)($soShiftWindow['start_sql'] ?? ''), 11, 2);
+                for ($i = 0; $i < 24; $i++) {
+                    $hr = ($slotStart + $i) % 24;
+                    $hourlySlots[] = $byHour[$hr] ?? ['hour' => $hr, 'orders_count' => 0, 'revenue' => 0];
+                }
+            }
 
             // Totals = every void in the trading window (same figure as the Voids card in the bar above);
             // $voidReasonsToday is only the top-5 reason breakdown.
@@ -1924,7 +1938,7 @@ $soReviewHref = 'stock-orders.php?' . http_build_query(array_merge(
                         <?php /* Hour labels sit in flow under each bar (they were absolutely placed at the
                                  link's bottom, which landed on top of the bar and hid them on tall bars). */ ?>
                         <div style="display:flex;align-items:flex-end;gap:4px;height:122px;margin-top:14px;position:relative;">
-                            <?php foreach ($hourlyBreakdown as $h):
+                            <?php foreach ($hourlySlots as $h):
                                 $isPeak = $peakHour && (int)$h['hour'] === (int)$peakHour['hour'];
                                 $barPct = $maxHourRev > 0 ? round(((float)$h['revenue'] / $maxHourRev) * 78, 0) : 0;
                                 $hr     = (int)$h['hour'];
@@ -2197,7 +2211,9 @@ $soReviewHref = 'stock-orders.php?' . http_build_query(array_merge(
                     'Then verify the result in the Accounting Dashboard.';
             }
 
-            var _reviewFormId = null;
+            // On window: the page script after the footer reads it too, and after in-place navigation each script
+            // runs in its own scope (a plain var here was invisible there, so Run Reconciliation did nothing).
+            window._reviewFormId = null;
 
             function showOrderReview(orderId, formId) {
                 _reviewFormId = formId || null;

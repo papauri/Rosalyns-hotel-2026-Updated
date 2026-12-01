@@ -2514,6 +2514,8 @@ $currency = htmlspecialchars(getSetting('currency_symbol'));
         // Joined-room pairings (for editing a joined room from the list) and the physical rooms
         // behind each joined room (so each can still be edited on its own from the details modal).
         const _irCombos = <?php echo json_encode((object)$roomCombinationsById, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>;
+        // The row menu's onclick reads _irCombos globally; after in-place navigation this script runs in its own scope.
+        window._irCombos = _irCombos;
         const _irMemberRooms = <?php
             $memberRoomsJs = [];
             foreach ($individualRooms as $mrRow) {
