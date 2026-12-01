@@ -286,7 +286,8 @@ try {
     $s2 = import_job_review_summary($pdo, $j2);
     $typo = null;
     foreach ($s2['questions'] as $q) { if ($q['type'] === 'possible-typo' && ($q['suggestion']['name'] ?? '') === $n('Heineken')) { $typo = $q; } }
-    $ck('matcher: a typo against an existing ingredient is only a suggestion (default: keep as new)', $typo !== null && !$typo['blocking'] && $typo['answer'] === null && in_array('use:' . $n('Heineken'), array_column($typo['options'], 'key'), true));
+    // blocking since 2026-12-01 (PATCH): never applied by itself, but it must be answered (unanswered it created a duplicate item)
+    $ck('matcher: a typo against an existing ingredient is a blocking question with nothing pre-picked (never applied by itself)', $typo !== null && $typo['blocking'] && $typo['default'] === null && $typo['answer'] === null && in_array('use:' . $n('Heineken'), array_column($typo['options'], 'key'), true) && empty($s2['can_confirm']));
     $ra = import_job_answer($pdo, $j2, $typo['id'], 'use:' . $n('Heineken'), $admin);
     $bad = import_job_set_update_fields($pdo, $j2, rh_ssi_key($n('Tickme')), ['unit'], $admin);
     $ok = import_job_set_update_fields($pdo, $j2, rh_ssi_key($n('Tickme')), ['cost'], $admin);
@@ -316,6 +317,69 @@ try {
     $auto = false;
     foreach ($s3['questions'] as $q) { if ($q['type'] === 'possible-typo' && $q['auto_filled'] && $q['answer'] === 'use:' . $n('Heineken')) { $auto = true; } }
     $ck('training: next time the learned correction is pre-filled and visible (not silent)', $auto);
+    $ck('training: a learned correction counts as an answer (the blocking did-you-mean does not hold the import up)', !empty($s3['can_confirm']) || (function () use ($s3) {
+        foreach ($s3['questions'] as $q) { if ($q['type'] === 'possible-typo' && $q['answer'] === null) { return false; } }
+        return true;
+    })());
+
+    // ---- PATCH 2026-12-01: "did you mean the existing X?" blocks the import until answered (rehearsal: "Kuche-Kuche" beside "Kuchekuche") ----
+    $pdo->prepare("INSERT INTO stock_ingredients (name, category, unit, current_quantity, cost_per_unit, par_level, reorder_point) VALUES (?, 'Pantry', 'bottle', 0, 900, 5, 2)")->execute([$n('Kuchekuche')]);
+    $ingCount = $pdo->prepare('SELECT COUNT(*) FROM stock_ingredients WHERE name = ?');
+    $cntName = function (string $nm) use ($ingCount) { $ingCount->execute([$nm]); return (int)$ingCount->fetchColumn(); };
+    $u5 = $upload($put($csv([[$n('Heinekn'), '', '5', 'bottle', '650', '', ''], [$n('Kuche-Kuche'), '', '2', 'bottle', '900', '', '']]), 'typo-block.csv'), 'zzt-typoblock-' . $run . '.csv', $admin);
+    $j5 = (int)$u5['job_id'];
+    import_job_analyse($pdo, $j5);
+    $isEx5 = function (array $q) use ($n) { return $q['type'] === 'possible-typo' && in_array($q['suggestion']['name'] ?? '', [$n('Heineken'), $n('Kuchekuche')], true); };   // the summary carries no 'against' key
+    // answer every OTHER open question the safe way, leave the two did-you-mean questions open
+    for ($i = 0; $i < 40; $i++) {
+        $s5 = import_job_review_summary($pdo, $j5);
+        $open = null;
+        foreach ($s5['questions'] as $q) {
+            if ($q['blocking'] && $q['answer'] === null && $q['options'] && !$isEx5($q)) { $open = $q; break; }
+        }
+        if (!$open) { break; }
+        $keys = array_column($open['options'], 'key');
+        $pick = $keys[0];      // the same safe picks as $answerAll
+        foreach (['per-unit', 'two-batches', 'keep'] as $pref) { if (in_array($pref, $keys, true)) { $pick = $pref; } }
+        if ($open['type'] === 'no-unit') { $pick = in_array('unit:each', $keys, true) ? 'unit:each' : $keys[0]; }
+        if (in_array('skip', $keys, true) && ($open['bad'] || $open['type'] === 'bad-value')) { $pick = 'skip'; }
+        if (!import_job_answer($pdo, $j5, $open['id'], $pick, $admin)['ok']) { break; }
+    }
+    $s5 = import_job_review_summary($pdo, $j5);
+    $tq5 = array_values(array_filter($s5['questions'], $isEx5));
+    $sugs5 = array_map(function ($q) { return (string)($q['suggestion']['name'] ?? ''); }, $tq5);
+    sort($sugs5);
+    $ck('typo block: both names get a blocking "did you mean" against the existing items (Heineken, Kuchekuche), unanswered', count($tq5) === 2 && $sugs5 === [$n('Heineken'), $n('Kuchekuche')]
+        && !array_filter($tq5, function ($q) { return !$q['blocking'] || $q['answer'] !== null; }), json_encode(array_map(function ($q) { return [$q['suggestion']['name'] ?? '', $q['blocking'], $q['answer']]; }, $tq5)));
+    $ck('typo block: while they are unanswered the import cannot be confirmed, and the reason is given', empty($s5['can_confirm']) && !import_job_can_confirm($pdo, $j5) && trim((string)($s5['why_not'] ?? '')) !== '', (string)($s5['why_not'] ?? ''));
+    $c5 = import_test_commit($pdo, $j5, $admin);
+    $ck('typo block: a commit is refused and creates nothing (no "Heinekn", no second "Kuche-Kuche")', !$c5['ok'] && $cntName($n('Heinekn')) === 0 && $cntName($n('Kuche-Kuche')) === 0 && $cntName($n('Kuchekuche')) === 1
+        && import_job_get($pdo, $j5)['status'] !== 'committed', json_encode($c5['error'] ?? $c5));
+    // bulk "use the suggested match" answers both at once
+    $V5 = function (array $p) use ($pdo, $j5) { return import_job_review_view($pdo, $j5, $p, ['overview' => false, 'facets' => true]); };
+    $g5 = array_values(array_filter($V5(['status' => 'all'])['page']['bulk'] ?? [], function ($g) { return $g['type'] === 'possible-typo'; }))[0] ?? null;
+    $ck('typo block: the bulk answer "use the suggested match" is offered for both', $g5 && $g5['n'] === 2 && in_array('use-suggestion', array_column($g5['answers'], 'role'), true), json_encode($g5));
+    if ($g5) {
+        $b5 = import_job_bulk($pdo, $j5, ['status' => 'all', 'type' => 'did-you-mean'], 'possible-typo', $g5['sig'], 'use-suggestion', true, '', $admin);
+        $b5a = import_job_bulk($pdo, $j5, ['status' => 'all', 'type' => 'did-you-mean'], 'possible-typo', $g5['sig'], 'use-suggestion', false, (string)($b5['fingerprint'] ?? ''), $admin);
+        $s5b = $answerAll($j5, $admin);
+        $ans5 = [];
+        foreach ((array)($s5b['questions'] ?? []) as $q) { if ($isEx5($q)) { $ans5[] = $q['answer']; } }
+        sort($ans5);
+        $ck('typo block: bulk applied each question\'s own suggestion and the import can now be confirmed', $b5a['ok'] && $b5a['applied'] === 2 && $ans5 === ['use:' . $n('Heineken'), 'use:' . $n('Kuchekuche')]
+            && !empty($s5b['can_confirm']) && import_job_can_confirm($pdo, $j5), json_encode([$b5a, $ans5, $s5b['why_not'] ?? '']));
+    }
+    // then the person changes one answer: "Kuche-Kuche" IS a different item -> created as written; "Heinekn" stays on the existing Heineken
+    $kq5 = null;
+    foreach (import_job_review_summary($pdo, $j5)['questions'] as $q) { if ($q['type'] === 'possible-typo' && ($q['suggestion']['name'] ?? '') === $n('Kuchekuche')) { $kq5 = $q; } }
+    $rk5 = $kq5 ? import_job_answer($pdo, $j5, $kq5['id'], 'keep', $admin) : ['ok' => false];
+    $s5c = $answerAll($j5, $admin);
+    $hBefore = $pdo->query('SELECT cost_per_unit, current_quantity FROM stock_ingredients WHERE name = ' . $pdo->quote($n('Heineken')))->fetch(PDO::FETCH_ASSOC);
+    $c5b = import_test_commit($pdo, $j5, $admin);
+    $hAfter = $pdo->query('SELECT cost_per_unit, current_quantity FROM stock_ingredients WHERE name = ' . $pdo->quote($n('Heineken')))->fetch(PDO::FETCH_ASSOC);
+    $ck('typo block: "use the existing" commits onto the existing item (no "Heinekn" row, Heineken untouched); "a new item" creates "Kuche-Kuche" once', $rk5['ok'] && !empty($s5c['can_confirm']) && $c5b['ok']
+        && ($c5b['result']['created'] ?? -1) === 1 && $cntName($n('Heinekn')) === 0 && $cntName($n('Heineken')) === 1 && $cntName($n('Kuche-Kuche')) === 1 && $cntName($n('Kuchekuche')) === 1
+        && $hBefore == $hAfter, json_encode([$c5b['result'] ?? $c5b['error'] ?? $c5b, $hBefore, $hAfter]));
 
     // ---- cost change warning: ticked cost on an item that already has stock -------------------------------
     $pdo->prepare("INSERT INTO stock_ingredients (name, category, unit, current_quantity, cost_per_unit, par_level, reorder_point) VALUES (?, 'Pantry', 'bottle', 12, 500, 5, 2)")->execute([$n('Stocky')]);
@@ -833,6 +897,10 @@ try {
     $upH = $upload($put($csv([[$n('Heal Lager'), '', '12 pcs', '', '100', '', ''], [$n('Heal Plain'), '', '5', 'pcs', '100', '', '']]), 'heal.csv'), 'zzt-heal-' . $run . '.csv', $admin);
     $jH2 = (int)$upH['job_id'];
     import_job_analyse($pdo, $jH2);
+    // since 2026-12-01 "did you mean the existing X?" must be answered: a name close to another test's item gets one here; they are new items
+    foreach (import_job_review_summary($pdo, $jH2)['questions'] as $q) {
+        if ($q['type'] === 'possible-typo' && $q['blocking'] && $q['answer'] === null) { import_job_answer($pdo, $jH2, $q['id'], 'keep', $admin); }
+    }
     $sH2 = import_job_review_summary($pdo, $jH2);
     $hl = import_job_list_view($pdo, $jH2, 'heals', []);
     $itH = null; foreach ($sH2['items'] as $it0) { if ($it0['typed_name'] === $n('Heal Lager')) { $itH = $it0; } }

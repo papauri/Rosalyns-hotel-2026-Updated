@@ -482,7 +482,7 @@ if (!function_exists('import_crosscheck')) {
         return rtrim(rtrim(number_format($v, 3, '.', ','), '0'), '.');
     }
 
-    /** Possible-typo suggestions (non-blocking). Names in $pools are compared pairwise or against known names. */
+    /** Possible-typo questions. Two similar names inside the upload: non-blocking. A name close to an EXISTING stock name: blocking (2026-12-01). */
     function import_cc_typos(array &$analyses, array $entries, array $opts, string $mode): void
     {
         $min = (float)($opts['typo_min_score'] ?? 0.85);
@@ -582,7 +582,9 @@ if (!function_exists('import_crosscheck')) {
                 }
             }
         }
-        // names that look like a slightly different spelling of an EXISTING name (suggestion only)
+        // names that look like a slightly different spelling of an EXISTING name: BLOCKING, no pre-picked answer (owner 2026-12-01, PATCH). Left
+        // unanswered it used to create a second item next to the real one ("Kuche-Kuche" beside "Kuchekuche", cost 0, stock split over both).
+        // The person picks "use the existing" or "a new/different item" (or skips the row); a learned correction is still filled in (resolve.php).
         if ($known && $mode === 'sheets') {
             $knownKeys = [];
             foreach ($known as $kn) {
@@ -602,7 +604,7 @@ if (!function_exists('import_crosscheck')) {
                 $best = $sug[0]['name'];
                 $q = import_q('possible-typo', '"' . $info['name'] . '" is not in the existing list, but "' . $best . '" is. Did you mean "' . $best . '"? In the sheet: '
                     . import_cc_rows_desc($info['rows']) . '. "Yes" puts ' . (count($info['rows']) > 1 ? 'these rows' : 'this row') . ' on the existing "' . $best . '" instead of creating a new item. If it is a different product, answer no.', [
-                    'sheet' => $info['rows'][0]['sheet'], 'row' => null, 'blocking' => false, 'default' => 'keep',
+                    'sheet' => $info['rows'][0]['sheet'], 'row' => null, 'blocking' => true, 'default' => null,
                     'cells' => [$info['rows'][0]['sheet'] . '!row ' . $info['rows'][0]['row']],
                     'options' => [
                         ['key' => 'keep', 'label' => 'No, "' . $info['name'] . '" is a new/different item'],

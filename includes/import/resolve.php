@@ -103,6 +103,11 @@ if (!function_exists('import_resolve')) {
         }
         $corr = (array)($ctx['corrections'] ?? []);
         foreach ($analysis['questions'] as &$q) {
+            if (($q['type'] ?? '') === 'possible-typo' && ($q['against'] ?? '') === 'existing') {
+                // blocking since 2026-12-01 (crosscheck.php): a job analysed before that keeps its stored analysis, so it is set here too
+                $q['blocking'] = true;
+                $q['default'] = null;
+            }
             $k = import_q_key($q);
             $q['qkey'] = $k;
             $q['answer'] = null;

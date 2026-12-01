@@ -368,7 +368,8 @@ $a3 = import_analyze_file($fixturePath, 'synthetic_stock.xlsx', $al, ['force_she
 $t($a3['sheets'][4]['triage']['action'] === 'import' && count($a3['sheets'][4]['rows']) === $expected['hidden_forced_items'] && $a3['totals']['items_read'] === 22, 'a person can overrule the hidden-sheet skip');
 $a4 = import_analyze_file($fixturePath, 'synthetic_stock.xlsx', $al, ['known_names' => ['Lakeview Larger', 'Palm Lager']]);
 $kq = array_values(array_filter($a4['questions'], function ($q) { return ($q['against'] ?? '') === 'existing'; }));
-$t(count($kq) === 1 && $kq[0]['blocking'] === false && strpos($kq[0]['text'], 'Did you mean "Lakeview Larger"') !== false && $a4['totals']['questions_blocking'] === 4, 'known (existing) names give a "did you mean" suggestion, non-blocking, nothing renamed');
+// blocking since 2026-12-01 (PATCH: left unanswered it created a duplicate of the existing item): one more blocking question than the 4 of the file
+$t(count($kq) === 1 && $kq[0]['blocking'] === true && $kq[0]['default'] === null && strpos($kq[0]['text'], 'Did you mean "Lakeview Larger"') !== false && $a4['totals']['questions_blocking'] === 5, 'known (existing) names give a BLOCKING "did you mean" question with nothing pre-picked, nothing renamed');
 $a5 = import_analyze_file($fixturePath, 'synthetic_stock.xlsx', $al, ['crosscheck' => false]);
 $t($a5['totals']['conflicts'] === 0 && $a5['totals']['questions_total'] === 2, 'crosscheck can be switched off (only in-sheet questions remain)');
 
@@ -470,9 +471,9 @@ if (!$realExp) {
         foreach ($ex['typo_pairs'] as $pair2) {
             $found = false;
             foreach ($ra['questions'] as $q) {
-                if (($q['against'] ?? '') === 'existing' && strpos($q['text'], '"' . $pair2[0] . '" is not in the existing list, but "' . $pair2[1] . '" is') !== false && !$q['blocking']) { $found = true; }
+                if (($q['against'] ?? '') === 'existing' && strpos($q['text'], '"' . $pair2[0] . '" is not in the existing list, but "' . $pair2[1] . '" is') !== false && $q['blocking']) { $found = true; }
             }
-            $t($found, $label . ' typo #' . $pair2[2] . ' is offered as a non-blocking "did you mean" against the existing names');
+            $t($found, $label . ' typo #' . $pair2[2] . ' is asked as a blocking "did you mean" against the existing names (2026-12-01)');
         }
         $inv = import_assert_no_invented_values($ra, import_xlsx_read($path));
         $t($inv === [], $label . ' INVARIANT: no invented values (' . count($inv) . ' violations)');
@@ -1314,6 +1315,27 @@ $fq5 = $fmRun([['Green Tie', '', '1', 'each', '700', '', ''], ['Kestrel Lagr', '
 $exQs = array_values(array_filter($fq5['questions'], function ($q) { return $q['type'] === 'possible-typo' && ($q['against'] ?? '') === 'existing'; }));
 $t(count($exQs) === 1 && strpos($exQs[0]['text'], '"Kestrel Lagr" is not in the existing list, but "Kestrel Lager" is. Did you mean "Kestrel Lager"? In the sheet: row 3: 2 bottle, 500 each.') !== false && strpos($exQs[0]['text'], 'instead of creating a new item') !== false,
     'existing list: Green Tie is not offered as Green Tea; Kestrel Lagr -> Kestrel Lager is, with its row, quantity and cost', json_encode(array_column($exQs, 'text')));
+// PATCH 2026-12-01: "did you mean the existing X?" is BLOCKING (unanswered it created a duplicate next to the real item: Kuche-Kuche / Kuchekuche)
+$ktRows = [['Kuche-Kuche', '', '3', 'each', '900', '', '']];
+$ktCtx = ['existing' => [$exT(9, 'Kuchekuche')]];
+$kt0 = $fmRun($ktRows, [], $ktCtx);
+$ktQ = $fmQ($kt0, 'possible-typo');
+$t($ktQ !== null && ($ktQ['against'] ?? '') === 'existing' && $ktQ['blocking'] === true && $ktQ['default'] === null && !$kt0['can_confirm'] && ($kt0['items'][0]['status'] ?? '') === 'needs-answer' && $kt0['counts']['needs-answer'] === 1,
+    'did-you-mean against stock: blocking, nothing pre-picked; unanswered the item needs an answer and the import cannot be confirmed', json_encode([$kt0['counts'], $kt0['can_confirm']]));
+$ktU = $fmRun($ktRows, [$ktQ['qkey'] => ['key' => 'use:Kuchekuche']], $ktCtx);
+$t($ktU['can_confirm'] && ($ktU['items'][0]['match']['id'] ?? 0) === 9 && $ktU['committable_items'] === 1, 'did-you-mean: "Yes, use the existing" puts the row on the existing item and the import can be confirmed');
+$ktK = $fmRun($ktRows, [$ktQ['qkey'] => ['key' => 'keep']], $ktCtx);
+$t($ktK['can_confirm'] && ($ktK['items'][0]['match'] ?? null) === null && ($ktK['items'][0]['name'] ?? '') === 'Kuche-Kuche', 'did-you-mean: "No, a new/different item" creates it as written and the import can be confirmed');
+// a job analysed before the patch keeps its stored analysis (blocking false, "keep" pre-picked): the resolver applies the rule to it as well
+$ktAn = import_analyze_file($fmCsv($ktRows), 'fix.csv', $al, ['known_names' => ['Kuchekuche']]);
+foreach ($ktAn['questions'] as &$ktq) { if ($ktq['type'] === 'possible-typo') { $ktq['blocking'] = false; $ktq['default'] = 'keep'; } }
+unset($ktq);
+$ktOld = import_resolve($ktAn, [], $ktCtx + ['unit_options' => ['bottle', 'each'], 'corrections' => []]);
+$t(!$ktOld['can_confirm'] && ($fmQ($ktOld, 'possible-typo')['blocking'] ?? null) === true && array_key_exists('default', $fmQ($ktOld, 'possible-typo') ?? []) && $fmQ($ktOld, 'possible-typo')['default'] === null, 'did-you-mean: a job stored before the change is also blocked until answered (not defaulted to a new item)');
+// the in-file pair question ("two similar names in this file") stays optional, as before
+$ktIn = $fmRun([['Zebra Lagerbeer', '', '2', 'bottle', '500', '', ''], ['Zebra Lagrbeer', '', '3', 'bottle', '500', '', '']]);
+$ktInQ = $fmQ($ktIn, 'possible-typo');
+$t($ktInQ !== null && empty($ktInQ['against']) && $ktInQ['blocking'] === false, 'did-you-mean inside one file (no stock item involved) stays optional');
 // case-price: the unit as written, the counted quantity, the line value and what each answer does (option keys unchanged)
 $cpRows = [['Peer A', '', '10', 'kgs', '1000', '', ''], ['Peer B', '', '10', 'kgs', '1100', '', ''], ['Peer C', '', '10', 'kgs', '900', '', ''], ['Peer D', '', '10', 'kgs', '1050', '', ''],
     ['Peer E', '', '10', 'kgs', '950', '', ''], ['Bulk Meal', '', '12', 'kgs', '20000', '', '']];

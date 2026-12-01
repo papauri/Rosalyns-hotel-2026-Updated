@@ -178,8 +178,9 @@ $countByName = function (string $name) use ($pdo) {
 
 try {
     /* ==== I1: two commits that share a NEW item, at the same time -> the item is created once ======================== */
-    $jA = $upload($csv([[$n('Shared'), '', '5', 'each', '100', '', ''], [$n('Only A'), '', '1', 'each', '10', '', '']]), 'i1a');
-    $jB = $upload($csv([[$n('Shared'), '', '5', 'each', '100', '', ''], [$n('Only B'), '', '2', 'each', '20', '', '']]), 'i1b');
+    // the two "other" items have clearly different names: since 2026-12-01 a name one letter from an item created meanwhile is a blocking did-you-mean at commit
+    $jA = $upload($csv([[$n('Shared'), '', '5', 'each', '100', '', ''], [$n('Mango Juice'), '', '1', 'each', '10', '', '']]), 'i1a');
+    $jB = $upload($csv([[$n('Shared'), '', '5', 'each', '100', '', ''], [$n('Tissue Rolls'), '', '2', 'each', '20', '', '']]), 'i1b');
     $readyA = $jA['ok'] && !empty($jA['summary']['can_confirm']);
     $readyB = $jB['ok'] && !empty($jB['summary']['can_confirm']);
     ok('I1 setup: both jobs analysed and ready (Shared is new in both)', $readyA && $readyB, json_encode([$jA['error'] ?? '', $jB['error'] ?? '']));
@@ -211,7 +212,7 @@ try {
         echo "  (I1: $waiting children were waiting on a lock at release)\n";
         ok('I1: two imports committed at the same time create the shared new item ONCE', $countByName($n('Shared')) === 1, 'rows: ' . $countByName($n('Shared')) . ' ' . json_encode([$res['a']['error'] ?? '', $res['b']['error'] ?? '']));
         ok('I1: both imports finish (the second waits for the first, then sees the item as existing)', !empty($res['a']['ok']) && !empty($res['b']['ok']), json_encode([$res['a']['error'] ?? '', $res['b']['error'] ?? '']));
-        ok('I1: each import made its own other item', $countByName($n('Only A')) === 1 && $countByName($n('Only B')) === 1);
+        ok('I1: each import made its own other item', $countByName($n('Mango Juice')) === 1 && $countByName($n('Tissue Rolls')) === 1);
     }
 
     /* ==== I2: a "create" row whose name exists by the time it is written -> refused, everything rolled back ============ */
