@@ -381,6 +381,37 @@ try {
         && ($c5b['result']['created'] ?? -1) === 1 && $cntName($n('Heinekn')) === 0 && $cntName($n('Heineken')) === 1 && $cntName($n('Kuche-Kuche')) === 1 && $cntName($n('Kuchekuche')) === 1
         && $hBefore == $hAfter, json_encode([$c5b['result'] ?? $c5b['error'] ?? $c5b, $hBefore, $hAfter]));
 
+    // ---- PATCH 2026-12-01: a near-name item added AFTER the review -> the commit is refused, the file is read again, the question shows ----
+    $u6 = $upload($put($csv([[$n('Amarulla'), '', '3', 'bottle', '800', '', '']]), 'late-typo.csv'), 'zzt-latetypo-' . $run . '.csv', $admin);
+    $j6 = (int)$u6['job_id'];
+    import_job_analyse($pdo, $j6);
+    $s6 = $answerAll($j6, $admin);
+    $late6 = function (array $s) use ($n) { foreach ((array)($s['questions'] ?? []) as $q) { if ($q['type'] === 'possible-typo' && ($q['suggestion']['name'] ?? '') === $n('Amarula')) { return $q; } } return null; };
+    $ck('late typo: before the near-name item exists the import is ready and asks nothing about it', !empty($s6['can_confirm']) && $late6($s6) === null, (string)($s6['why_not'] ?? ''));
+    $pdo->prepare("INSERT INTO stock_ingredients (name, category, unit, current_quantity, cost_per_unit, par_level, reorder_point) VALUES (?, 'Pantry', 'bottle', 0, 800, 5, 2)")->execute([$n('Amarula')]);
+    $c6 = import_test_commit($pdo, $j6, $admin);
+    $aj6 = $pdo->query('SELECT analysis_json IS NULL AS gone, status FROM import_jobs WHERE id = ' . $j6)->fetch(PDO::FETCH_ASSOC);
+    $ck('late typo: the commit is refused with a plain "stock changed, new questions" message, creates nothing, and drops the stored reading', !$c6['ok'] && !empty($c6['reread'])
+        && strpos((string)$c6['error'], 'new questions') !== false && $cntName($n('Amarulla')) === 0 && $cntName($n('Amarula')) === 1 && (int)$aj6['gone'] === 1 && $aj6['status'] !== 'committed',
+        json_encode([$c6, $aj6]));
+    import_job_analyse($pdo, $j6);         // what the screen's refresh ("summary") does when the stored reading is gone
+    $s6b = import_job_review_summary($pdo, $j6);
+    $q6 = $late6($s6b);
+    $ck('late typo: read again, the new "did you mean" shows, blocking and unanswered; earlier answers are kept', $q6 !== null && $q6['blocking'] && $q6['answer'] === null && empty($s6b['can_confirm'])
+        && import_job_get($pdo, $j6)['answers_json'] !== null, json_encode([$q6, $s6b['why_not'] ?? '']));
+    $ra6 = $q6 ? import_job_answer($pdo, $j6, $q6['id'], 'use:' . $n('Amarula'), $admin) : ['ok' => false];
+    $s6c = $answerAll($j6, $admin);
+    $c6b = import_test_commit($pdo, $j6, $admin);
+    $ck('late typo: answered "use the existing", the import goes onto the existing item (no "Amarulla" created)', $ra6['ok'] && !empty($s6c['can_confirm']) && $c6b['ok']
+        && $cntName($n('Amarulla')) === 0 && $cntName($n('Amarula')) === 1, json_encode($c6b['error'] ?? $c6b['result'] ?? $c6b));
+    // a commit refused for an ordinary open question (one the screen already shows) keeps the stored reading
+    $u7 = $upload($put($csv([[$n('Tickmee'), '', '1', 'bottle', '700', '', '']]), 'open-q.csv'), 'zzt-openq-' . $run . '.csv', $admin);
+    $j7 = (int)$u7['job_id'];
+    import_job_analyse($pdo, $j7);
+    $c7 = import_test_commit($pdo, $j7, $admin);
+    $ck('late typo: a commit refused for a question the screen already shows keeps the stored reading (no re-read)', !$c7['ok'] && empty($c7['reread'])
+        && (int)$pdo->query('SELECT analysis_json IS NULL FROM import_jobs WHERE id = ' . $j7)->fetchColumn() === 0, json_encode($c7));
+
     // ---- cost change warning: ticked cost on an item that already has stock -------------------------------
     $pdo->prepare("INSERT INTO stock_ingredients (name, category, unit, current_quantity, cost_per_unit, par_level, reorder_point) VALUES (?, 'Pantry', 'bottle', 12, 500, 5, 2)")->execute([$n('Stocky')]);
     $pdo->prepare("INSERT INTO stock_ingredients (name, category, unit, current_quantity, cost_per_unit, par_level, reorder_point) VALUES (?, 'Pantry', 'bottle', 0, 500, 5, 2)")->execute([$n('Emptyy')]);

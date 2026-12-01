@@ -229,6 +229,18 @@ if (!function_exists('import_commit_stock')) {
             $v = import_job_revalidate($pdo, $job);
             if (!$v['ok']) {
                 $pdo->rollBack();
+                // The file read again raises a question the stored reading (what the review screen shows) does not have: the stock
+                // changed after the review, e.g. an item with a near name was added (a blocking "did you mean" since 2026-12-01).
+                // Drop the stored reading so the screen's refresh reads the file again (answers are kept, keyed by question) and the
+                // new question appears; without this the person was told to answer a question no screen showed (PATCH 2026-12-01).
+                if (isset($v['res']) && empty($v['res']['can_confirm']) && import_job_can_confirm($pdo, $jobId)) {
+                    $drop = $pdo->prepare("UPDATE import_jobs SET analysis_json = NULL WHERE id = ? AND status IN ('analysed', 'reviewing')");     // only where the screen can read it again
+                    $drop->execute([$jobId]);
+                }
+                if (isset($drop) && $drop->rowCount() === 1) {
+                    return import_commit_fail('Nothing was imported. The stock changed after this file was reviewed (for example an item with a similar name was added), '
+                        . 'so there are new questions. The file is being read again: answer the new questions, then press Import again.', ['violations' => [], 'reread' => true]);
+                }
                 return import_commit_fail($v['error'], ['violations' => $v['violations'] ?? []]);
             }
             $plan = import_build_stock_plan($v['res'], $v['ctx']);
