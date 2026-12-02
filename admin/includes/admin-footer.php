@@ -15,6 +15,9 @@
         <p class="rh-admin-footer__system" style="margin: 4px 0 0; opacity: 0.75; font-size: 12px;">
             System by <a href="<?php echo htmlspecialchars($_rh_sys['website'], ENT_QUOTES, 'UTF-8'); ?>" target="_blank" rel="noopener" style="color: inherit; text-decoration: underline;"><?php echo htmlspecialchars($_rh_sys['name']); ?></a>
             &middot; Version <?php echo htmlspecialchars($_rh_sys['version']); ?>
+            <?php if (function_exists('rh_lx_can_report') && rh_lx_can_report((string)($_SESSION['admin_role'] ?? ''))): /* owner 2026-12-03: includes/licence-extras.php */ ?>
+                &middot; <a href="report-problem.php" style="color: inherit; text-decoration: underline;">Report a problem</a>
+            <?php endif; ?>
         </p>
     </div>
 </footer>

@@ -53,6 +53,7 @@ require_once __DIR__ . '/licence-verify.php';
 require_once __DIR__ . '/licence-public-key.php';
 require_once __DIR__ . '/secret-salt.php';
 require_once __DIR__ . '/licence-maintenance.php'; // maintenance windows from the panel (2026-11-23)
+require_once __DIR__ . '/licence-extras.php'; // Report a problem, licence terms, What's new and banners (2026-12-03)
 
 if (!function_exists('rh_licence_env')) {
 
@@ -236,7 +237,8 @@ if (!function_exists('rh_licence_env')) {
     function rh_licence_store_write(PDO $pdo, string $name, string $value, string $prefix = 'licence_'): bool
     {
         if (!in_array($name, ['token', 'last_issued_at', 'last_check_at', 'last_error', 'backup_requested_at', 'backup_seen_at', 'maintenance'], true)
-            && !in_array($name, ['deploy_requested', 'deploy_seen_id', 'deploy_seen_at', 'deploy_done_id', 'deploy_ok', 'deploy_msg'], true)) {
+            && !in_array($name, ['deploy_requested', 'deploy_seen_id', 'deploy_seen_at', 'deploy_done_id', 'deploy_ok', 'deploy_msg'], true)
+            && !in_array($name, ['terms_accepted_version', 'terms_accepted_by', 'terms_accepted_at'], true)) {
             return false;
         }
         $key = $prefix . $name;
@@ -625,6 +627,19 @@ if (!function_exists('rh_licence_env')) {
         // The maintenance window held here (0 = none), so the panel can show it arrived.
         $held = rh_maint_read($GLOBALS['pdo'] ?? null, true);
         $req['maintenance_seen'] = $held !== null ? $held['id'] : 0;
+        // Licence terms accepted here (includes/licence-extras.php): sent until the last verified answer shows that version
+        // accepted. Small and before deploy, so the 4096-byte fit below still only trims deploy.
+        try {
+            $pdoTerms = $GLOBALS['pdo'] ?? null;
+            if ($pdoTerms instanceof PDO) {
+                $tl = rh_lx_terms_local($pdoTerms);
+                $prev = rh_licence_status();
+                $ta = rh_lx_terms_to_send(rh_lx_terms(is_array($prev['payload'] ?? null) ? $prev['payload'] : null), $tl['version'], $tl['by'], $tl['at']);
+                if ($ta !== null) {
+                    $req['terms_accepted'] = $ta;
+                }
+            }
+        } catch (Throwable $e) { /* it goes with the next check-in */ }
         // Update from Remote (scripts/deploy-check.php): the request picked up / finished here, its result and the commit
         // checked out now (read from .git, no command run).
         try {

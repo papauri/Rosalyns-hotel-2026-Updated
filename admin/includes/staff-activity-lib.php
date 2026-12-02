@@ -461,7 +461,7 @@ if (!function_exists('rh_sa_parse_filters')) {
             'user_invited' => 'Invited a staff member', 'user_created' => 'Added a staff member', 'user_deleted' => 'Removed a staff member',
             'user_updated' => 'Updated a staff member', 'password_reset' => 'Reset a password', 'role_change' => 'Changed a staff role',
             'error_log_cleared' => 'Cleared an error log', 'backup_run' => 'Ran a backup', 'backup_deleted' => 'Deleted a backup',
-            'licence_check' => 'Checked the licence', 'pos_refund' => 'Refunded a till order', 'pos_add_to_tab' => 'Added to a bar tab',
+            'licence_check' => 'Checked the licence', 'licence_terms' => 'Accepted the licence terms', 'problem_report' => 'Reported a problem to the supplier', 'pos_refund' => 'Refunded a till order', 'pos_add_to_tab' => 'Added to a bar tab',
             'pos_discount' => 'Gave a till discount', 'pos_barcode_assigned' => 'Assigned a barcode to a product',
             'refund_created' => 'Created a refund', 'stock_count_deleted' => 'Deleted a stock count', 'stock_count_rejected' => 'Rejected a stock count',
             'supplier_deleted' => 'Deleted a supplier', 'barcode_registered' => 'Registered a barcode', 'barcode_receive_batch' => 'Received stock by barcode',

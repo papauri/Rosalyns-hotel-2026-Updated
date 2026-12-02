@@ -348,6 +348,26 @@ if ($_admin_back_target !== null) {
          before anything visible so the page never paints at the wrong size. */ ?>
 <?php require_once __DIR__ . '/page-zoom.php'; if ($_rh_embed) { require_once __DIR__ . '/../../includes/admin-session.php'; rh_admin_client_script(); } else { rh_page_zoom_bootstrap(); } ?>
 <link rel="stylesheet" href="css/page-zoom.css?v=<?php echo @filemtime(__DIR__ . '/../css/page-zoom.css'); ?>">
+<?php /* Report a problem (owner 2026-12-03): the last 10 script errors of this browser tab, kept in sessionStorage
+         (rh_err_buf) and attached to a report by admin/report-problem.php. Never sent anywhere by itself. */ ?>
+<script>
+(function () {
+    if (window.__rhErrBuf) return; window.__rhErrBuf = true;
+    function keep(text) {
+        try {
+            var b = JSON.parse(sessionStorage.getItem('rh_err_buf') || '[]'); if (!Array.isArray(b)) b = [];
+            b.push(new Date().toTimeString().slice(0, 8) + ' ' + location.pathname.split('/').pop() + ': ' + String(text).slice(0, 260));
+            sessionStorage.setItem('rh_err_buf', JSON.stringify(b.slice(-10)));
+        } catch (e) { /* storage full or blocked */ }
+    }
+    window.addEventListener('error', function (e) {
+        if (e && e.message) keep(e.message + (e.filename ? ' (' + String(e.filename).split('/').pop() + ':' + (e.lineno || 0) + ')' : ''));
+    });
+    window.addEventListener('unhandledrejection', function (e) {
+        var r = e && e.reason; keep('Unhandled: ' + (r && r.message ? r.message : String(r)));
+    });
+})();
+</script>
 <?php /* One size for every summary card and data table — loaded after page CSS so it wins. */ ?>
 <link rel="stylesheet" href="css/admin-kpi.css?v=<?php echo @filemtime(__DIR__ . '/../css/admin-kpi.css'); ?>">
 <link rel="stylesheet" href="css/admin-uniform.css?v=<?php echo @filemtime(__DIR__ . '/../css/admin-uniform.css'); ?>">
@@ -491,6 +511,9 @@ if ($_admin_back_target !== null) {
                 <?php echo htmlspecialchars($_rh_role_shown); ?>
             </div>
             <a href="change-password.php"><i class="fas fa-key" aria-hidden="true"></i><span>Change password</span></a>
+            <?php if (function_exists('rh_lx_can_report') && rh_lx_can_report((string)($user['role'] ?? ''))): ?>
+                <a href="report-problem.php"><i class="fas fa-flag" aria-hidden="true"></i><span>Report a problem</span></a>
+            <?php endif; ?>
             <a href="logout.php"><i class="fas fa-sign-out-alt" aria-hidden="true"></i><span>Logout</span></a>
         </div>
     </div>
@@ -521,6 +544,7 @@ if ($_admin_back_target !== null) {
 <div id="rh-admin-page">
     <?php require __DIR__ . '/access-notice.php'; /* friendly card after a "no access" redirect */ ?>
     <?php if (function_exists('rh_licence_render_banner')) { rh_licence_render_banner(); /* overdue-payment notice; prints nothing unless this build is licensed and overdue */ } ?>
+    <?php if (!$_rh_embed && function_exists('rh_lx_render_admin_extras')) { rh_lx_render_admin_extras((string)($user['role'] ?? ''), (string)($csrf_token ?? '')); /* panel banners, What's new, terms prompt (administrators); includes/licence-extras.php */ } ?>
     <?php if (function_exists('rh_view_only_render')) { rh_view_only_render(); /* view-only banner + greyed-out change buttons; prints nothing unless this person is view only */ } ?>
     <?php if (!$_rh_embed && $_admin_back_target !== null && $_admin_back_label !== ''): ?>
         <div class="content admin-back-row">

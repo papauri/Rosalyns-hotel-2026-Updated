@@ -35,7 +35,7 @@ if (!function_exists('rh_view_only_guard')) {
     function rh_view_only_rules(): array
     {
         return [
-            'admin' => ['any' => ['change-password.php', 'licence.php'], 'actions' => []],
+            'admin' => ['any' => ['change-password.php', 'licence.php', 'report-problem.php'], 'actions' => []], // report: no hotel data written (2026-12-03)
             'admin_api' => [
                 'any' => ['presence.php', 'nav-favorites.php', 'nav-sidebar-state.php', 'global-search.php', 'search-bookings.php',
                     'guest-lookup.php', 'check-unique.php', 'user-check-unique.php', 'system-health.php',

@@ -85,7 +85,8 @@ if (!function_exists('rh_licence_guard_request')) {
     {
         return [
             'admin' => [
-                'any' => ['change-password.php', 'licence.php', 'payment-add.php', 'ajax-receipt.php', 'document-download.php'],
+                // report-problem.php (2026-12-03): sends a problem report to the supplier, writes no hotel data
+                'any' => ['change-password.php', 'licence.php', 'payment-add.php', 'ajax-receipt.php', 'document-download.php', 'report-problem.php'],
                 'actions' => [
                     'bookings.php' => [
                         ['action' => ['checkout', 'checkout_settle', 'consolidation_record', 'update_payment']],
@@ -238,7 +239,7 @@ if (!function_exists('rh_licence_guard_request')) {
         $method = strtoupper($method);
         $isRead = in_array($method, ['GET', 'HEAD', 'OPTIONS'], true);
         if ($area === 'admin') {
-            if (in_array($script, ['licence.php', 'document-download.php'], true)) {
+            if (in_array($script, ['licence.php', 'document-download.php', 'report-problem.php'], true)) {
                 return true;
             }
             if ($script === 'backup-management.php') {

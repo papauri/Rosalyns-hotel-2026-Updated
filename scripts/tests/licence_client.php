@@ -248,8 +248,9 @@ if ($up) {
     // staff_done_id / staff_error: the staff step's own check-in fields (includes/licence-staff.php, tested in licence_staff.php).
     // maintenance_seen (2026-11-23): the id of the panel's maintenance window this site holds (includes/licence-maintenance.php).
     // deploy (2026-11-23): Update from Remote {seen_id, done_id, ok, msg, sha} (scripts/deploy-check.php, tested in licence_deploy.php).
+    // terms_accepted (2026-12-03): {version, by, at} until the panel answers accepted (includes/licence-extras.php, tested in licence_extras.php).
     $dp = $req['deploy'] ?? null;
-    check(array_diff(array_keys((array)$req), ['tenant', 'domain', 'key', 'version', 'backup', 'staff_done_id', 'staff_error', 'maintenance_seen', 'deploy']) === []
+    check(array_diff(array_keys((array)$req), ['tenant', 'domain', 'key', 'version', 'backup', 'staff_done_id', 'staff_error', 'maintenance_seen', 'deploy', 'terms_accepted']) === []
         && ($dp === null || (is_array($dp) && array_diff(array_keys($dp), ['seen_id', 'done_id', 'ok', 'msg', 'sha']) === []
             && is_int($dp['seen_id'] ?? null) && is_int($dp['done_id'] ?? null) && (!array_key_exists('ok', $dp) || is_bool($dp['ok']))
             && (!array_key_exists('msg', $dp) || (is_string($dp['msg']) && strlen($dp['msg']) <= 500))
