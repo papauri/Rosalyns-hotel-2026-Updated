@@ -2073,7 +2073,9 @@ $stockNounLow = $stockIsFood ? 'ingredient' : 'stock item';
         }
 
         // "Also open right now" warning (js/edit-presence.js): follows the item open in the edit modal, 0 = none.
+        // While the grid shows, the followed box is the grid's own (js/stock-items-grid.js): leave it alone.
         function ingPresence(n) {
+            if (document.querySelector('.stock-ingredients-page[data-si-grid]')) return;
             try { if (window.RHEditPresence) window.RHEditPresence.setId(n); } catch (e) { /* warning only */ }
         }
 

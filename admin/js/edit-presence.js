@@ -5,7 +5,9 @@
  *       <strong class="cb-presence__title">Also open right now</strong>
  *       <ul class="cb-presence__list"></ul>
  *   </div>
- * Keys: edit-booking, stock-count, data-import, stock-ingredients. data-id="0" = nothing open yet (box stays hidden).
+ * Keys: edit-booking, stock-count, data-import, stock-ingredients, menu-food, menu-drink, stock-items-grid, stock-reorder,
+ * stock-budget. data-id="0" = nothing open yet (box stays hidden). Only the FIRST [data-edit-presence] box is followed: a
+ * page with two (a grid's toolbar box and a form's box) keeps only one marked at a time and calls refresh() on a switch.
  *
  * Polls every 30 s while the tab is visible; after 3 minutes without input it asks with idle=1 (reads the
  * list but stops saying "I am here", so an abandoned tab ages out on the server). Names are written with

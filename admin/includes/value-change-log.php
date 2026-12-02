@@ -105,12 +105,38 @@ if (!function_exists('rh_value_log_details')) {
     }
 
     /**
+     * One compared value as written to the log. $show (optional, from the change):
+     *   'decimals' => 0..10  a 'number' is padded to that many decimals, the same dp for old and new ("0.013" at 4 ->
+     *                        "0.0130"); a value with more decimals keeps them all (never rounded away).
+     *   'unit'     => 'L'    added after a number ("0.25 L"); never after blank or a word ("removed", "none").
+     */
+    function rh_value_log_show(string $v, string $kind, array $show): string
+    {
+        if ($kind !== 'number' || rh_value_log_number_string($v) === null) {
+            return $v;
+        }
+        $d = $show['decimals'] ?? null;
+        if (is_int($d) && $d >= 0 && $d <= 10) {
+            [$int, $dec] = array_pad(explode('.', $v, 2), 2, '');
+            if (strlen($dec) < $d) {
+                $dec = str_pad($dec, $d, '0');
+            }
+            $v = $int . ($dec !== '' ? '.' . $dec : '');
+        }
+        $unit = is_string($show['unit'] ?? null) ? trim(str_replace([';', '='], ' ', $show['unit'])) : '';
+        if ($unit !== '') {
+            $v .= ' ' . rh_settings_log_clip($unit, 20);
+        }
+        return $v;
+    }
+
+    /**
      * The details text for one change, or null when nothing should be recorded: no real change (trimmed text equal;
      * money / numbers equal as numbers, "8500" = "8500.00"), a bad page name, an unknown kind or a negative id.
      * In item, field and old the next separator ("; field=", "; kind=", "; new=") becomes ", field=" and so on, so the
      * read-back split is exact; any other ';' and '=' are kept as they are.
      */
-    function rh_value_log_details(string $page, string $item, int $itemId, string $field, $old, $new, string $kind): ?string
+    function rh_value_log_details(string $page, string $item, int $itemId, string $field, $old, $new, string $kind, array $show = []): ?string
     {
         if (!rh_value_log_valid_page($page) || !isset(rh_value_log_kinds()[$kind]) || $itemId < 0) {
             return null;
@@ -120,6 +146,8 @@ if (!function_exists('rh_value_log_details')) {
         if ($o === $n) {
             return null; // compared in full, before clipping
         }
+        $o = rh_value_log_show($o, $kind, $show);
+        $n = rh_value_log_show($n, $kind, $show);
         $item = rh_settings_log_clip($item, 120);
         if ($item === '') {
             $item = 'Item #' . $itemId;
@@ -168,7 +196,8 @@ if (!function_exists('rh_value_log_details')) {
     /* ── database (caller's $pdo, never throws, never opens a transaction) ── */
 
     /**
-     * Record value changes. Each change: ['page', 'item', 'id', 'field', 'old', 'new', 'kind'].
+     * Record value changes. Each change: ['page', 'item', 'id', 'field', 'old', 'new', 'kind'], optional 'decimals'
+     * (int: a number is shown at that dp, old and new alike) and 'unit' (shown after a number), see rh_value_log_show().
      * $who: id, username, ip (else the session's admin_user_id / admin_username and REMOTE_ADDR).
      * $sink: tests only, receives each row [user_id, username, action, details, ip, created_at] instead of the database.
      * Returns ['written' => n, 'same' => n (no real change), 'failed' => n (bad change, no database, a write error)].
@@ -198,7 +227,8 @@ if (!function_exists('rh_value_log_details')) {
                         throw new InvalidArgumentException('bad page, kind or id (page "' . substr($page, 0, 80) . '", kind "' . substr($kind, 0, 20) . '")');
                     }
                     $details = rh_value_log_details($page, is_scalar($c['item'] ?? null) ? (string)$c['item'] : '', (int)$id,
-                        is_scalar($c['field'] ?? null) ? (string)$c['field'] : '', $c['old'] ?? null, $c['new'] ?? null, $kind);
+                        is_scalar($c['field'] ?? null) ? (string)$c['field'] : '', $c['old'] ?? null, $c['new'] ?? null, $kind,
+                        ['decimals' => $c['decimals'] ?? null, 'unit' => $c['unit'] ?? null]);
                     if ($details === null) {
                         $counts['same']++;
                         continue;

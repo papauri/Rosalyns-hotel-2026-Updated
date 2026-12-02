@@ -58,8 +58,11 @@ $vLog = "SELECT details FROM admin_activity_log WHERE action = 'value_change' AN
 $logShape = static function ($rows): array {
     return array_map(static fn($r) => (string)preg_replace('/; id=\d+;/', ';', (string)$r['details']), (array)$rows);
 };
-$logLine = static fn(int $n, string $t, string $o, string $nw): string
-    => "page=stock-recipes.php; item={$tag}Dish$n; field=Amount of $tag$t; kind=number; old=$o; new=$nw";
+// Amounts carry the ingredient's stock unit (A, B kg; C l); "none" / "removed" never do.
+$logLine = static function (int $n, string $t, string $o, string $nw, string $line = '') use ($tag): string {
+    $u = static fn(string $v): string => is_numeric($v) ? $v . ' ' . ($t === 'C' ? 'l' : 'kg') : $v;
+    return "page=stock-recipes.php; item={$tag}Dish$n; field=Amount of $tag$t$line; kind=number; old={$u($o)}; new={$u($nw)}";
+};
 $grid = function (array $rows, array $extraPost = []) use ($harnessRun, $run, $vLines, $shape, $vLog, $logShape): array {
     $r = $harnessRun(['scenario' => 'grid', 'run' => $run, 'rows' => json_encode($rows)] + $extraPost, ['verify' => [$vLines, $vLog], 'session_keys' => ['stock_msg', 'stock_err']]);
     return [$r, (array)($r['json'] ?? []), $shape($r['verify'][0] ?? []), $logShape($r['verify'][1] ?? [])];
@@ -165,8 +168,34 @@ check(($f['1C'] ?? null) === [0.2, 100.0, 1] && !isset($f['1B']) && $l === [$log
     'Line added and removed: B logged 0.1 -> removed, C logged none -> 0.2, A unchanged not logged', json_encode([$f, $l]));
 require_once __DIR__ . '/../../admin/includes/value-change-log.php';
 $sent = array_map(static fn($d) => rh_value_log_sentence(str_replace('; item=', '; id=1; item=', $d)), $l);
-check($sent === ["Changed {$tag}Dish1 Amount of {$tag}B from 0.1 to removed", "Changed {$tag}Dish1 Amount of {$tag}C from none to 0.2"],
-    'Staff activity reads them plainly ("from 0.1 to removed", "from none to 0.2")', json_encode($sent));
+check($sent === ["Changed {$tag}Dish1 Amount of {$tag}B from 0.1 kg to removed", "Changed {$tag}Dish1 Amount of {$tag}C from none to 0.2 l"],
+    'Staff activity reads them plainly, with the unit ("from 0.1 kg to removed", "from none to 0.2 l")', json_encode($sent));
+$sent = array_map(static fn($d) => rh_value_log_sentence(str_replace('; item=', '; id=1; item=', $d)), [$logLine(1, 'A', '0.25', '0.3')]);
+check($sent === ["Changed {$tag}Dish1 Amount of {$tag}A from 0.25 kg to 0.3 kg"], 'A changed amount reads "from 0.25 kg to 0.3 kg"', json_encode($sent));
+
+// 4b-2. Recipe deleted: every removed amount is logged; the lines go with it
+$del = function (int $n, array $extraPost = []) use ($harnessRun, $run, $vLines, $shape, $vLog, $logShape): array {
+    $r = $harnessRun(['scenario' => 'delete', 'run' => $run, 'dish' => (string)$n] + $extraPost, ['verify' => [$vLines, $vLog], 'session_keys' => ['stock_msg', 'stock_err']]);
+    return [$r, $shape($r['verify'][0] ?? []), $logShape($r['verify'][1] ?? [])];
+};
+[$r, $f, $l] = $del(1);
+$safe($r, 'Recipe deleted');
+check(!isset($f['1A']) && !isset($f['1B']) && isset($f['2A']) && ($r['session']['stock_msg'] ?? '') === 'Recipe deleted.'
+    && $l === [$logLine(1, 'A', '0.25', 'removed'), $logLine(1, 'B', '0.1', 'removed')], 'Delete recipe: lines gone, each amount logged "x kg -> removed"', json_encode([$f, $l, $r['session'] ?? null]));
+[$r, $f, $l] = $del(1, ['logfail' => '1']);
+$safe($r, 'Recipe delete, log fails');
+check($f === $start && $l === [] && strpos((string)($r['session']['stock_err'] ?? ''), 'change log could not be written') !== false && empty($r['session']['stock_msg']),
+    'Delete recipe, log fails: error shown, nothing deleted', json_encode([$f, $r['session'] ?? null]));
+
+// 4b-3. An old recipe with the same ingredient twice (A 0.25 and A 0.15): both lines are logged
+[$r, $f, $l] = $form(1, ['ingredient_id' => ['@A', '@B'], 'quantity_per_portion' => ['0.3', '0.1'], 'yield_percent' => ['100', '80']], ['dup' => '1']);
+$safe($r, 'Same ingredient twice');
+check(($f['1A'] ?? null) === [0.3, 100.0, 1] && $l === [$logLine(1, 'A', '0.25', '0.3', ' (line 1)'), $logLine(1, 'A', '0.15', 'removed', ' (line 2)')],
+    'Same ingredient twice: line 1 0.25 kg -> 0.3 kg and line 2 0.15 kg -> removed, both logged', json_encode([$f, $l]));
+[$r, $f, $l] = $del(1, ['dup' => '1']);
+$safe($r, 'Same ingredient twice, deleted');
+check($l === [$logLine(1, 'A', '0.25', 'removed', ' (line 1)'), $logLine(1, 'A', '0.15', 'removed', ' (line 2)'), $logLine(1, 'B', '0.1', 'removed')],
+    'Same ingredient twice, recipe deleted: all three lines logged', json_encode($l));
 [$r, $f, $l] = $form(2, ['ingredient_id' => [], 'quantity_per_portion' => [], 'yield_percent' => []]);
 $safe($r, 'Recipe removed');
 check(!isset($f['2A']) && !isset($f['2C']) && $l === [$logLine(2, 'A', '0.05', 'removed'), $logLine(2, 'C', '0.5', 'removed')]
@@ -225,7 +254,7 @@ check(($j['ok'] ?? null) === false && strpos(implode(' ', (array)($j['errors'] ?
 $src = (string)file_get_contents('admin/js/stock-recipes-grid.js');
 check(substr_count($src, "fd.append('action', 'grid_save')") === 1 && strpos($src, 'RhSheetReview.open') !== false && strpos($src, '.submit(') === false,
     'Grid file posts only grid_save, and only from the review list');
-$page = (string)file_get_contents('admin/stock-recipes.php');
+$page = str_replace("\r\n", "\n", (string)file_get_contents('admin/stock-recipes.php')); // a CRLF checkout reads the same
 check(substr_count($page, 'rh_recipe_validate_lines($pdo,') === 2 && substr_count($page, 'rh_recipe_write($pdo,') === 2,
     'Dish form and grid save use the same line checks and write');
 check(strpos($page, "catch (PDOException \$e) {\n                        throw \$e;") !== false, 'Grid save rethrows a database error before the per-dish catch');

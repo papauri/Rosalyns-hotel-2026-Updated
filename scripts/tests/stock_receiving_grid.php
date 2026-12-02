@@ -96,6 +96,9 @@ if (count($L) === 2) {
             ['B', 'Receive now (kg), more than outstanding', '10', '12', false],
         ], 'Grid file: Receive stock opens the review list first: both quantities and A\'s new price (B\'s unchanged price not listed)', json_encode([$o['blockedFirst'] ?? null, $fields]));
     check(!empty($o['sent']), 'Grid file: the review list\'s Save sends the form', json_encode($o));
+    $notes = array_map(static fn($c) => (string)($c['note'] ?? ''), $rv);
+    check($notes === ['', '', 'Expiry 2031-01-01; Over-delivery note: Supplier sent extra'],
+        'Grid file: the review list also shows the expiry date and the over-delivery note (LATER 16)', json_encode($notes));
     $gridPost = (array)($o['gridPost'] ?? []);
     check($gridPost !== [] && $gridPost === (array)($o['directPost'] ?? null), 'Grid file: the form sends the same lines_json as the same values typed in List view', json_encode([$gridPost, $o['directPost'] ?? null]));
     $ld = (array)($o['listDom'] ?? []);
@@ -116,6 +119,22 @@ if (count($L) === 2) {
     $o = $js(['changes' => $badExp, 'direct' => [], 'mode' => 'grid']);
     check(!empty($o['blockedFirst']) && empty($o['review']) && empty($o['sent']) && strpos((string)($o['note'] ?? ''), 'YYYY-MM-DD') !== false,
         'Grid file: a bad expiry date stops in the grid with a message, nothing sent', json_encode($o));
+
+    // LATER 14: the review lists a price change exactly when the save logs one (PHP's rounding, odd pack sizes).
+    // 2.001 a crate of 12: PHP round(2.001 / 12, 4) = 0.1668 (plain JS rounding gave 0.1667).
+    $odd = [['id' => (int)$a, 'key' => 'q', 'old' => 2, 'new' => 1], ['id' => (int)$a, 'key' => 'c', 'old' => 120000, 'new' => '2.001']];
+    foreach (['0.1668' => false, '0.1667' => true] as $uc => $listed) {
+        $phpSays = number_format(round(2.001 / 12, 4), 4, '.', '') !== $uc;
+        $o = $js(['changes' => $odd, 'direct' => [], 'mode' => 'grid', 'patch' => [$a => ['unit_cost' => (string)$uc, 'pack' => 12]]]);
+        $priced = array_values(array_filter((array)($o['review'] ?? []), static fn($c) => !empty($c['price'])));
+        check($phpSays === $listed && (count($priced) === 1) === $listed,
+            "Price check matches the save: 2.001 a crate of 12 vs order $uc a unit " . ($listed ? 'is listed' : 'is not listed'), json_encode([$phpSays, $priced]));
+    }
+
+    // LATER 13/15: an input the browser refuses shows List view for now (never stored), with the browser's message; nothing sent.
+    $o = $js(['changes' => $changes, 'direct' => [], 'mode' => 'grid', 'invalid' => true]);
+    check(empty($o['sent']) && ($o['shown'] ?? null) === ['list'] && (int)($o['reported'] ?? 0) === 1,
+        'An invalid input: List view shown for now (not stored), the browser\'s message, nothing sent', json_encode([$o['sent'] ?? null, $o['shown'] ?? null, $o['reported'] ?? null]));
 }
 
 // 4. The grid's lines_json posted to the real receive

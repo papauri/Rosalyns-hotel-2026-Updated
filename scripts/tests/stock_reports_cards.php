@@ -40,6 +40,12 @@ check($l['net'] === 'no change overall', 'In and out the same: "no change overal
 check(stock_reports_card_amount(1.0, 'bottle', null) === '1 bottle' && stock_reports_card_amount(1234.5, 'crate', null) === '1,234.5 crates'
     && stock_reports_card_amount(3.0, 'pcs', null) === '3 pcs' && stock_reports_card_amount(2.0, 'box', null) === '2 boxes',
     'Plural only for word units (1 bottle, 1,234.5 crates, 3 pcs, 2 boxes)');
+$l = stock_reports_net_line('units', ['added' => 1.0, 'removed' => 0.0, 'net' => 1.0, 'measure' => null]);
+check(stock_reports_card_amount(1.0, 'units', null) === '1' && stock_reports_card_amount(2.5, '', null) === '2.5'
+    && $l === ['lead' => 'Added 1, nothing removed:', 'net' => '1 more'], 'A blank unit shows just the number ("1", never "1 units")', json_encode($l));
+$srSrc = (string)file_get_contents(__DIR__ . '/../../admin/stock-reports.php');
+check(strpos($srSrc, "is_string(\$_GET['view'] ?? null)") !== false && strpos($srSrc, "is_string(\$_COOKIE['rh_sr_view'] ?? null)") !== false
+    && strpos($srSrc, "(string)(\$_GET['view']") === false, '?view[]= (or an array cookie) is ignored, never a PHP warning');
 $l = stock_reports_net_line('bottle', ['added' => 2.24, 'removed' => 0.0, 'net' => 2.24, 'measure' => $shot]);
 check($l === ['lead' => 'Added 2 bottles + 6 shots (56 shots), nothing removed:', 'net' => '2 bottles + 6 shots (56 shots) more'], 'A bottle of 25 shots: amounts also in shots', json_encode($l));
 $m = stock_reports_unit_measures([['unit' => 'bottle'] + $shot, ['unit' => 'bottle'] + $shot, ['unit' => 'kg']]);

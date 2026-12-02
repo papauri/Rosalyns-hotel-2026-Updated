@@ -51,8 +51,14 @@ const posted = () => {
 
 const stub = (extra) => Object.assign({ hidden: true, isConnected: true, textContent: '', appendChild() {}, setAttribute() {}, removeAttribute() {} }, extra || {});
 const clicks = [];
-const form = stub({ addEventListener: (t, f) => { if (t === 'click') clicks.push(f); }, removeEventListener() {} });
-const els = { wsGridHost: stub(), wsViewBar: stub(), wsGridNote: stub(), wastageForm: form, rows: rowsEl, wsGridData: stub({ textContent: m[1] }) };
+let invalid = false, reported = 0;
+const form = stub({ addEventListener: (t, f) => { if (t === 'click') clicks.push(f); }, removeEventListener() {},
+    checkValidity: () => !invalid, reportValidity: () => { reported++; return !invalid; } });
+const els = { wsGridHost: stub(), wsViewBar: stub(), wsGridNote: stub(), wastageForm: form, rows: rowsEl, wsGridData: stub({ textContent: m[1] }),
+    'wastage-recorded-date': stub({ value: '2026-11-28' }) };
+// The engine's pure logic (phpRound), loaded as the page loads it.
+const engine = (() => { const sb = { module: { exports: {} } }; vm.runInNewContext(readFileSync(join(root, 'admin/js/sheet-grid.js'), 'utf8'), sb); return sb.module.exports; })();
+const shown = []; // switches made with show(): for now only, never stored
 let current = changes.slice();
 const grid = { toolbar: stub(), getChanges: () => current.slice(), commit: () => true, clearChanges() { current = []; }, destroy() {},
     setRows(rows) { grid.lastRows = rows; } };
@@ -61,7 +67,9 @@ const reviews = [];
 const reviewDom = { items: [], after: [], swap: false };
 const timers = [];
 const window = {
-    RhSheetGrid: { create: (h, o) => { grid.lastRows = o.rows; return grid; }, viewSwitch: (k, cb) => { sw = cb; return { el: stub({ querySelector: () => null }), destroy() {} }; } },
+    RhSheetGrid: { create: (h, o) => { grid.lastRows = o.rows; return grid; }, logic: engine,
+        viewSwitch: (k, cb) => { sw = cb; return { el: stub({ querySelector: () => null }), destroy() {},
+            show: (v) => { shown.push(v); if (v === 'list') cb.onList(); else if (v === 'grid') cb.onGrid(); } }; } },
     RhSheetReview: { open: (o) => {
         reviews.push(o);
         // The review list's shape as the shared list draws it: one item per change, then the list's parent.
@@ -120,4 +128,27 @@ current = changes.slice();
 press();
 const swapped = { reviews: reviews.length, added: reviewDom.items.reduce((n, it) => n + it.added.length, 0) + reviewDom.after.length };
 const pure = window.RhStockWastageGrid._estimate([{ q: '0.333', cpu: 1.005 }, { q: '1', cpu: 0.005 }, { q: '2.5', cpu: 'x' }]);
-console.log(JSON.stringify({ blockedFirst: first.prevented, review, sent: sentAgain, post, listRows, back, estimates, totals, pure, swapped }));
+// argv[4] (optional): [{q, cpu}] half-cent cases; the parent checks them against PHP's round().
+const halfCases = process.argv[4] ? JSON.parse(readFileSync(process.argv[4], 'utf8')) : [];
+const half = window.RhStockWastageGrid._estimate(halfCases);
+const lines = reviews.length ? reviews[0].lines : null;
+
+// A row the browser refuses (hidden behind the grid): no review list, List view shown for now, the browser's message.
+const shownBefore = shown.length;
+current = changes.slice();
+invalid = true;
+const nReviews = reviews.length;
+press();
+const invalidCase = { reviewOpened: reviews.length > nReviews, shown: shown.slice(shownBefore), reported };
+invalid = false;
+
+// The same item on two typed lines: List view stays for now (show), never stored.
+sw.onList();
+while (rowsEl.children.length) rowsEl.children.pop();
+const someId = String(data.rows[0].id);
+addRow(); rowsEl.children[0].f['select[name="ingredient_id[]"]'].value = someId; rowsEl.children[0].f['input[name="quantity[]"]'].value = '1';
+addRow(); rowsEl.children[1].f['select[name="ingredient_id[]"]'].value = someId; rowsEl.children[1].f['input[name="quantity[]"]'].value = '2';
+const shownBeforeDup = shown.length;
+sw.onGrid();
+const dupCase = { shown: shown.slice(shownBeforeDup), note: els.wsGridNote.textContent };
+console.log(JSON.stringify({ blockedFirst: first.prevented, review, sent: sentAgain, post, listRows, back, estimates, totals, pure, swapped, half, lines, invalidCase, dupCase }));

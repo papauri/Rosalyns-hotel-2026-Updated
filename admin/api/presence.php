@@ -21,8 +21,10 @@
  *   GET presence.php?editing=edit-booking&id=42[&idle=1]
  *                               -> the "someone else has this open" warning (never blocks). The key must
  *                                  be one of rh_presence_edit_pages() (edit-booking, stock-count,
- *                                  data-import, stock-ingredients, menu-food, menu-drink; the two menu keys
- *                                  are the whole food (id 1) / drinks (id 2) grid) and id a whole number > 0, else 400.
+ *                                  data-import, stock-ingredients, menu-food, menu-drink, stock-items-grid,
+ *                                  stock-reorder, stock-budget; the two menu keys are the whole food (id 1) /
+ *                                  drinks (id 2) grid, the stock grid keys the whole Stock Items / Reorder grid
+ *                                  (id 1) and the Budget month (id YYYYMM)) and id a whole number > 0, else 400.
  *                                  Needs permission to open the key's page (403 otherwise, nothing
  *                                  written). Records the caller's own note (skipped when idle=1) and
  *                                  returns the OTHER people with the same record open right now.

@@ -733,7 +733,11 @@ if (!function_exists('rh_sbud_save')) {
                 $valid[$k] = true; // a suggested line for a category that only has spend as received
             }
         }
+        // Every line is checked before anything is saved; the error names EVERY bad line (not just the first), and
+        // the same category twice in one save is refused (never "the last one wins").
         $new = [];
+        $errors = [];
+        $twice = [];
         foreach ($input as $row) {
             $cat = trim((string)($row['category'] ?? ''));
             if ($cat === '') {
@@ -741,7 +745,8 @@ if (!function_exists('rh_sbud_save')) {
             }
             $isAll = $cat === RH_SBUD_ALL;
             if (!$isAll && !isset($valid[rh_sbud_cat_key($cat)])) {
-                return ['ok' => false, 'error' => '"' . mb_substr($cat, 0, 60) . '" is not an ingredient category.', 'changed' => 0];
+                $errors[] = '"' . mb_substr($cat, 0, 60) . '" is not an ingredient category.';
+                continue;
             }
             // Use the stored spelling of the category.
             if (!$isAll) {
@@ -756,18 +761,35 @@ if (!function_exists('rh_sbud_save')) {
             $control = ($row['control'] ?? 'warn') === 'approval' ? 'approval' : 'warn';
             $amount = (float)str_replace(',', '', trim((string)($row['amount'] ?? '0')));
             $pct = (float)str_replace(',', '', trim((string)($row['target_pct'] ?? '0')));
+            $label = $isAll ? 'whole stock' : $cat;
+            $key = rh_sbud_cat_key($cat);
+            if (array_key_exists($key, $new) || isset($twice[$key])) {
+                if (!isset($twice[$key])) {
+                    $errors[] = 'The budget for ' . $label . ' is given more than once. Keep one line per category.';
+                }
+                $twice[$key] = true;
+                unset($new[$key]);
+                continue;
+            }
             if ($mode === 'fixed') {
                 if ($amount < 0 || $amount > 999999999) {
-                    return ['ok' => false, 'error' => 'The budget for ' . ($isAll ? 'whole stock' : $cat) . ' must be between 0 and 999,999,999.', 'changed' => 0];
+                    $errors[] = 'The budget for ' . $label . ' must be between 0 and 999,999,999.';
+                    $new[$key] = null; // seen (a second line for it is still reported as a duplicate)
+                    continue;
                 }
                 $pct = 0.0;
             } else {
                 if ($pct <= 0 || $pct > 100) {
-                    return ['ok' => false, 'error' => 'The target % for ' . ($isAll ? 'whole stock' : $cat) . ' must be above 0 and at most 100.', 'changed' => 0];
+                    $errors[] = 'The target % for ' . $label . ' must be above 0 and at most 100.';
+                    $new[$key] = null;
+                    continue;
                 }
                 $amount = 0.0;
             }
-            $new[rh_sbud_cat_key($cat)] = ['category' => $cat, 'mode' => $mode, 'amount' => round($amount, 2), 'target_pct' => round($pct, 2), 'control' => $control];
+            $new[$key] = ['category' => $cat, 'mode' => $mode, 'amount' => round($amount, 2), 'target_pct' => round($pct, 2), 'control' => $control];
+        }
+        if ($errors) {
+            return ['ok' => false, 'error' => implode(' ', $errors), 'changed' => 0];
         }
 
         $own = !$pdo->inTransaction();

@@ -416,6 +416,17 @@
     font-size: 12px;
     font-weight: 600;
 }
+/* An extra line under one change (expiry date, over-delivery note) and lines for the whole save (wastage date). */
+.rh-review__detail {
+    flex: 1 1 100%;
+    color: var(--admin-muted, #5f6b7c);
+    font-size: 13px;
+    overflow-wrap: anywhere;
+}
+.rh-review__line {
+    margin: 0 0 8px;
+    font-weight: 600;
+}
 .rh-review__error {
     margin: 12px 0 0;
     padding: 10px 12px;

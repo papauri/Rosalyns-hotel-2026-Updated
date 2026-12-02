@@ -74,7 +74,26 @@ if (count($mine) === 4) {
         ['id' => $mine['C']['id'], 'key' => 'q', 'old' => null, 'new' => 4.0],
         ['id' => $mine['D']['id'], 'key' => 'q', 'old' => null, 'new' => null],
     ]));
-    $js = json_decode((string)shell_exec('node ' . escapeshellarg(__DIR__ . '/stock_wastage_grid_js.mjs') . ' ' . escapeshellarg($dump) . ' ' . escapeshellarg($chg) . ' 2>&1'), true);
+    // Half-cent estimate cases (LATER 20): the browser must round them as PHP's round() does.
+    $halfCases = [['q' => '1.005', 'cpu' => 1], ['q' => '0.5', 'cpu' => 2.01], ['q' => '1.115', 'cpu' => 1], ['q' => '3', 'cpu' => 0.335],
+        ['q' => '0.125', 'cpu' => 0.1], ['q' => '2.675', 'cpu' => 1], ['q' => '1.5', 'cpu' => 0.03], ['q' => '0.001', 'cpu' => 5]];
+    $halfFile = $tmp . '_half.json';
+    file_put_contents($halfFile, json_encode($halfCases));
+    $js = json_decode((string)shell_exec('node ' . escapeshellarg(__DIR__ . '/stock_wastage_grid_js.mjs') . ' ' . escapeshellarg($dump) . ' ' . escapeshellarg($chg) . ' ' . escapeshellarg($halfFile) . ' 2>&1'), true);
+    @unlink($halfFile);
+    $wantPer = [];
+    $wantCents = 0;
+    foreach ($halfCases as $hc) { $e = round((float)$hc['q'] * (float)$hc['cpu'], 2); $wantPer[] = number_format($e, 2, '.', ''); $wantCents += (int)round($e * 100); }
+    $gotPer = array_map(static fn($v) => number_format((float)$v, 2, '.', ''), (array)($js['half']['per'] ?? []));
+    check($gotPer === $wantPer && number_format((float)($js['half']['total'] ?? -1), 2, '.', '') === number_format($wantCents / 100, 2, '.', ''),
+        'Estimate: half cents rounded as PHP rounds them (1.005 -> 1.01, 2.675 -> 2.68), total = the lines as shown', json_encode([$gotPer, $wantPer, $js['half']['total'] ?? null]));
+    check(($js['lines'] ?? null) === ['Wastage date: 2026-11-28'], 'Review list shows the wastage date (LATER 16)', json_encode($js['lines'] ?? null));
+    $ic = (array)($js['invalidCase'] ?? []);
+    check(($ic['reviewOpened'] ?? true) === false && ($ic['shown'] ?? null) === ['list'] && (int)($ic['reported'] ?? 0) === 1,
+        'A row the browser refuses: no review list, List view shown for now, the browser\'s message (LATER 13)', json_encode($ic));
+    $dc = (array)($js['dupCase'] ?? []);
+    check(($dc['shown'] ?? null) === ['list'] && strpos((string)($dc['note'] ?? ''), 'same item is on two lines') !== false,
+        'The same item twice: List view for now through show(), not stored as the device\'s choice (LATER 15)', json_encode($dc));
     check(is_array($js) && !empty($js['blockedFirst']) && count((array)($js['review'] ?? [])) === 3, 'Grid file: Save wastage opens the review list with the three lines first', json_encode($js));
     check(!empty($js['sent']), 'Grid file: the review list\'s Save sends the form', json_encode($js));
     $swap = [];

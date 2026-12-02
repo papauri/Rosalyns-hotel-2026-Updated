@@ -199,9 +199,28 @@
         state.note = n;
     }
 
+    /* "Also open right now" (js/edit-presence.js, api/presence.php?editing=stock-items-grid&id=1, the whole grid): in the
+       grid's toolbar while the grid shows, gone in List view. js/edit-presence.js follows one box only, so the Edit form's
+       own box (key stock-ingredients, one item) is unmarked while the grid shows and marked again in List view. */
+    function presence(on) {
+        var formBox = document.querySelector('.cb-presence[data-key="stock-ingredients"]');
+        if (on && state.grid && window.RhSheetGrid.presenceBox) {
+            if (!state.presenceBox) state.presenceBox = window.RhSheetGrid.presenceBox('stock-items-grid', 1);
+            if (formBox) formBox.removeAttribute('data-edit-presence');
+            if (!state.presenceBox.parentNode) state.grid.toolbar.appendChild(state.presenceBox);
+        } else {
+            if (state.presenceBox && state.presenceBox.parentNode) state.presenceBox.parentNode.removeChild(state.presenceBox);
+            if (formBox) formBox.setAttribute('data-edit-presence', '');
+        }
+        if (window.RHEditPresence && typeof window.RHEditPresence.refresh === 'function') {
+            try { window.RHEditPresence.refresh(); } catch (e) {}
+        }
+    }
+
     function apply() {
         var page = state.host.closest('.stock-ingredients-page');
         var on = state.want && !!state.grid;
+        presence(on);
         state.host.hidden = !on;
         if (page) {
             if (on) page.setAttribute('data-si-grid', '1');
@@ -234,6 +253,8 @@
         if (!state) return;
         var old = state;
         state = null;
+        try { if (old.presenceBox && old.presenceBox.parentNode) old.presenceBox.parentNode.removeChild(old.presenceBox); } catch (e) {}
+        try { var fb = document.querySelector('.cb-presence[data-key="stock-ingredients"]'); if (fb) fb.setAttribute('data-edit-presence', ''); } catch (e) {}
         try { if (old.sw) old.sw.destroy(); } catch (e) {}
         try { if (old.grid) old.grid.destroy(); } catch (e) {}
     }
@@ -254,7 +275,7 @@
         if (!host || !bar || !window.RhSheetGrid || !window.RhSheetReview) return; // no grid: the list as before
         var d = readData();
         if (!d || !d.rows || !d.rows.length) return;
-        state = { host: host, bar: bar, data: d, grid: null, meta: {}, want: false, failed: false, sw: null, note: null, leaving: false };
+        state = { host: host, bar: bar, data: d, grid: null, meta: {}, want: false, failed: false, sw: null, note: null, leaving: false, presenceBox: null };
         try {
             state.sw = window.RhSheetGrid.viewSwitch(VIEW_KEY, {
                 onGrid: function () { mode(true); },

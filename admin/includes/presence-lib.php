@@ -356,6 +356,11 @@ if (!function_exists('rh_presence_can_view')) {
             // Menu sheet view (SHEET_VIEW_PLAN S3): one record per whole menu grid, id 1 = food, id 2 = drinks.
             'menu-food' => 'menu-management.php',
             'menu-drink' => 'menu-management.php',
+            // Stock sheet views (LATER 2026-11-30), the whole grid as one record: Stock Items (id 1; 'stock-ingredients' is
+            // one item in the Edit form, so it cannot stand for the grid), Reorder (id 1), Budget (id = the month, YYYYMM).
+            'stock-items-grid' => 'stock-ingredients.php',
+            'stock-reorder' => 'stock-reorder.php',
+            'stock-budget' => 'stock-budget.php',
         ];
     }
 

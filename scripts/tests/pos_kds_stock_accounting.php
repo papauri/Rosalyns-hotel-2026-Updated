@@ -307,6 +307,20 @@ function zz_station_hours_rows(): array
     foreach (array_keys(rh_station_definitions()) as $st) { $keys[] = rh_station_setting_key($st, 'opens_at'); $keys[] = rh_station_setting_key($st, 'closes_at'); }
     return zz_q("SELECT setting_key, setting_value, updated_at FROM site_settings WHERE setting_key IN (" . zz_in($keys) . ") ORDER BY setting_key", $keys);
 }
+/** The run's stock movements for these order lines (deductions source_type 'pos_order', restores 'void_restore' of a
+ *  'pos_order'), new ids only (>= the start snapshot), and their batch deductions. */
+function zz_del_line_moves(callable $del, callable $col, array $lines, int $aiFrom): void
+{
+    $sql = "SELECT id FROM stock_adjustments WHERE id >= ? AND source_id IN (" . zz_in($lines) . ") AND "
+        . (zz_has_col('stock_adjustments', 'restore_of_type')
+            ? "(source_type = 'pos_order' OR (source_type = 'void_restore' AND restore_of_type = 'pos_order'))"
+            : "source_type IN ('pos_order', 'void_restore')");
+    $adj = $col($sql, array_merge([$aiFrom], $lines));
+    if (!$adj) { return; }
+    $del('stock_batch_deductions', "adjustment_id IN (" . zz_in($adj) . ")", $adj);
+    $del('stock_adjustments', "id IN (" . zz_in($adj) . ")", $adj);
+}
+
 /** Delete every row this run created (by marker / linkage) + its PDFs + sequences; reset AUTO_INCREMENTs. */
 function zz_cleanup(array $state): array
 {
@@ -363,6 +377,10 @@ function zz_cleanup(array $state): array
         }
         if (zz_has_col('idempotency_keys', 'entity_id')) { $del('idempotency_keys', "entity_type = 'stock_order' AND entity_id IN (" . zz_in($orders) . ")", $orders); }
         $del('booking_charges', "stock_order_id IN (" . zz_in($orders) . ")", $orders);
+        // Stock movements are linked to the order LINE (source_id = stock_order_items.id), not the ingredient: a deduction
+        // or restore on an ingredient that is not a ZZ fixture would outlive its order. Remove them by that link first.
+        $runLines = $col("SELECT id FROM stock_order_items WHERE order_id IN (" . zz_in($orders) . ")", $orders);
+        if ($runLines) { zz_del_line_moves($del, $col, $runLines, (int)($snap['ai']['stock_adjustments'] ?? 1)); }
         $del('stock_order_items', "order_id IN (" . zz_in($orders) . ")", $orders);
         $del('stock_orders', "id IN (" . zz_in($orders) . ")", $orders);
     }
@@ -377,6 +395,19 @@ function zz_cleanup(array $state): array
     if ($ing) { $del('stock_ingredients', "id IN (" . zz_in($ing) . ")", $ing); }
     // Shift rows and order-less audit rows written by THIS run's admin after the run started (new ids only).
     $ai = $snap['ai'];
+    // POS-order stock movements written during the run (new ids only) whose order line no longer exists: an order the
+    // run (or the smoke test) deleted before this cleanup could find its lines. Their batch deductions go with them.
+    // Only lines first handed out during the run (line id >= the start snapshot), never anyone else's older order.
+    if (zz_has_table('stock_adjustments') && isset($ai['stock_adjustments'], $ai['stock_order_items'])) {
+        $orphan = $col("SELECT a.id FROM stock_adjustments a LEFT JOIN stock_order_items l ON l.id = a.source_id
+                        WHERE a.id >= ? AND a.created_at >= ? AND a.source_id >= ? AND a.source_type IN ('pos_order', 'void_restore') AND l.id IS NULL"
+            . (zz_has_col('stock_adjustments', 'restore_of_type') ? " AND (a.source_type = 'pos_order' OR a.restore_of_type = 'pos_order')" : ''),
+            [(int)$ai['stock_adjustments'], $runStart, (int)$ai['stock_order_items']]);
+        if ($orphan) {
+            $del('stock_batch_deductions', "adjustment_id IN (" . zz_in($orphan) . ")", $orphan);
+            $del('stock_adjustments', "id IN (" . zz_in($orphan) . ")", $orphan);
+        }
+    }
     $del('stock_shift_closes', "id >= ? AND user_id = ? AND created_at >= ? AND notes LIKE ?", [(int)($ai['stock_shift_closes'] ?? 1), $adminId, $runStart, '%' . ZZ . '%']);
     $del('stock_shift_opens', "id >= ? AND user_id = ? AND notes LIKE ?", [(int)($ai['stock_shift_opens'] ?? 1), $adminId, '%' . ZZ . '%']);
     // Till audit rows with no order (float_set / shift_closed, order_id NULL since migration 079) by the test admin during the run.

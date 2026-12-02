@@ -16,6 +16,15 @@ const html = readFileSync(process.argv[2], 'utf8');
 const cs = JSON.parse(readFileSync(process.argv[3], 'utf8'));
 const dm = /<script type="application\/json" id="rcGridData">([\s\S]*?)<\/script>/.exec(html);
 if (!dm) { console.log(JSON.stringify({ error: 'no rcGridData' })); process.exit(0); }
+// case.patch = {lineId: {unit_cost, pack}}: change a line's printed facts (odd pack sizes and prices for the rounding check).
+let gridData = dm[1];
+if (cs.patch) {
+    const d = JSON.parse(gridData);
+    (d.rows || []).forEach((r) => { Object.assign(r, cs.patch[String(r.id)] || {}); });
+    gridData = JSON.stringify(d);
+}
+// The engine's pure logic (phpRound), loaded as the page loads it.
+const engine = (() => { const sb = { module: { exports: {} } }; vm.runInNewContext(readFileSync(join(root, 'admin/js/sheet-grid.js'), 'utf8'), sb); return sb.module.exports; })();
 
 // The page's own rcPackLines(form), cut out of the rendered page by brace matching.
 const at = html.indexOf('function rcPackLines(form)');
@@ -85,7 +94,7 @@ function buildForm() {
         addEventListener: (t, f) => { if (t === 'click') clicks.push(f); },
         removeEventListener() {},
         setAttribute: (k, v) => { attrs[k] = v; }, removeAttribute: (k) => { delete attrs[k]; }, attrs,
-        checkValidity: () => true, reportValidity: () => true,
+        checkValidity: () => !cs.invalid, reportValidity: () => { reported++; return !cs.invalid; },
         clicks,
         field: (id, n) => idEls.find((e) => e.value === String(id)).closest('tr').fields[n + '[]']
     };
@@ -95,15 +104,18 @@ function buildForm() {
 const stub = (more) => Object.assign({ hidden: true, isConnected: true, textContent: '', appendChild() {}, setAttribute() {}, removeAttribute() {} }, more || {});
 
 let form = buildForm();
-const els = { rcGridHost: stub(), rcViewBar: stub(), rcGridNote: stub(), receiveForm: form, rcGridData: stub({ textContent: dm[1] }) };
+const els = { rcGridHost: stub(), rcViewBar: stub(), rcGridNote: stub(), receiveForm: form, rcGridData: stub({ textContent: gridData }) };
 let current = (cs.changes || []).slice();
 const grid = { toolbar: stub(), getChanges: () => current.slice(), commit: () => true, clearChanges() { current = []; }, destroy() {},
     setRows(rows) { grid.lastRows = rows; } };
 let sw = null;
 const reviews = [];
+const shown = []; // switches made with show(): for now only, never stored
+let reported = 0;
 const window = {
-    RhSheetGrid: { wanted: () => cs.wanted !== false, create: (h, o) => { grid.lastRows = o.rows; return grid; },
-        viewSwitch: (k, cb) => { sw = cb; return { el: stub({ querySelector: () => null }), destroy() {} }; } },
+    RhSheetGrid: { wanted: () => cs.wanted !== false, create: (h, o) => { grid.lastRows = o.rows; return grid; }, logic: engine,
+        viewSwitch: (k, cb) => { sw = cb; return { el: stub({ querySelector: () => null }), destroy() {},
+            show: (v) => { shown.push(v); if (v === 'list') cb.onList(); else if (v === 'grid') cb.onGrid(); } }; } },
     RhSheetReview: { open: (o) => reviews.push(o) },
     addEventListener() {},
     console
@@ -170,4 +182,4 @@ if (cs.mode !== 'list') {
     (grid.lastRows || []).forEach((r) => { back[r.id] = { q: r.cells.q, c: r.cells.c, e: r.cells.e, n: r.cells.n }; });
 }
 
-console.log(JSON.stringify({ rows, blockedFirst: first.prevented, review, sent, gridPost, directPost, listDom, back, note }));
+console.log(JSON.stringify({ rows, blockedFirst: first.prevented, review, sent, gridPost, directPost, listDom, back, note, shown, reported }));

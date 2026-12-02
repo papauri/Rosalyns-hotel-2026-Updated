@@ -257,7 +257,22 @@ try {
     check(!$threw, 'a failing database never raises out of the booking banner functions');
 
     // ---- "Also has this open" (editing mode, warning only) ----
-    check(rh_presence_edit_pages() === ['edit-booking' => 'edit-booking.php', 'stock-count' => 'stock-count.php', 'data-import' => 'data-import.php', 'stock-ingredients' => 'stock-ingredients.php', 'menu-food' => 'menu-management.php', 'menu-drink' => 'menu-management.php'], 'editing: allow-list maps each key to its page file');
+    check(rh_presence_edit_pages() === ['edit-booking' => 'edit-booking.php', 'stock-count' => 'stock-count.php', 'data-import' => 'data-import.php', 'stock-ingredients' => 'stock-ingredients.php', 'menu-food' => 'menu-management.php', 'menu-drink' => 'menu-management.php', 'stock-items-grid' => 'stock-ingredients.php', 'stock-reorder' => 'stock-reorder.php', 'stock-budget' => 'stock-budget.php'], 'editing: allow-list maps each key to its page file (stock grids: Stock Items, Reorder, Budget, LATER 2026-11-30)');
+    // The Stock Items grid (whole grid, id 1) and one item open in the Edit form (stock-ingredients, id 1) are different records.
+    $setBooker($mgrId, 20, 'stock-ingredients.php', ['k' => 'stock-items-grid', 'id' => 1, 'since' => time() - 60]);
+    $oG = rh_presence_edit_others($pdo, $adminId, 'stock-items-grid', 1);
+    check(count($oG) === 1 && rh_presence_edit_others($pdo, $adminId, 'stock-ingredients', 1) === [], 'editing: someone on the Stock Items grid is listed for the grid, not for item 1 in the Edit form', json_encode($oG));
+    $setBooker($mgrId, 20, 'stock-budget.php', ['k' => 'stock-budget', 'id' => 202611, 'since' => time() - 60]);
+    check(count(rh_presence_edit_others($pdo, $adminId, 'stock-budget', 202611)) === 1 && rh_presence_edit_others($pdo, $adminId, 'stock-budget', 202612) === [], 'editing: Budget presence is per month (id YYYYMM)');
+    // The grids put the box in their toolbar with these keys, and their pages load the poller.
+    $gk = ['admin/js/stock-items-grid.js' => "presenceBox('stock-items-grid', 1)", 'admin/js/stock-reorder-grid.js' => "presenceBox('stock-reorder', 1)", 'admin/js/stock-budget-grid.js' => "presenceBox('stock-budget', id)"];
+    foreach ($gk as $f => $needle) {
+        $src = (string)file_get_contents(__DIR__ . '/../../' . $f);
+        check(strpos($src, $needle) !== false && strpos($src, 'grid.toolbar.appendChild(state.presenceBox)') !== false && strpos($src, 'RHEditPresence.refresh()') !== false, "editing: $f puts the box in the grid toolbar and refreshes the poller");
+    }
+    foreach (['stock-reorder.php', 'stock-budget.php', 'stock-ingredients.php'] as $f) {
+        check(strpos((string)file_get_contents(__DIR__ . '/../../admin/' . $f), 'js/edit-presence.js') !== false, "editing: $f loads js/edit-presence.js");
+    }
     $pdo->prepare("DELETE FROM admin_presence WHERE user_id IN (?, ?, ?)")->execute([$adminId, $mgrId, $staffId]);
     $ed42 = ['k' => 'edit-booking', 'id' => 42, 'since' => time() - 190];
     $setBooker($mgrId, 20, 'edit-booking.php', $ed42);

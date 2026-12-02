@@ -32,7 +32,11 @@
  *     opts.readOnly  whole grid read-only (grey)
  *     opts.computed(cells) -> {key: value}  values for read-only computed columns, worked out again after each edit
  *     opts.onSave(changes) -> Promise   changes = [{id, key, old, new, item, field, kind}] (item / field = row and
- *                     column labels, kind 'money' | 'number' | 'text' for the review list). Resolves true (or
+ *                     column labels, kind 'money' | 'number' | 'text' for the review list). For number and money
+ *                     columns old and new are both plain decimal text at the column's decimals ("0.0130" at step
+ *                     0.0001, "12.50" for money; extra stored decimals kept), blank = null (saveChanges). Text, select
+ *                     and yes/no values come as they are. A column filled by opts.computed is read-only (marked
+ *                     again after every setRows and edit). Resolves true (or
  *                     anything but false) = saved: the marks go. Resolves false or rejects = not saved: every change
  *                     stays marked. Editing is blocked while it is pending.
  *     opts.pageSizes [10, 25, 50, 'All'] (default page size 10, RULES.md)
@@ -40,9 +44,10 @@
  *   getChanges()   every cell whose value differs from the value it had when the rows were set (or last saved)
  *   clearChanges() the current values become the new starting values; marks and the undo history go
  *   RhSheetGrid.wanted()  true at a viewport of 768px or wider (phones keep the page's own list)
- *   RhSheetGrid.viewSwitch(storageKey, {onGrid, onList}) -> {el, mode(), destroy()}  a "Grid view / List view"
- *                     switch; the choice is kept in localStorage (grid by default) and calls onGrid / onList.
- *                     Below 768px it calls onList and stays hidden.
+ *   RhSheetGrid.viewSwitch(storageKey, {onGrid, onList}) -> {el, mode(), show(view), destroy()}  a "Grid view /
+ *                     List view" switch; the choice is kept in localStorage (grid by default) and calls onGrid / onList.
+ *                     Below 768px it calls onList and stays hidden. show('list' | 'grid') switches for now WITHOUT
+ *                     storing it (e.g. to point at a field in the list); show(null) or a click on the switch ends it.
  *
  * Gestures (same as the room grids): click, drag a rectangle, Shift+click range, Ctrl/Cmd+click adds a cell, Esc
  * clears, arrows move (Shift+arrows extend). Type to replace, F2 / double-click edits in place, Enter saves the cell
@@ -116,12 +121,54 @@
         return p[1] ? p[1].length : 0;
     }
 
+    /** |x| as plain decimal text: no exponent, no float noise (15 significant digits), trailing zeros dropped, no
+        cap on the decimals (0.00000001 stays 0.00000001; 0.1 + 0.2 shows 0.3). */
+    function exactText(x) {
+        var s = String(Number(Math.abs(x).toPrecision(15)));
+        var m = s.match(/^(\d)(?:\.(\d+))?e([+-])(\d+)$/i);
+        if (m) {
+            var digits = m[1] + (m[2] || ''), e = Number(m[4]);
+            if (m[3] === '-') s = '0.' + new Array(e).join('0') + digits;
+            else s = digits + new Array(Math.max(0, e - (digits.length - 1)) + 1).join('0');
+        }
+        if (s.indexOf('.') >= 0) s = s.replace(/0+$/, '').replace(/\.$/, '');
+        return s;
+    }
+
+    /** A number as plain text: every decimal it really has (no 6-digit cap), nothing hidden. */
     function plainNumber(v) {
         var x = Number(v);
         if (!isFinite(x)) return String(v);
-        var s = Math.abs(x).toFixed(6).replace(/0+$/, '').replace(/\.$/, '');
+        var s = exactText(x);
         if (s === '0') return '0';
         return (x < 0 ? '-' : '') + s;
+    }
+
+    /** Rounds like PHP round(): half away from zero, after first cleaning float noise at 15 significant digits
+        (1.005 -> 1.01 and 2.675 -> 2.68, where Math.round(x * 100) / 100 gives 1 and 2.67). */
+    function phpRound(v, d) {
+        var x = Number(v);
+        d = d || 0;
+        if (!isFinite(x)) return x;
+        var f = Math.pow(10, d);
+        var y = Number((Math.abs(x) * f).toPrecision(15));
+        var r = Math.round(y) / f;
+        return x < 0 && r !== 0 ? -r : r;
+    }
+
+    /** A number as text at exactly the column's decimals (padded: 0.013 at 4 -> "0.0130"). A value that has more
+        decimals than that keeps them all: an old stored figure is never rounded away. dec null = plainNumber. */
+    function fixedNumber(v, dec, minDec) {
+        var x = Number(v);
+        if (!isFinite(x)) return String(v);
+        var s = exactText(x);
+        var p = s.split('.');
+        var frac = p[1] || '';
+        var want = dec === null || dec === undefined ? 0 : dec;
+        if (minDec && minDec > want) want = minDec;
+        while (frac.length < want) frac += '0';
+        var out = p[0] + (frac ? '.' + frac : '');
+        return (x < 0 && /[1-9]/.test(out) ? '-' : '') + out;
     }
 
     /** Money for display: thousands commas, at least 2 decimals, extra decimals kept (an old cost of 0.0125 stays
@@ -129,7 +176,7 @@
     function formatMoney(v) {
         var x = Number(v);
         if (v === null || v === undefined || v === '' || !isFinite(x)) return v === null || v === undefined ? '' : String(v);
-        var s = Math.abs(x).toFixed(6).replace(/0+$/, '');
+        var s = exactText(x);
         var p = s.split('.');
         var frac = p[1] || '';
         while (frac.length < 2) frac += '0';
@@ -354,6 +401,31 @@
         return out;
     }
 
+    /** One saved value as onSave gets it. Number and money cells: plain decimal text at the column's decimals (number:
+        its step, padded, "0.0130" at 0.0001; money: at least 2), extra stored decimals kept; blank = null. Text,
+        select and yes/no values are passed as they are. */
+    function saveValue(v, col) {
+        col = col || {};
+        if (v === null || v === undefined || v === '') return null;
+        if (col.type !== 'number' && col.type !== 'money') return v;
+        var x = typeof v === 'number' ? v : Number(String(v).replace(/[\s,]/g, ''));
+        if (!isFinite(x)) return String(v);
+        return col.type === 'money' ? fixedNumber(x, null, 2) : fixedNumber(x, stepDecimals(col.step));
+    }
+
+    /** The changes handed to onSave: old and new both through saveValue, so the page compares like with like. */
+    function saveChanges(changes, columns) {
+        var byKey = {};
+        (columns || []).forEach(function (c) { byKey[c.key] = c; });
+        return changes.map(function (ch) {
+            var out = {};
+            Object.keys(ch).forEach(function (k) { out[k] = ch[k]; });
+            out.old = saveValue(ch.old, byKey[ch.key]);
+            out.new = saveValue(ch.new, byKey[ch.key]);
+            return out;
+        });
+    }
+
     /** "3 cells not pasted: Row 'Gin' Counted: '8,5' is not a clear number; ..." (first `limit` listed). */
     function skippedMessage(skipped, verb, limit) {
         var n = skipped.length;
@@ -502,7 +574,8 @@
     var logic = {
         isBlank: isBlank, parseClipboard: parseClipboard, toTSV: toTSV, stepDecimals: stepDecimals,
         parseNumber: parseNumber, parseCell: parseCell, formatValue: formatValue, formatMoney: formatMoney,
-        plainNumber: plainNumber, sameValue: sameValue, cellReadOnly: cellReadOnly, customEditor: customEditor, planPaste: planPaste,
+        plainNumber: plainNumber, exactText: exactText, fixedNumber: fixedNumber, phpRound: phpRound,
+        saveValue: saveValue, saveChanges: saveChanges, sameValue: sameValue, cellReadOnly: cellReadOnly, customEditor: customEditor, planPaste: planPaste,
         planFill: planFill, planClear: planClear, applyBatch: applyBatch, createHistory: createHistory,
         diffChanges: diffChanges, skippedMessage: skippedMessage, normRect: normRect, rectCells: rectCells,
         filterRows: filterRows, pageSlice: pageSlice, nextSort: nextSort, naturalCompare: naturalCompare,
@@ -1011,6 +1084,7 @@
                 touched[String(ch.id)] = row;
             });
             Object.keys(touched).forEach(function (k) { runComputed(touched[k]); touched[k].label = rowLabel(touched[k]); });
+            markComputedCols(); // a column first worked out by this edit is read-only from now on too
             if (record) history.push(batch);
             render();
         }
@@ -1399,7 +1473,7 @@
         bSave.addEventListener('click', function () {
             if (st.saving || st.readOnly) return;
             if (st.editing && !commitEdit(false)) return;
-            var changes = api.getChanges();
+            var changes = saveChanges(api.getChanges(), st.columns);
             if (!changes.length) return;
             st.saving = true;
             updateButtons();
@@ -1520,13 +1594,14 @@
         wrap.appendChild(bg);
         wrap.appendChild(bl);
         var current = null;
+        var temp = null; // a switch for now (show()), never stored
         function read() {
             try { return window.localStorage.getItem(storageKey) === 'list' ? 'list' : 'grid'; } catch (e) { return 'grid'; }
         }
-        function write(v) { try { window.localStorage.setItem(storageKey, v); } catch (e) { /* private mode: not kept */ } }
+        function write(v) { temp = null; try { window.localStorage.setItem(storageKey, v); } catch (e) { /* private mode: not kept */ } }
         function apply() {
             var wide = wanted();
-            var mode = wide ? read() : 'list';
+            var mode = wide ? (temp || read()) : 'list';
             wrap.hidden = !wide;
             bg.setAttribute('aria-pressed', mode === 'grid' ? 'true' : 'false');
             bl.setAttribute('aria-pressed', mode === 'list' ? 'true' : 'false');
@@ -1547,6 +1622,7 @@
         return {
             el: wrap,
             mode: function () { return current; },
+            show: function (view) { temp = view === 'list' || view === 'grid' ? view : null; apply(); },
             destroy: function () {
                 if (mq) {
                     if (mq.removeEventListener) mq.removeEventListener('change', apply);
@@ -1557,5 +1633,22 @@
         };
     }
 
-    window.RhSheetGrid = { create: create, wanted: wanted, viewSwitch: viewSwitch, logic: logic, amountOf: amountOf };
+    /* The "Also open right now" box (js/edit-presence.js) for a grid's toolbar: key one of api/presence.php's editing keys,
+       id the record (> 0). Hidden until someone else has it open; the page adds it to grid.toolbar and calls
+       RHEditPresence.refresh(). Warning only. */
+    function presenceBox(key, id) {
+        var box = el('div', 'cb-presence rh-sheet__presence');
+        box.setAttribute('data-edit-presence', '');
+        box.setAttribute('data-key', String(key));
+        box.setAttribute('data-id', String(parseInt(id, 10) || 0));
+        box.setAttribute('data-endpoint', 'api/presence.php');
+        box.setAttribute('role', 'status');
+        box.setAttribute('aria-live', 'polite');
+        box.hidden = true;
+        box.appendChild(el('strong', 'cb-presence__title', 'Also open right now'));
+        box.appendChild(el('ul', 'cb-presence__list'));
+        return box;
+    }
+
+    window.RhSheetGrid = { create: create, wanted: wanted, viewSwitch: viewSwitch, logic: logic, amountOf: amountOf, presenceBox: presenceBox };
 })();

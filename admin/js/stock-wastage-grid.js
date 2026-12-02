@@ -120,12 +120,19 @@
     }
 
     /* Estimated cost of each line: amount x the item's current cost per unit (the figure the save first records, before
-       the stock batches' own cost replaces it), at 2 decimals; total = the sum of the lines as shown. Estimate only. */
+       the stock batches' own cost replaces it), at 2 decimals rounded as PHP rounds (half away from zero, so a half
+       cent goes the same way as the save's figures); total = the sum of the lines as shown. Estimate only. */
+    function phpRound(x, d) {
+        var L = window.RhSheetGrid && window.RhSheetGrid.logic;
+        if (L && typeof L.phpRound === 'function') return L.phpRound(x, d);
+        var f = Math.pow(10, d);
+        return Math.round(x * f) / f;
+    }
     function estimate(list) {
         var cents = 0;
         var per = list.map(function (l) {
             var c = Number(l.cpu), q = Number(l.q);
-            var e = isFinite(c) && isFinite(q) ? Math.round(q * c * 100) : 0;
+            var e = isFinite(c) && isFinite(q) ? Math.round(phpRound(q * c, 2) * 100) : 0;
             cents += e;
             return e / 100;
         });
@@ -196,6 +203,17 @@
         state.note.hidden = !text;
     }
 
+    /* The browser's own check of every row in the form (and the date) before anything is sent, as the receive grid
+       does. A row it refuses is hidden behind the grid, so List view is shown for now (this device's stored choice is
+       kept) and the browser points at the box. */
+    function formValid() {
+        var form = state && state.form;
+        if (!form || typeof form.checkValidity !== 'function' || form.checkValidity()) return true;
+        toList();
+        if (typeof form.reportValidity === 'function') form.reportValidity();
+        return false;
+    }
+
     /* "Save wastage" (also Enter in the date box) in Grid view: the grid's lines go into the form, the review list shows
        them, and only its Save sends the form. List view and phones post the typed rows as before. */
     function onSaveClick(e) {
@@ -222,14 +240,19 @@
             if (window.console) console.error('Wastage grid:', err);
             return;
         }
+        if (!formValid()) return; // every written row (and the date) is checked first: hidden rows are never sent unchecked
+        var dateEl = byId('wastage-recorded-date');
+        var dateVal = dateEl ? String(dateEl.value || '').trim() : '';
         var handle = window.RhSheetReview.open({
             title: 'Check the wastage before saving',
+            lines: dateVal !== '' ? ['Wastage date: ' + dateVal] : [],
             changes: list.map(function (l) {
                 return { item: l.name, field: 'Wasted (' + l.reason + ')', old: '', new: l.q, kind: 'number', decimals: Q_DECIMALS };
             }),
             onConfirm: function () {
                 setTimeout(function () {
                     if (!state || !btn.isConnected) return;
+                    if (!formValid()) return;
                     state.bypass = true;
                     state.leaving = true;
                     btn.click();
@@ -273,7 +296,9 @@
         }
     }
 
+    /* List view for now (a duplicate item, or a box the browser refuses): never stored as this device's choice. */
     function toList() {
+        if (state && state.sw && typeof state.sw.show === 'function') { state.sw.show('list'); return; }
         var b = state && state.sw && state.sw.el.querySelector ? state.sw.el.querySelector('[data-view="list"]') : null;
         if (b) b.click();
     }

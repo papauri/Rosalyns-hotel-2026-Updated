@@ -162,8 +162,23 @@
         g.toolbar.appendChild(hint);
     }
 
+    /* "Also open right now" (js/edit-presence.js, api/presence.php?editing=stock-reorder&id=1, the whole grid): in the
+       grid's toolbar while the grid shows, gone in List view. A warning only. */
+    function presence(on) {
+        if (on && state.grid && window.RhSheetGrid.presenceBox) {
+            if (!state.presenceBox) state.presenceBox = window.RhSheetGrid.presenceBox('stock-reorder', 1);
+            if (!state.presenceBox.parentNode) state.grid.toolbar.appendChild(state.presenceBox);
+        } else if (state.presenceBox && state.presenceBox.parentNode) {
+            state.presenceBox.parentNode.removeChild(state.presenceBox);
+        }
+        if (window.RHEditPresence && typeof window.RHEditPresence.refresh === 'function') {
+            try { window.RHEditPresence.refresh(); } catch (e) {}
+        }
+    }
+
     function apply() {
         var on = state.want && !!state.grid;
+        presence(on);
         state.host.hidden = !on;
         if (state.groups) {
             if (on) state.groups.setAttribute('data-ro-grid', '1');
@@ -200,6 +215,7 @@
         var old = state;
         state = null;
         try { document.removeEventListener('submit', onSubmit, true); } catch (e) {}
+        try { if (old.presenceBox && old.presenceBox.parentNode) old.presenceBox.parentNode.removeChild(old.presenceBox); } catch (e) {}
         try { if (old.sw) old.sw.destroy(); } catch (e) {}
         try { if (old.grid) old.grid.destroy(); } catch (e) {}
     }
@@ -221,7 +237,7 @@
         var d = readData();
         if (!d || !d.rows || !d.rows.length) return;
         state = { host: host, bar: bar, data: d, grid: null, want: false, failed: false, sw: null, leaving: false,
-            groups: byId('roGroups'), note: byId('roGridNote') };
+            groups: byId('roGroups'), note: byId('roGridNote'), presenceBox: null };
         document.addEventListener('submit', onSubmit, true);
         try {
             state.sw = window.RhSheetGrid.viewSwitch(VIEW_KEY, {

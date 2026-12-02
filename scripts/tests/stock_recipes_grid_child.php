@@ -10,6 +10,8 @@ if (PHP_SAPI !== 'cli') { http_response_code(403); exit("CLI only.\n"); }
  *   view: GET (the parent keeps the HTML through cfg.dump_html)
  *   grid: POST action=grid_save, rows_json from "rows" (JSON list; id "@1A" = Dish1's line for A, "@2C" = Dish2's for C)
  *   form: POST action=save_recipe for dish "dish" (1|2) with the form's own arrays from "form" (ingredient "@A".."@C")
+ *   delete: POST action=delete_recipe for dish "dish" (1|2)
+ * dup=1: Dish1 also holds A 0.15 kg at 100 % on a third line (an old recipe with the same ingredient twice).
  */
 if ((string)($_POST['logfail'] ?? '') === '1') {
     // Test only: the value change log cannot write. Defined before the page loads, so its require of
@@ -52,6 +54,10 @@ foreach ([1 => [5000, ['A' => [0.25, 100], 'B' => [0.1, 80]]], 2 => [3000, ['A' 
         $pdo->prepare("INSERT INTO stock_recipe_ingredients (recipe_id, ingredient_id, quantity_per_portion, yield_percent) VALUES (?, ?, ?, ?)")->execute([$rid, $ing[$t], $q, $y]);
         $ids['@' . $n . $t] = (int)$pdo->lastInsertId();
     }
+    if ($n === 1 && (string)($_POST['dup'] ?? '') === '1') {
+        // An old recipe with the same ingredient twice: Dish1 also holds A 0.15 kg at 100 % on a later line.
+        $pdo->prepare("INSERT INTO stock_recipe_ingredients (recipe_id, ingredient_id, quantity_per_portion, yield_percent) VALUES (?, ?, 0.15, 100)")->execute([$rid, $ing['A']]);
+    }
 }
 
 chdir($root . '/admin');
@@ -78,6 +84,13 @@ if ($sc === 'view') {
     $_POST = ['csrf_token' => $csrfTok, 'action' => 'save_recipe', 'menu_item_id' => (string)$dish[$n], 'menu_type' => $slug, 'portions_per_recipe' => '1',
         'ingredient_id' => $ingIds, 'quantity_per_portion' => (array)($f['quantity_per_portion'] ?? []), 'yield_percent' => (array)($f['yield_percent'] ?? []),
         'entry_measure' => array_fill(0, count($ingIds), '')];
+    $_GET = [];
+    $_REQUEST = $_POST;
+    $_SERVER['REQUEST_METHOD'] = 'POST';
+    require $root . '/admin/stock-recipes.php';
+} elseif ($sc === 'delete') {
+    $n = (int)($_POST['dish'] ?? 1);
+    $_POST = ['csrf_token' => $csrfTok, 'action' => 'delete_recipe', 'menu_item_id' => (string)$dish[$n], 'menu_type' => $slug];
     $_GET = [];
     $_REQUEST = $_POST;
     $_SERVER['REQUEST_METHOD'] = 'POST';

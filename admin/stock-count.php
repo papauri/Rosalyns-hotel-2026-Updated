@@ -682,7 +682,7 @@ function scSaveCountLines(PDO $pdo, int $countId, array $post, array $user, bool
             $nm = (string)$nameQ->fetchColumn();
             $nameQ->closeCursor();
             $logRows[] = ['page' => 'stock-count.php', 'item' => $nm !== '' ? $nm : ('Item #' . $cl['ing']), 'id' => $cl['ing'],
-                'field' => 'Unit cost (opening count ' . (string)$count['reference'] . ')', 'old' => $cl['old'], 'new' => $cl['new'], 'kind' => 'number'];
+                'field' => 'Unit cost (opening count ' . (string)$count['reference'] . ')', 'old' => $cl['old'], 'new' => $cl['new'], 'kind' => 'number', 'decimals' => 4];
         }
         $logged = rh_value_log_record($pdo, $logRows);
         if ($logged['failed'] > 0) {
@@ -1111,6 +1111,8 @@ if (!$error && $_SERVER['REQUEST_METHOD'] === 'POST' && scPostTruncated($_POST))
                 if (isset($_POST['lines_json']) || !empty($_POST['line'])) {
                     try {
                         scSaveCountLines($pdo, $countId, $_POST, $user, $canApprove);
+                    } catch (PDOException $dbEx) {
+                        throw $dbEx; // a database error: logged and shown as a plain message by the catch below, never raw
                     } catch (RuntimeException $saveEx) {
                         throw new RuntimeException(rtrim($saveEx->getMessage()) . ' The count was not submitted.');
                     }
@@ -1667,8 +1669,10 @@ if (!$error && $_SERVER['REQUEST_METHOD'] === 'POST' && scPostTruncated($_POST))
             if (!empty($scApproveLock)) scReleaseApproveLock($pdo, $scApproveLock);
             if (!empty($scStartLock)) scReleaseApproveLock($pdo, $scStartLock);
             if (!empty($scStartGate)) scReleaseApproveLock($pdo, $scStartGate);
-            if (!($e instanceof RuntimeException)) $scErrorOpenId = 0;
-            if ($e instanceof RuntimeException) {
+            // A database error (PDOException is a RuntimeException too) is never shown raw: logged, plain message.
+            $scUserMsg = $e instanceof RuntimeException && !($e instanceof PDOException);
+            if (!$scUserMsg) $scErrorOpenId = 0;
+            if ($scUserMsg) {
                 $error = $e->getMessage();
             } else {
                 error_log('stock-count: ' . get_class($e) . ': ' . $e->getMessage());
@@ -2112,7 +2116,12 @@ $csrf_token = generateCsrfToken();
                 try {
                     $fixPlan = scMeasureFixPlan($pdo, (int)$activeCount['id'], (int)$_GET['fix'], false);
                 } catch (RuntimeException $fe) {
-                    $fixErr = $fe->getMessage();
+                    if ($fe instanceof PDOException) { // a database error is never shown raw
+                        error_log('stock-count measure fix preview: ' . $fe->getMessage());
+                        $fixErr = 'The correction could not be worked out. Nothing was changed. Reload the page and try again.';
+                    } else {
+                        $fixErr = $fe->getMessage();
+                    }
                 } catch (Throwable $fe) {
                     error_log('stock-count measure fix preview: ' . $fe->getMessage());
                     $fixErr = 'The correction could not be worked out. Nothing was changed. Reload the page and try again.';
@@ -2197,7 +2206,9 @@ $csrf_token = generateCsrfToken();
                     'mode' => $glMode,
                     'm' => $glm ? ['n' => (float)$glm['n'], 'side' => (string)$glm['side'],
                         'big' => rh_stock_measure_plural((string)$glm['big'], 2), 'small' => rh_stock_measure_plural((string)$glm['small'], 2),
-                        'stock' => rh_stock_measure_plural((string)$glm[$glm['side']], 2)] : null,
+                        'stock' => rh_stock_measure_plural((string)$glm[$glm['side']], 2),
+                        // the names as saved, singular ("shot", "bottle"), for the grid's Small unit column
+                        'measure_big_name' => (string)$glm['big'], 'measure_small_name' => (string)$glm['small']] : null,
                 ];
                 if (!$blindCount) { // never in the page for the counter of a blind count
                     $gr['start'] = number_format((float)$gl['system_quantity'], 6, '.', '');

@@ -105,12 +105,7 @@ if (!function_exists('rh_recipe_validate_lines')) {
         $rs = $pdo->prepare("SELECT id FROM stock_recipes WHERE menu_item_id = ? AND menu_type = ?");
         $rs->execute([$itemId, $type]);
         $recipeId = (int)($rs->fetchColumn() ?: 0);
-        $oldAmounts = [];
-        if ($recipeId > 0) {
-            $oa = $pdo->prepare("SELECT ingredient_id, quantity_per_portion FROM stock_recipe_ingredients WHERE recipe_id = ?");
-            $oa->execute([$recipeId]);
-            foreach ($oa->fetchAll(PDO::FETCH_ASSOC) as $r) { $oldAmounts[(int)$r['ingredient_id']] = (float)$r['quantity_per_portion']; }
-        }
+        $oldAmounts = $recipeId > 0 ? rh_recipe_amount_lines($pdo, $recipeId) : [];
         if ($recipeId === 0) {
             $ins = $pdo->prepare("INSERT INTO stock_recipes (menu_item_id, menu_type, portions_per_recipe, created_by) VALUES (?, ?, ?, ?)");
             $ins->execute([$itemId, $type, $portions, $userId]);
@@ -138,42 +133,63 @@ if (!function_exists('rh_recipe_validate_lines')) {
         }
 
         $newAmounts = [];
-        foreach ($lines as $ln) { $newAmounts[(int)$ln[0]] = (float)$ln[1]; }
+        foreach ($lines as $ln) { $newAmounts[] = [(int)$ln[0], (float)$ln[1]]; }
         rh_recipe_amount_log($pdo, $itemId, $oldAmounts, $newAmounts);
         return $saved;
     }
 
+    /** A recipe's saved lines in their saved order, as rh_recipe_amount_log takes them: [[ingredient_id, qty per portion], ...]. */
+    function rh_recipe_amount_lines(PDO $pdo, int $recipeId): array
+    {
+        $oa = $pdo->prepare("SELECT ingredient_id, quantity_per_portion FROM stock_recipe_ingredients WHERE recipe_id = ? ORDER BY id");
+        $oa->execute([$recipeId]);
+        $out = [];
+        foreach ($oa->fetchAll(PDO::FETCH_ASSOC) as $r) { $out[] = [(int)$r['ingredient_id'], (float)$r['quantity_per_portion']]; }
+        return $out;
+    }
+
     /**
-     * Value change log for recipe amounts (owner 2026-11-29): one "value_change" row per ingredient whose amount per
+     * Value change log for recipe amounts (owner 2026-11-29): one "value_change" row per recipe line whose amount per
      * portion really changed (compared at 6 decimals, as saved). Item = the dish, field = "Amount of <ingredient>",
-     * kind number. A line added reads "none -> 0.25", a line removed "0.25 -> removed". Runs inside the caller's
-     * transaction; a failed log write throws, so the recipe and its log are saved together or not at all.
-     * $old / $new: [ingredient_id => quantity per portion].
+     * kind number, each amount followed by the ingredient's stock unit ("0.25 kg -> 0.3 kg"). A line added reads
+     * "none -> 0.25 kg", a line removed "0.25 kg -> removed" (also when the whole recipe is deleted). An old recipe that
+     * holds the same ingredient on more than one line logs each line ("Amount of Flour (line 2)"), paired in saved order.
+     * Runs inside the caller's transaction; a failed log write throws, so the recipe and its log are saved together or
+     * not at all. $old / $new: [[ingredient_id, quantity per portion], ...] in line order.
      * @throws RuntimeException
      */
     function rh_recipe_amount_log(PDO $pdo, int $itemId, array $old, array $new): void
     {
         $fmt = static fn(float $q): string => number_format(round($q, 6), 6, '.', '');
+        $byIng = [];
+        foreach (['o' => $old, 'n' => $new] as $side => $list) {
+            foreach ($list as $ln) { $byIng[(int)$ln[0]][$side][] = $fmt((float)$ln[1]); }
+        }
         $ids = [];
-        foreach (array_unique(array_merge(array_keys($old), array_keys($new))) as $iid) {
-            $o = isset($old[$iid]) ? $fmt($old[$iid]) : null;
-            $n = isset($new[$iid]) ? $fmt($new[$iid]) : null;
-            if ($o !== $n) $ids[(int)$iid] = [$o, $n];
+        foreach ($byIng as $iid => $sides) {
+            $o = $sides['o'] ?? [];
+            $n = $sides['n'] ?? [];
+            $cnt = max(count($o), count($n));
+            for ($i = 0; $i < $cnt; $i++) {
+                if (($o[$i] ?? null) !== ($n[$i] ?? null)) $ids[] = [$iid, $cnt > 1 ? $i + 1 : 0, $o[$i] ?? null, $n[$i] ?? null];
+            }
         }
         if (!$ids) return;
-        $ph = implode(',', array_fill(0, count($ids), '?'));
-        $ns = $pdo->prepare("SELECT id, name FROM stock_ingredients WHERE id IN ($ph)");
-        $ns->execute(array_keys($ids));
+        $ingIds = array_values(array_unique(array_map(static fn($x) => $x[0], $ids)));
+        $ph = implode(',', array_fill(0, count($ingIds), '?'));
+        $ns = $pdo->prepare("SELECT id, name, unit FROM stock_ingredients WHERE id IN ($ph)");
+        $ns->execute($ingIds);
         $names = [];
-        foreach ($ns->fetchAll(PDO::FETCH_ASSOC) as $r) { $names[(int)$r['id']] = (string)$r['name']; }
+        $units = [];
+        foreach ($ns->fetchAll(PDO::FETCH_ASSOC) as $r) { $names[(int)$r['id']] = (string)$r['name']; $units[(int)$r['id']] = trim((string)($r['unit'] ?? '')); }
         $ds = $pdo->prepare("SELECT item_name FROM menu_items WHERE id = ?");
         $ds->execute([$itemId]);
         $dish = (string)($ds->fetchColumn() ?: '');
         $changes = [];
-        foreach ($ids as $iid => [$o, $n]) {
+        foreach ($ids as [$iid, $lineNo, $o, $n]) {
             $changes[] = ['page' => 'stock-recipes.php', 'item' => $dish, 'id' => $itemId,
-                'field' => 'Amount of ' . ($names[$iid] ?? 'item #' . $iid), 'kind' => 'number',
-                'old' => $o ?? 'none', 'new' => $n ?? 'removed'];
+                'field' => 'Amount of ' . ($names[$iid] ?? 'item #' . $iid) . ($lineNo > 0 ? ' (line ' . $lineNo . ')' : ''), 'kind' => 'number',
+                'old' => $o ?? 'none', 'new' => $n ?? 'removed', 'unit' => $units[$iid] ?? ''];
         }
         usort($changes, static fn($a, $b) => strcmp($a['field'], $b['field']));
         $logged = rh_value_log_record($pdo, $changes);
@@ -445,7 +461,20 @@ if (!$error && $_SERVER['REQUEST_METHOD'] === 'POST') {
                 }
                 // Use the raw type directly — no fallback. A recipe only exists for its actual type,
                 // so falling back to 'food' would silently delete the wrong recipe.
-                $pdo->prepare("DELETE FROM stock_recipes WHERE menu_item_id = ? AND menu_type = ?")->execute([$itemId, $typeRaw3]);
+                // The removed amounts are logged ("0.25 kg -> removed") in the same transaction: deleted and logged
+                // together, or neither (a failed log write throws and the catch below rolls the delete back).
+                rh_with_create_lock($pdo, 'stock_recipe', function () use ($pdo, $itemId, $typeRaw3) {
+                    $pdo->beginTransaction();
+                    $rs = $pdo->prepare("SELECT id FROM stock_recipes WHERE menu_item_id = ? AND menu_type = ? ORDER BY id");
+                    $rs->execute([$itemId, $typeRaw3]);
+                    $oldLines = [];
+                    foreach ($rs->fetchAll(PDO::FETCH_COLUMN) as $rid) {
+                        $oldLines = array_merge($oldLines, rh_recipe_amount_lines($pdo, (int)$rid));
+                    }
+                    $pdo->prepare("DELETE FROM stock_recipes WHERE menu_item_id = ? AND menu_type = ?")->execute([$itemId, $typeRaw3]);
+                    rh_recipe_amount_log($pdo, $itemId, $oldLines, []);
+                    $pdo->commit();
+                });
                 $message = 'Recipe deleted.';
             }
         } catch (Throwable $e) {

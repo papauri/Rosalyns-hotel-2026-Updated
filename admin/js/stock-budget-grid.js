@@ -116,9 +116,11 @@
             }
             if (o.mode !== n.mode) review.push({ item: name, field: 'Budget by', old: MODE_LABEL[o.mode] || o.mode, new: MODE_LABEL[n.mode] || n.mode, kind: 'text' });
             if (o.value !== n.value) {
-                // 'number' to 2 decimals prints like money but is not a price ("Check this price" is for item prices).
+                // 'number' to 2 decimals prints like money but is not a price. A move of more than half on the same kind of
+                // line (amount to amount, % to %) is flagged "Check this amount", as a big price move is.
                 review.push({ item: name, field: n.mode === 'target_pct' ? '% of sales' : (n.mode === 'fixed' ? 'Amount' : 'Amount or %'),
-                    old: o.value, new: n.value, kind: 'number', decimals: 2 });
+                    old: o.value, new: n.value, kind: 'number', decimals: 2,
+                    check: o.mode !== '' && o.mode === n.mode && o.value !== '' && n.value !== '' });
             }
             if (o.control !== n.control) review.push({ item: name, field: 'When over', old: CONTROL_LABEL[o.control] || o.control, new: CONTROL_LABEL[n.control] || n.control, kind: 'text' });
         });
@@ -197,8 +199,24 @@
         state.note = n;
     }
 
+    /* "Also open right now" (js/edit-presence.js, api/presence.php?editing=stock-budget&id=YYYYMM): in the grid's toolbar
+       while the grid shows, gone in List view. A warning only; it never blocks a save. */
+    function presence(on) {
+        var id = parseInt(state.data.presenceId, 10) || 0;
+        if (on && state.grid && id > 0 && window.RhSheetGrid.presenceBox) {
+            if (!state.presenceBox) state.presenceBox = window.RhSheetGrid.presenceBox('stock-budget', id);
+            if (!state.presenceBox.parentNode) state.grid.toolbar.appendChild(state.presenceBox);
+        } else if (state.presenceBox && state.presenceBox.parentNode) {
+            state.presenceBox.parentNode.removeChild(state.presenceBox);
+        }
+        if (window.RHEditPresence && typeof window.RHEditPresence.refresh === 'function') {
+            try { window.RHEditPresence.refresh(); } catch (e) {}
+        }
+    }
+
     function apply() {
         var on = state.want && !!state.grid;
+        presence(on);
         state.host.hidden = !on;
         var page = state.host.closest('.content');
         if (page) {
@@ -233,6 +251,7 @@
         if (!state) return;
         var old = state;
         state = null;
+        try { if (old.presenceBox && old.presenceBox.parentNode) old.presenceBox.parentNode.removeChild(old.presenceBox); } catch (e) {}
         try { if (old.sw) old.sw.destroy(); } catch (e) {}
         try { if (old.grid) old.grid.destroy(); } catch (e) {}
     }
@@ -253,7 +272,7 @@
         if (!host || !bar || !window.RhSheetGrid || !window.RhSheetReview) return;
         var d = readData();
         if (!d || !d.rows || !d.rows.length) return;
-        state = { host: host, bar: bar, data: d, grid: null, meta: {}, want: false, failed: false, sw: null, note: null, leaving: false };
+        state = { host: host, bar: bar, data: d, grid: null, meta: {}, want: false, failed: false, sw: null, note: null, leaving: false, presenceBox: null };
         try {
             state.sw = window.RhSheetGrid.viewSwitch(VIEW_KEY, {
                 onGrid: function () { mode(true); },

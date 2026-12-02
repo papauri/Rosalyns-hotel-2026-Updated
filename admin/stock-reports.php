@@ -179,7 +179,8 @@ if (($_GET['export'] ?? '') === 'csv') {
 $srGridCap = 2000;
 $srListPerPage = $perPage;
 $srPagedTab = in_array($tab, ['stock_in', 'wastage', 'adjustments', 'profit', 'pva'], true);
-$srViewAsked = (string)($_GET['view'] ?? ($_COOKIE['rh_sr_view'] ?? ''));
+// Only a plain text value counts (?view[]= or a rh_sr_view[] cookie is ignored, never a PHP warning).
+$srViewAsked = is_string($_GET['view'] ?? null) ? $_GET['view'] : (is_string($_COOKIE['rh_sr_view'] ?? null) ? $_COOKIE['rh_sr_view'] : '');
 $srGridAll = $srPagedTab && $srViewAsked === 'grid' && ($_GET['export'] ?? '') !== 'csv';
 if ($srGridAll) {
     $page = 1;

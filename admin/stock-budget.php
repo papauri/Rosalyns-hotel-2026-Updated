@@ -150,6 +150,8 @@ if ($c) {
     foreach ($c['lines'] as $l) if (empty($l['is_all'])) $sbAdd((string)$l['category'], $l);
     foreach ($categories as $cat) $sbAdd((string)$cat, null);
     $sbGridData = ['rows' => $sbGridRows, 'currency' => $currency_symbol, 'month' => $c['info']['label'] ?? $ym,
+        // "Also open right now" (api/presence.php?editing=stock-budget): one record per month, id YYYYMM (a save replaces the month's lines).
+        'presenceId' => (int)str_replace('-', '', substr((string)$ym, 0, 7)),
         'readOnly' => !$canManage || $isPast || (function_exists('rh_view_only_reason') && rh_view_only_reason() !== ''),
         'why' => $isPast ? 'Past months are closed.' : (!$canManage ? 'Only people allowed to set stock budgets can change them.' : '')];
 }
@@ -616,6 +618,7 @@ $bar = static function (float $budget, float $spent, float $comm, float $monthPc
     <?php if ($sbGridData): ?>
     <script src="js/sheet-grid.js?v=<?php echo @filemtime(__DIR__ . '/js/sheet-grid.js'); ?>"></script>
     <script src="js/sheet-review.js?v=<?php echo @filemtime(__DIR__ . '/js/sheet-review.js'); ?>"></script>
+    <script src="js/edit-presence.js?v=<?php echo (int)@filemtime(__DIR__ . '/js/edit-presence.js'); ?>"></script>
     <script src="js/stock-budget-grid.js?v=<?php echo @filemtime(__DIR__ . '/js/stock-budget-grid.js'); ?>"></script>
     <script>if (window.RhStockBudgetGrid) window.RhStockBudgetGrid.boot();</script>
     <?php endif; ?>

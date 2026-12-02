@@ -107,22 +107,11 @@
         return { big: String(big), small: trimZeros((Math.round((smalls - big * n) * 1e6) / 1e6).toFixed(6)) };
     }
 
-    /* The page sends the measure names in the plural (rh_stock_measure_plural: +"es" after s/x/z/ch/sh, else +"s").
-       Back to one: the line's unit when it is that word, else the matching stem ("glasses" -> glass, "cases" -> case). */
-    function pluralOf(w) { return /(s|x|z|ch|sh)$/i.test(w) ? w + 'es' : w + 's'; }
-    function oneOf(word, unit) {
-        var w = String(word);
-        if (!blank(unit) && pluralOf(String(unit)) === w) return String(unit);
-        var es = w.slice(0, -2);
-        if (/es$/i.test(w) && /(ss|x|z|ch|sh)$/i.test(es) && pluralOf(es) === w) return es;
-        var s = w.slice(0, -1);
-        return /s$/i.test(w) && pluralOf(s) === w ? s : w;
-    }
-
-    /* "shot, 25 per bottle" from the line's count measure (display only), or "–" when it has none. */
-    function smallUnitText(m, unit) {
-        if (!m || blank(m.small) || blank(m.big) || blank(m.n)) return '–';
-        return oneOf(m.small, unit) + ', ' + plain(m.n, 6) + ' per ' + oneOf(m.big, unit);
+    /* "shot, 25 per bottle" from the line's count measure (display only), or "–" when it has none. The page sends the
+       names as saved (measure_small_name / measure_big_name, singular) next to the plural ones used for labels. */
+    function smallUnitText(m) {
+        if (!m || blank(m.measure_small_name) || blank(m.measure_big_name) || blank(m.n)) return '–';
+        return String(m.measure_small_name) + ', ' + plain(m.n, 6) + ' per ' + String(m.measure_big_name);
     }
 
     function rowsFrom(d) {
@@ -132,7 +121,7 @@
             var inp = d.readOnly ? null : inputsFor(form, r.id);
             var mode = measureMode(inp, r);
             var cells = {
-                name: r.name, category: r.category, unit: r.unit, small_unit: smallUnitText(r.m, r.unit),
+                name: r.name, category: r.category, unit: r.unit, small_unit: smallUnitText(r.m),
                 _id: r.id, _m: r.m || null, _mode: mode, _unit: r.unit, _typed: r.typed || '', _cost: r.cost,
                 _sys: r.sys === undefined ? null : r.sys, _var: r['var'], _varc: r.var_cost
             };

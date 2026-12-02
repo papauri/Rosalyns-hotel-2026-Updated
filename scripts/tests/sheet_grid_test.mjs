@@ -295,5 +295,49 @@ ok('review and grid format money the same', [0, 0.5, 12.3, 8500, 1234567.89, 0.0
     ok('review: no decimals = as before', R.formatValue(0.013, 'number') === '0.013');
 }
 
+// ---- LATER round (owner 2026-11-30): no 6-decimal cap, saved values at the column decimals, PHP rounding, amount checks
+{
+    const Q8 = { key: 'q', label: 'Qty', type: 'number', step: 0.00000001 };
+    ok('copy: 8 decimals are not cut to 6', L.formatValue(0.00000012, Q8) === '0.00000012' && L.plainNumber(1.12345678) === '1.12345678');
+    ok('copy: float noise is not shown (0.1 + 0.2)', L.plainNumber(0.1 + 0.2) === '0.3' && L.formatMoney(0.1 + 0.2) === '0.30');
+    ok('copy: no exponent text for tiny or huge values', L.plainNumber(1e-7) === '0.0000001' && L.plainNumber(1.5e21) === '1500000000000000000000' && L.plainNumber(-2.5e-7) === '-0.00000025');
+    ok('money keeps more than 6 decimals of an old value', L.formatMoney(0.00000125) === '0.00000125');
+    const s8 = { readOnly: false, columns: [{ key: 'name', label: 'Item', type: 'text', readOnly: true }, Q8],
+        rows: [{ id: 1, label: 'A', cells: { name: 'A', q: 0.12345678 } }, { id: 2, label: 'B', cells: { name: 'B', q: 1 } }] };
+    const f8 = L.planFill(s8, { r1: 0, c1: 1, r2: 1, c2: 1 });
+    ok('fill down: an 8-decimal value fills at 8 decimals (not refused, not cut)', f8.apply.length === 1 && f8.apply[0].new === 0.12345678 && !f8.skipped.length, f8);
+    ok('review and grid still format money the same', [0, 0.5, 12.3, 8500, 1234567.89, 0.0125, 0.00000125, 0.1 + 0.2].every(v => R.formatValue(v, 'money') === L.formatMoney(v)));
+
+    const P4 = { key: 'c', label: 'Cost', type: 'number', step: 0.0001 };
+    const M = { key: 'p', label: 'Price', type: 'money' };
+    ok('save value: number padded to the step ("0.0130")', L.saveValue(0.013, P4) === '0.0130' && L.saveValue('0.013', P4) === '0.0130');
+    ok('save value: extra stored decimals kept, not rounded away', L.saveValue(0.01255, P4) === '0.01255');
+    ok('save value: money at 2 decimals, no commas', L.saveValue(8500, M) === '8500.00' && L.saveValue('8,500.5', M) === '8500.50');
+    ok('save value: no step = as typed, no padding', L.saveValue(12.5, { type: 'number' }) === '12.5');
+    ok('save value: blank = null; text, select and yes/no as they are', L.saveValue('', P4) === null && L.saveValue(null, M) === null
+        && L.saveValue(true, { type: 'bool' }) === true && L.saveValue('7', { type: 'select' }) === '7' && L.saveValue(' a ', { type: 'text' }) === ' a ');
+    const sc = L.saveChanges([{ id: 3, key: 'c', old: '0.0125', new: 0.013, item: 'X', field: 'Cost', kind: 'number' },
+        { id: 3, key: 'p', old: 8500, new: null, item: 'X', field: 'Price', kind: 'money' }], [P4, M]);
+    ok('saveChanges: old and new both plain text at the column decimals; other keys kept',
+        eq(sc, [{ id: 3, key: 'c', old: '0.0125', new: '0.0130', item: 'X', field: 'Cost', kind: 'number' },
+            { id: 3, key: 'p', old: '8500.00', new: null, item: 'X', field: 'Price', kind: 'money' }]), sc);
+
+    // PHP round() (8.x, pre-rounding): half away from zero; Math.round(x * 100) / 100 is wrong on these.
+    const php = [[1.005, 2, 1.01], [2.675, 2, 2.68], [0.285, 2, 0.29], [-0.005, 2, -0.01], [1.00005, 4, 1.0001], [0.334665, 2, 0.33],
+        [12.345, 2, 12.35], [25 / 6, 4, 4.1667], [0.125, 2, 0.13], [1.0049999999, 2, 1], [0, 2, 0], [-0, 2, 0]];
+    const bad = php.filter(([v, d, w]) => L.phpRound(v, d) !== w).map(([v, d, w]) => [v, d, w, L.phpRound(v, d)]);
+    ok('phpRound matches PHP round() on half-cents and odd values', bad.length === 0, bad);
+
+    ok('review: check:true flags a big non-price move', R.flag({ kind: 'number', check: true, old: '1000.00', new: '1600.00' })
+        && R.flag({ kind: 'number', check: true, old: '1000.00', new: '400.00' }) && !R.flag({ kind: 'number', check: true, old: '1000.00', new: '1400.00' }));
+    ok('review: check:true from or to 0 is flagged; without check never', R.flag({ kind: 'number', check: true, old: '', new: '5.00' })
+        && !R.flag({ kind: 'number', old: '1000', new: '9000' }));
+    ok('review: a check:true change is not counted as a price', R.summary([{ kind: 'number', check: true }]) === '1 change' && !R.isPrice({ kind: 'number', check: true }));
+    ok('review: flag words "Check this amount" vs "Check this price"', R.flagLabel({ kind: 'number', check: true }) === 'Check this amount' && R.flagLabel({ kind: 'money' }) === 'Check this price');
+    ok('review: count line names prices and amounts', R.checkLine([{ kind: 'money', old: 1, new: 0 }, { kind: 'number', check: true, old: 10, new: 100 }, { kind: 'number', check: true, old: 10, new: 0 }]) === ' 1 price and 2 amounts to check.'
+        && R.checkLine([{ kind: 'money', old: 1, new: 9 }]) === ' 1 price to check.' && R.checkLine([{ kind: 'text' }]) === '');
+    ok('review: decimals pad and never round away', R.formatValue('0.013', 'number', 4) === '0.0130' && R.formatValue(0.01255, 'number', 4) === '0.01255' && R.formatValue('1,234.5', 'number', 2) === '1,234.50');
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

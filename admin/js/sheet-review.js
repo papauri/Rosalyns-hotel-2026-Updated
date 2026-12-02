@@ -2,9 +2,13 @@
  * RhSheetReview: the shared "check your changes" list shown before a grid saves (owner FEATURE 2026-11-26,
  * .claude/SHEET_VIEW_PLAN.md Bundle A; used by every money column in the stock and menu grids).
  *
- *   RhSheetReview.open({title, changes: [{item, field, old, new, kind: 'money'|'number'|'text', price, decimals}], onConfirm, onCancel})
+ *   RhSheetReview.open({title, changes: [{item, field, old, new, kind: 'money'|'number'|'text', price, check, decimals, note}],
+ *                       lines: [text], onConfirm, onCancel})
  *     price: true marks a 'number' change as a price too (a cost kept to 4 decimals: counted, sorted and checked
- *     like money). decimals: show the values with exactly that many decimals (0.0125 -> 0.0130 at 4).
+ *     like money). check: true gives a non-price amount (a budget) the same 50% / from-or-to-0 check, marked
+ *     "Check this amount". decimals: show the values with at least that many decimals (0.013 -> 0.0130 at 4; more
+ *     decimals than that are kept, never rounded away). note: a short extra line under the change (an expiry date,
+ *     an over-delivery note). lines: extra lines at the top for the whole save (e.g. the wastage date).
  *     Lists every change, money first ("Chicken curry  Price  8,500.00 -> 9,000.00"), a count line ("12 changes,
  *     5 prices") and marks "Check this price" on a money change that moves by more than half either way, or from or
  *     to 0 / blank. Nothing is saved from here except through the Save button: onConfirm() may return a Promise; the
@@ -26,9 +30,10 @@
     /** A price: kind 'money', or any change marked price: true. */
     function isPrice(ch) { return !!ch && (ch.kind === 'money' || ch.price === true); }
 
-    /** True for a price change worth a second look: from or to 0 (blank = 0), or a move of more than 50% either way. */
+    /** True for a price change (or a change marked check: true, e.g. a budget amount) worth a second look: from or
+        to 0 (blank = 0), or a move of more than 50% either way. */
     function flag(ch) {
-        if (!isPrice(ch)) return false;
+        if (!isPrice(ch) && !(ch && ch.check === true)) return false;
         var a = num(ch.old), b = num(ch.new);
         if (isNaN(a) || isNaN(b)) return true;
         if (a === b) return false;
@@ -37,6 +42,20 @@
     }
 
     function plural(n, one, many) { return n + ' ' + (n === 1 ? one : many); }
+
+    /** The words on a flagged change: "Check this price", or "Check this amount" for a non-price (check: true). */
+    function flagLabel(ch) { return isPrice(ch) ? 'Check this price' : 'Check this amount'; }
+
+    /** " 2 prices to check." / " 1 amount to check." / " 1 price and 2 amounts to check." ('' when none). */
+    function checkLine(changes) {
+        var p = 0, a = 0;
+        changes.forEach(function (c) { if (flag(c)) { if (isPrice(c)) p++; else a++; } });
+        if (!p && !a) return '';
+        var parts = [];
+        if (p) parts.push(plural(p, 'price', 'prices'));
+        if (a) parts.push(plural(a, 'amount', 'amounts'));
+        return ' ' + parts.join(' and ') + ' to check.';
+    }
 
     /** "12 changes, 5 prices" (prices = money changes and changes marked price); "3 changes" when no price changed. */
     function summary(changes) {
@@ -52,10 +71,23 @@
         return money.concat(rest);
     }
 
+    /** |x| as plain decimal text, no exponent, no float noise, no decimal cap (the same as sheet-grid.js exactText). */
+    function exactText(x) {
+        var s = String(Number(Math.abs(x).toPrecision(15)));
+        var m = s.match(/^(\d)(?:\.(\d+))?e([+-])(\d+)$/i);
+        if (m) {
+            var digits = m[1] + (m[2] || ''), e = Number(m[4]);
+            if (m[3] === '-') s = '0.' + new Array(e).join('0') + digits;
+            else s = digits + new Array(Math.max(0, e - (digits.length - 1)) + 1).join('0');
+        }
+        if (s.indexOf('.') >= 0) s = s.replace(/0+$/, '').replace(/\.$/, '');
+        return s;
+    }
+
     function formatMoney(v) {
         var x = Number(v);
         if (!isFinite(x)) return String(v);
-        var s = Math.abs(x).toFixed(6).replace(/0+$/, '');
+        var s = exactText(x);
         var p = s.split('.');
         var frac = p[1] || '';
         while (frac.length < 2) frac += '0';
@@ -63,22 +95,25 @@
         var neg = x < 0 && (whole !== '0' || /[1-9]/.test(frac));
         return (neg ? '-' : '') + whole + '.' + frac;
     }
+    /** At least d decimals (padded: 0.013 at 4 -> 0.0130); a value with more keeps them all (never rounded away). */
     function fixedDecimals(v, d) {
-        var x = Number(v);
+        var x = Number(String(v).replace(/,/g, ''));
         if (!isFinite(x)) return String(v);
-        var p = Math.abs(x).toFixed(d).split('.');
+        var p = exactText(x).split('.');
+        var frac = p[1] || '';
+        while (frac.length < d) frac += '0';
         var whole = p[0].replace(/\B(?=(\d{3})+(?!\d))/g, ',');
-        var out = whole + (d > 0 ? '.' + p[1] : '');
+        var out = whole + (frac ? '.' + frac : '');
         return (x < 0 && /[1-9]/.test(out) ? '-' : '') + out;
     }
     function formatValue(v, kind, decimals) {
         if (v === null || v === undefined || v === '') return '(blank)';
-        if ((kind === 'money' || kind === 'number') && typeof decimals === 'number' && decimals >= 0 && decimals <= 6) return fixedDecimals(v, Math.floor(decimals));
+        if ((kind === 'money' || kind === 'number') && typeof decimals === 'number' && decimals >= 0 && decimals <= 10) return fixedDecimals(v, Math.floor(decimals));
         if (kind === 'money') return formatMoney(v);
         if (kind === 'number') {
             var x = Number(v);
             if (!isFinite(x)) return String(v);
-            var s = Math.abs(x).toFixed(6).replace(/0+$/, '').replace(/\.$/, '');
+            var s = exactText(x);
             return (x < 0 && s !== '0' ? '-' : '') + s;
         }
         if (v === true) return 'Yes';
@@ -86,7 +121,7 @@
         return String(v);
     }
 
-    var logic = { flag: flag, isPrice: isPrice, summary: summary, sortChanges: sortChanges, formatValue: formatValue };
+    var logic = { flag: flag, isPrice: isPrice, flagLabel: flagLabel, checkLine: checkLine, summary: summary, sortChanges: sortChanges, formatValue: formatValue };
     if (typeof module === 'object' && module && module.exports) module.exports = logic;
     if (typeof window === 'undefined' || !window.document || window.RhSheetReview) return;
 
@@ -140,10 +175,11 @@
         var body = el('div', 'modal__body');
         var count = el('p', 'rh-review__count', summary(list) + '.');
         count.id = id + '-count';
-        var flagged = list.filter(flag).length;
-        if (flagged) count.appendChild(el('span', 'rh-review__count-check', ' ' + plural(flagged, 'price', 'prices') + ' to check.'));
+        var checks = checkLine(list);
+        if (checks) count.appendChild(el('span', 'rh-review__count-check', checks));
         body.appendChild(count);
         body.appendChild(el('p', 'rh-review__note', 'Nothing is saved until you press Save.'));
+        (opts.lines || []).forEach(function (t) { if (t) body.appendChild(el('p', 'rh-review__line', t)); });
         var ul = el('ul', 'rh-review__list');
         list.forEach(function (c) {
             var li = el('li', 'rh-review__item' + (isPrice(c) ? ' is-money' : ''));
@@ -157,8 +193,9 @@
             li.appendChild(vals);
             if (flag(c)) {
                 li.classList.add('is-flagged');
-                li.appendChild(el('span', 'rh-review__flag', 'Check this price'));
+                li.appendChild(el('span', 'rh-review__flag', flagLabel(c)));
             }
+            if (c.note) li.appendChild(el('span', 'rh-review__detail', c.note));
             ul.appendChild(li);
         });
         body.appendChild(ul);

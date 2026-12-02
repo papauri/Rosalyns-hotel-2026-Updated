@@ -127,6 +127,24 @@ check(!$threw && $c === ['written' => 0, 'same' => 0, 'failed' => 2], 'a sink th
 $c = rh_value_log_record(null, [$changes[0]], ['id' => 1, 'username' => 'a']);
 check($c === ['written' => 0, 'same' => 0, 'failed' => 1], 'no database and no sink: failed, never throws', json_encode($c));
 check(rh_value_log_record(null, [], [], $sink) === ['written' => 0, 'same' => 0, 'failed' => 0], 'no changes: all zero');
+// ---- decimals and unit (LATER round 2026-11-30): old and new at the column's dp, the unit after numbers only ----
+$rows = [];
+$c = rh_value_log_record(null, [
+    ['page' => $pg, 'item' => 'Gin', 'id' => 3, 'field' => 'Unit cost', 'old' => '0.0130', 'new' => '0.0200', 'kind' => 'number', 'decimals' => 4],
+    ['page' => $pg, 'item' => 'Gin', 'id' => 3, 'field' => 'Unit cost', 'old' => '0.013', 'new' => '0.0130', 'kind' => 'number', 'decimals' => 4],
+    ['page' => $pg, 'item' => 'Soup', 'id' => 4, 'field' => 'Amount of Milk', 'old' => '0.25', 'new' => '0.3', 'kind' => 'number', 'unit' => 'L'],
+    ['page' => $pg, 'item' => 'Soup', 'id' => 4, 'field' => 'Amount of Salt', 'old' => '0.005', 'new' => 'removed', 'kind' => 'number', 'unit' => 'kg', 'decimals' => 6],
+    ['page' => $pg, 'item' => 'Soup', 'id' => 4, 'field' => 'Amount of Oil', 'old' => 'none', 'new' => '0.01255', 'kind' => 'number', 'unit' => 'L;x=y', 'decimals' => 4],
+], ['id' => 1, 'username' => 'a'], $sink);
+check($c === ['written' => 4, 'same' => 1, 'failed' => 0], 'decimals: 0.013 vs 0.0130 is still no change', json_encode($c));
+check(str_ends_with((string)($rows[0][3] ?? ''), 'old=0.0130; new=0.0200'), 'decimals 4: "0.0130" stays "0.0130", not "0.013"', (string)($rows[0][3] ?? ''));
+check(str_ends_with((string)($rows[1][3] ?? ''), 'old=0.25 L; new=0.3 L'), 'unit after both numbers: "0.25 L -> 0.3 L"', (string)($rows[1][3] ?? ''));
+check(str_ends_with((string)($rows[2][3] ?? ''), 'old=0.005000 kg; new=removed'), 'unit and dp on the number only, never on "removed"', (string)($rows[2][3] ?? ''));
+check(str_ends_with((string)($rows[3][3] ?? ''), 'old=none; new=0.01255 L x y'), 'more decimals than asked are kept; ; and = in a unit are made plain', (string)($rows[3][3] ?? ''));
+check(rh_value_log_parse((string)($rows[3][3] ?? ''))['new'] === '0.01255 L x y', 'a unit never breaks the read-back');
+check(rh_value_log_sentence((string)($rows[1][3] ?? '')) === 'Changed Soup Amount of Milk from 0.25 L to 0.3 L', 'sentence shows the unit', rh_value_log_sentence((string)($rows[1][3] ?? '')));
+check(rh_value_log_details($pg, 'X', 1, 'P', '8500', '9000', 'money', ['decimals' => 4, 'unit' => 'MK']) === rh_value_log_details($pg, 'X', 1, 'P', '8500', '9000', 'money'), 'money ignores decimals and unit (always 2 dp)');
+
 $src = (string)file_get_contents($root . '/admin/includes/value-change-log.php');
 check(preg_match('/->(beginTransaction|commit|rollBack)\s*\(/', $src) === 0, 'the helper never begins, commits or rolls back a transaction');
 

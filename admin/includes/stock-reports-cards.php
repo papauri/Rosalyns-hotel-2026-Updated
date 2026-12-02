@@ -39,6 +39,10 @@ function stock_reports_card_amount(float $qty, string $unit, ?array $measureRow)
     if ($num === '') {
         $num = '0';
     }
+    // A blank unit (grouped as "units", as the old card did) shows just the number: "1", never "1 units".
+    if (trim($unit) === '' || strtolower(trim($unit)) === 'units') {
+        return $num;
+    }
     $name = stock_reports_unit_is_word($unit) ? rh_stock_measure_plural($unit, abs($qty)) : $unit;
     return $num . ' ' . $name;
 }

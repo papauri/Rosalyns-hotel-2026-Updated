@@ -319,6 +319,7 @@ if (!$error && $groups) {
     <?php if ($roGridData): ?>
     <script src="js/sheet-grid.js?v=<?php echo @filemtime(__DIR__ . '/js/sheet-grid.js'); ?>"></script>
     <script src="js/sheet-review.js?v=<?php echo @filemtime(__DIR__ . '/js/sheet-review.js'); ?>"></script>
+    <script src="js/edit-presence.js?v=<?php echo (int)@filemtime(__DIR__ . '/js/edit-presence.js'); ?>"></script>
     <script src="js/stock-reorder-grid.js?v=<?php echo @filemtime(__DIR__ . '/js/stock-reorder-grid.js'); ?>"></script>
     <script>if (window.RhStockReorderGrid) window.RhStockReorderGrid.boot();</script>
     <?php endif; ?>

@@ -44,6 +44,11 @@ $tz = new DateTimeZone(date_default_timezone_get());
 $now = new DateTimeImmutable('2031-03-11 12:00:00', $tz);   // 10.5 of 31 days gone
 $expectedPct = 10.5 / 31 * 100;
 
+// Budget history written by this run: new ids, by the test admin, in the far-future test months (2031 / 2032).
+$auditFrom = (int)col($pdo, "SELECT COALESCE(MAX(id), 0) FROM stock_budget_audit");
+$auditMine = static fn(): array => array_map('intval', $pdo->query("SELECT id FROM stock_budget_audit WHERE id > " . $auditFrom
+    . " AND user_id = " . $adminId . " AND budget_month >= '2031-01-01' AND budget_month < '2033-01-01'")->fetchAll(PDO::FETCH_COLUMN));
+
 $pdo->beginTransaction();
 try {
     $mkIng = function (string $cat, string $name) use ($pdo, $run): int {
@@ -81,6 +86,26 @@ try {
     check(!$r['ok'], 'Save: target % above 100 is refused');
     $r = rh_sbud_save($pdo, '2020-01', [['category' => $catA, 'mode' => 'fixed', 'amount' => '5']], $adminId, 'manual', $now);
     check(!$r['ok'], 'Save: a past month is closed');
+    // LATER 9: every bad line is named, not just the first; the same category twice is refused, never "last wins".
+    $auditBefore = (int)col($pdo, "SELECT COUNT(*) FROM stock_budget_audit WHERE budget_month = ?", [$ym . '-01']);
+    $r = rh_sbud_save($pdo, $ym, [
+        ['category' => $catA, 'mode' => 'target_pct', 'target_pct' => '150'],
+        ['category' => 'Not a category ' . $run, 'mode' => 'fixed', 'amount' => '5'],
+        ['category' => $catB, 'mode' => 'fixed', 'amount' => '-1'],
+    ], $adminId, 'manual', $now);
+    check(!$r['ok'] && strpos($r['error'], 'target % for ' . $catA) !== false && strpos($r['error'], '"Not a category ' . $run . '"') !== false
+        && strpos($r['error'], 'budget for ' . $catB . ' must be between') !== false, 'Save: the error names every bad line (three here)', $r['error']);
+    $r = rh_sbud_save($pdo, $ym, [
+        ['category' => $catA, 'mode' => 'fixed', 'amount' => '1000', 'control' => 'warn'],
+        ['category' => $catB, 'mode' => 'fixed', 'amount' => '500', 'control' => 'approval'],
+        ['category' => mb_strtoupper($catA), 'mode' => 'fixed', 'amount' => '2000', 'control' => 'warn'],
+        ['category' => $catA, 'mode' => 'fixed', 'amount' => '3000', 'control' => 'warn'],
+    ], $adminId, 'manual', $now);
+    check(!$r['ok'] && substr_count($r['error'], 'more than once') === 1 && strpos($r['error'], 'budget for ' . $catA . ' is given more than once') !== false,
+        'Save: the same category twice (any spelling) is refused once, with a clear message', $r['error']);
+    check((float)col($pdo, "SELECT amount FROM stock_budgets WHERE budget_month = ? AND category = ?", [$ym . '-01', $catA]) === 1000.0
+        && (int)col($pdo, "SELECT COUNT(*) FROM stock_budget_audit WHERE budget_month = ?", [$ym . '-01']) === $auditBefore,
+        'Save: a refused save changes nothing and writes no history');
 
     // --- Spent / committed / left -------------------------------------------------------------
     $goodsIn($ingA, 300, '2031-03-03 10:00:00');
@@ -417,6 +442,12 @@ rh_sbud_sales_provider(null);
 if ($pdo->inTransaction()) { $pdo->rollBack(); }
 check((int)col($pdo, "SELECT COUNT(*) FROM stock_budgets WHERE category LIKE 'ZZT-%'") === 0, 'Rollback: no test budget lines left behind');
 check((int)col($pdo, "SELECT COUNT(*) FROM stock_ingredients WHERE name LIKE ?", ['%' . $run]) === 0, 'Rollback: no test ingredients left behind');
+// Safety net: budget history this run wrote that outlived the rollback (an implicit commit) is removed by id.
+$leftAudit = $auditMine();
+if ($leftAudit) {
+    $pdo->prepare("DELETE FROM stock_budget_audit WHERE id IN (" . implode(',', array_fill(0, count($leftAudit), '?')) . ")")->execute($leftAudit);
+}
+check($leftAudit === [] && $auditMine() === [], 'Rollback: no test budget history (stock_budget_audit) left behind', 'removed ids ' . implode(',', $leftAudit));
 
 echo "\n$pass passed, $fail failed\n";
 exit($fail > 0 ? 1 : 0);

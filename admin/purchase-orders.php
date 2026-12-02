@@ -625,7 +625,7 @@ if (!$error && $_SERVER['REQUEST_METHOD'] === 'POST') {
                             $priceLog[] = ['page' => 'purchase-orders.php', 'item' => (string)($line['description'] ?? ''),
                                 'id' => (int)($line['ingredient_id'] ?? 0),
                                 'field' => 'Price per ' . (trim((string)($line['unit'] ?? '')) !== '' ? (string)$line['unit'] : 'unit') . ' on invoice (PO ' . (string)$po['reference'] . ')',
-                                'old' => $orderPrice4, 'new' => $invoicePrice4, 'kind' => 'number'];
+                                'old' => $orderPrice4, 'new' => $invoicePrice4, 'kind' => 'number', 'decimals' => 4];
                         }
                     } else {
                         $cost = (float)$line['unit_cost'];

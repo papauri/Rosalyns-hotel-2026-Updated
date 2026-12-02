@@ -74,6 +74,11 @@ $fn = substr($pg, (int)strpos($pg, 'function scSaveCountLines'), 30000);
 $pLog = strpos($fn, 'rh_value_log_record(');
 $pCommit = strpos($fn, '$pdo->commit()');
 check($pLog !== false && $pCommit !== false && $pLog < $pCommit && strpos($fn, 'beginTransaction') < $pLog, 'Cost log is written inside the save transaction, before the commit');
+// A database error is never shown raw (PDOException is a RuntimeException): logged, plain message (LATER 2026-11-30).
+$sub = substr($pg, (int)strpos($pg, "if (\$action === 'submit_count')"), 1200);
+check(strpos($sub, 'catch (PDOException') !== false && strpos($sub, 'catch (PDOException') < strpos($sub, 'catch (RuntimeException'), 'Submit: a database error during the save is not turned into a shown message');
+check(strpos($pg, '$e instanceof RuntimeException && !($e instanceof PDOException)') !== false && strpos($pg, "error_log('stock-count: ' . get_class(\$e)") !== false, 'Page errors: a database error is logged and the person sees a plain message');
+check(strpos($pg, "'measure_big_name' => (string)\$glm['big'], 'measure_small_name' => (string)\$glm['small']") !== false && strpos($js, 'oneOf(') === false, 'Grid data carries the singular measure names; the grid no longer guesses them from the plural');
 
 echo "\n$pass passed, $fail failed\n";
 exit($fail ? 1 : 0);

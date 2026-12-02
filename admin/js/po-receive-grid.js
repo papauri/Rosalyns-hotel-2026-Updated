@@ -6,8 +6,9 @@
  * The grid never posts. Its "Receive now", "Price on invoice", "Over-delivery note" and "Expiry" cells are written into
  * the page's own receive inputs (found by order line id, never by row position), and "Receive stock" sends the form to
  * the existing receive (same checks, one transaction: every line or none). At 768px and wider, in Grid view and in List
- * view, "Receive stock" first shows the review list: every quantity being received and every invoice price that differs
- * from the order; only its Save sends the form. Phones keep the old "Receive the entered quantities?" question.
+ * view, "Receive stock" first shows the review list: every quantity being received (with its expiry date and
+ * over-delivery note) and every invoice price the save will log as different from the order (the save's own rounding);
+ * only its Save sends the form. Phones keep the old "Receive the entered quantities?" question.
  * Ordered, received, outstanding and the order price are shown only. If anything here fails, the form works as before.
  */
 (function () {
@@ -31,6 +32,18 @@
     }
     function num(v) { return blank(v) ? null : Number(String(v).replace(/,/g, '')); }
     function round(x, d) { var f = Math.pow(10, d); return Math.round(x * f) / f; }
+    /* PHP's round() (half away from zero, as the save rounds), from the shared engine; plain rounding if it is missing. */
+    function phpRound(x, d) {
+        var L = window.RhSheetGrid && window.RhSheetGrid.logic;
+        return L && typeof L.phpRound === 'function' ? L.phpRound(x, d) : round(x, d);
+    }
+    /* True when the save will log this invoice price as different from the order: the same rule as the save
+       (purchase-orders.php): per unit = round(price / pack size, 4) for a pack price, round(price, 4) otherwise, then
+       both written at 4 decimals the way PHP's number_format does. */
+    function priceDiffers(c, cp, unitCost) {
+        var perUnit = phpRound(cp > 0 ? c / cp : c, C_DEC);
+        return phpRound(perUnit, C_DEC).toFixed(C_DEC) !== phpRound(Number(unitCost), C_DEC).toFixed(C_DEC);
+    }
 
     function readData() {
         var node = byId('rcGridData');
@@ -174,12 +187,16 @@
             var outIn = qp > 0 ? Number(r.out) / qp : Number(r.out);
             var units = qp > 0 ? q * qp : q;
             var over = units > Number(r.out) + 0.0001;
+            var extra = [];
+            var ev = f.e ? String(f.e.value || '').trim() : '';
+            var nv = f.n ? String(f.n.value || '').trim() : '';
+            if (ev !== '') extra.push('Expiry ' + ev);
+            if (nv !== '') extra.push('Over-delivery note: ' + nv);
             out.push({ item: r.name, field: 'Receive now (' + measure(r, qp) + ')' + (over ? ', more than outstanding' : ''),
-                old: norm(outIn, Q_DEC) || '0', new: norm(q, Q_DEC), kind: 'number', decimals: Q_DEC });
+                old: norm(outIn, Q_DEC) || '0', new: norm(q, Q_DEC), kind: 'number', decimals: Q_DEC, note: extra.join('; ') });
             var c = f.c ? num(f.c.value) : null;
             if (c === null || !isFinite(c)) return;
-            var perUnit = cp > 0 ? round(c / cp, C_DEC) : round(c, C_DEC);
-            if (perUnit.toFixed(C_DEC) === Number(r.unit_cost).toFixed(C_DEC)) return;
+            if (!priceDiffers(c, cp, r.unit_cost)) return;
             var orderIn = cp > 0 ? Number(r.unit_cost) * cp : Number(r.unit_cost);
             out.push({ item: r.name, field: 'Price per ' + measureOne(r, cp) + ' on invoice',
                 old: norm(orderIn, C_DEC), new: norm(c, C_DEC), kind: 'number', price: true, decimals: C_DEC });
@@ -193,7 +210,9 @@
         state.note.hidden = !text;
     }
 
+    /* List view for now (to show the browser's own message on an input): never stored as this device's choice. */
     function toList() {
+        if (state && state.sw && typeof state.sw.show === 'function') { state.sw.show('list'); return; }
         var b = state && state.sw && state.sw.el.querySelector ? state.sw.el.querySelector('[data-view="list"]') : null;
         if (b) b.click();
     }
