@@ -98,6 +98,7 @@ if (!empty($st['trial'])) {
 [$label, $pill, $meaning] = $statusLabels[$st['status']] ?? ['Unknown', 'muted', ''];
 $d = (array)$st['dates'];
 $payload = is_array($st['payload']) ? $st['payload'] : [];
+$sys = rh_system_info($payload); // supplier + version: the panel's licence answer, else includes/system-info.php (owner 2026-12-03)
 $modules = (isset($st['modules']) && is_array($st['modules'])) ? $st['modules'] : null;
 $keyInfo = $st['configured'] ? rh_licence_key_info() : ['key' => '', 'source' => 'none', 'hint' => ''];
 $keySourceWords = ['saved' => 'saved here', 'server' => 'from the server settings file', 'none' => 'not set'];
@@ -172,7 +173,7 @@ $sourceWords = ['server' => 'the licence service', 'server_override' => 'set by 
                         <tr><th scope="row">Last checked</th><td><?php echo $h($when((int)$st['last_check_at'])); ?><br><small>The last time this system asked the licence service. It checks by itself every hour, and straight away when the provider changes your licence.</small></td></tr>
                         <tr><th scope="row">Last problem</th><td><?php echo $st['last_error'] !== '' ? $h($st['last_error']) : 'None'; ?><br><small>Why the last check failed, if it did. A failed check never locks the system by itself.</small></td></tr>
                         <tr><th scope="row">Business type</th><td><?php echo $h($st['business_type'] ?? '—'); ?><br><small>What the licence says this system is used for.</small></td></tr>
-                        <tr><th scope="row">Licensed modules</th><td><?php echo $modules === null ? 'Not stated' : ($modules ? $h(implode(', ', $modules)) : 'None listed'); ?><br><small>Parts of the system not listed here are switched off for everyone, administrators included. To change this, contact <?php echo $h(RH_VENDOR_NAME); ?>.</small></td></tr>
+                        <tr><th scope="row">Licensed modules</th><td><?php echo $modules === null ? 'Not stated' : ($modules ? $h(implode(', ', $modules)) : 'None listed'); ?><br><small>Parts of the system not listed here are switched off for everyone, administrators included. To change this, contact <?php echo $h($sys['name']); ?>.</small></td></tr>
                     </table>
                 <?php else: ?>
                     <p style="margin:0">To switch licensing on for this system, the licence key is added to the program and the licence details are added to this site's <code>.env</code> settings by the system provider.</p>
@@ -213,9 +214,8 @@ $sourceWords = ['server' => 'the licence service', 'server_override' => 'set by 
 
         <?php
         // About this system (owner 2026-12-03): supplier, support contact and version from includes/system-info.php
-        require_once __DIR__ . '/../includes/system-info.php';
         $licContact = trim((string)($st['contact'] ?? ''));
-        $released = rh_system_released_words();
+        $released = rh_system_released_words($sys);
         ?>
         <section class="rh-panel" id="about-system">
             <div class="rh-panel__head">
@@ -223,22 +223,25 @@ $sourceWords = ['server' => 'the licence service', 'server_override' => 'set by 
             </div>
             <div class="rh-panel__body">
                 <table class="rh-kv">
-                    <tr><th scope="row">Supplied by</th><td><?php echo $h(RH_VENDOR_NAME); ?><br><small>The company that supplies, licenses and supports this system.</small></td></tr>
-                    <tr><th scope="row">Version</th><td><?php echo $h(RH_SYSTEM_VERSION); ?><?php echo $released !== '' ? ' (released ' . $h($released) . ')' : ''; ?><br><small>Give this number when you ask for support. It changes with every update.</small></td></tr>
+                    <tr><th scope="row">Supplied by</th><td><?php echo $h($sys['name']); ?><br><small>The company that supplies, licenses and supports this system.</small></td></tr>
+                    <tr><th scope="row">Version</th><td><?php echo $h($sys['version']); ?><?php echo $released !== '' ? ' (released ' . $h($released) . ')' : ''; ?><br><small>Give this number when you ask for support. It changes with every update<?php echo $sys['from_panel'] ? ' and is set by ' . $h($sys['name']) : ''; ?>.</small></td></tr>
                     <?php if ($licContact !== ''): ?>
                         <tr><th scope="row">Your contact</th><td><?php echo $h($licContact); ?><br><small>The contact named on your licence.</small></td></tr>
                     <?php endif; ?>
-                    <?php if (RH_VENDOR_SUPPORT_EMAIL !== ''): ?>
-                        <tr><th scope="row">Support email</th><td><a href="mailto:<?php echo $h(RH_VENDOR_SUPPORT_EMAIL); ?>"><?php echo $h(RH_VENDOR_SUPPORT_EMAIL); ?></a></td></tr>
+                    <?php if ($sys['support_email'] !== ''): ?>
+                        <tr><th scope="row">Support email</th><td><a href="mailto:<?php echo $h($sys['support_email']); ?>"><?php echo $h($sys['support_email']); ?></a><br><small>For problems, questions and help with the system.</small></td></tr>
                     <?php endif; ?>
-                    <?php if (RH_VENDOR_SUPPORT_PHONE !== ''): ?>
-                        <tr><th scope="row">Support phone</th><td><a href="tel:<?php echo $h(preg_replace('/[^0-9+]/', '', RH_VENDOR_SUPPORT_PHONE)); ?>"><?php echo $h(RH_VENDOR_SUPPORT_PHONE); ?></a></td></tr>
+                    <?php if ($sys['sales_email'] !== ''): ?>
+                        <tr><th scope="row">Sales email</th><td><a href="mailto:<?php echo $h($sys['sales_email']); ?>"><?php echo $h($sys['sales_email']); ?></a><br><small>For new licences, more modules or another site.</small></td></tr>
                     <?php endif; ?>
-                    <?php if (RH_VENDOR_SUPPORT_HOURS !== ''): ?>
-                        <tr><th scope="row">Support hours</th><td><?php echo $h(RH_VENDOR_SUPPORT_HOURS); ?></td></tr>
+                    <?php if ($sys['phone'] !== ''): ?>
+                        <tr><th scope="row">Support phone</th><td><a href="tel:<?php echo $h(preg_replace('/[^0-9+]/', '', $sys['phone'])); ?>"><?php echo $h($sys['phone']); ?></a></td></tr>
                     <?php endif; ?>
-                    <tr><th scope="row">Website</th><td><a href="<?php echo $h(RH_VENDOR_WEBSITE); ?>" target="_blank" rel="noopener"><?php echo $h(preg_replace('#^https?://#', '', RH_VENDOR_WEBSITE)); ?></a></td></tr>
-                    <tr><th scope="row">Copyright</th><td>&copy; <?php echo $h(RH_VENDOR_NAME); ?>. All rights reserved.<br><small>This system is licensed to the hotel for its own use, not sold. The licence terms say what it may be used for.</small></td></tr>
+                    <?php if ($sys['support_hours'] !== ''): ?>
+                        <tr><th scope="row">Support hours</th><td><?php echo $h($sys['support_hours']); ?></td></tr>
+                    <?php endif; ?>
+                    <tr><th scope="row">Website</th><td><a href="<?php echo $h($sys['website']); ?>" target="_blank" rel="noopener"><?php echo $h(preg_replace('#^https?://#', '', $sys['website'])); ?></a></td></tr>
+                    <tr><th scope="row">Copyright</th><td>&copy; <?php echo $h($sys['name']); ?>. All rights reserved.<br><small>This system is licensed to the hotel for its own use, not sold. The licence terms say what it may be used for.</small></td></tr>
                 </table>
                 <h3 style="margin:1.25rem 0 .5rem;font-size:1rem">Other software used</h3>
                 <p style="margin:0 0 .5rem"><small>This system includes free software from other authors, used under their own licences:</small></p>

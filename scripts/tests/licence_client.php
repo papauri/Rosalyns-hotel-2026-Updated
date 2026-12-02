@@ -646,5 +646,13 @@ eq('run', rh_licence_backup_decide($T - 50, $T - 900, 0, $T), 'backup: a new req
 eq('run', rh_licence_backup_decide($T - 50, 0, $T - 7 * 3600, $T), 'backup: last backup 7 hours old - runs');
 eq('fresh', rh_licence_backup_decide($T - 50, 0, $T - 3600, $T), 'backup: last backup 1 hour old - not run again (at most one per 6 hours)');
 
+// Supplier + version shown in the footer / Licence page (owner 2026-12-03): the panel's signed answer wins, field by field
+$si = rh_system_info([]);
+eq([RH_SYSTEM_VERSION, RH_VENDOR_NAME, 'support@promanaged-it.com', 'sales@promanaged-it.com', '', false], [$si['version'], $si['name'], $si['support_email'], $si['sales_email'], $si['phone'], $si['from_panel']], 'system info: no panel fields - the built-in values, no phone');
+$si = rh_system_info(['system_version' => '2027.01.2', 'system_released' => '2027-01-20', 'vendor' => ['name' => 'ProManaged IT Ltd', 'support_email' => 'help@example.invalid', 'sales_email' => 'not an email', 'website' => 'http://insecure.example', 'phone' => '']]);
+eq(['2027.01.2', '2027-01-20', 'ProManaged IT Ltd', 'help@example.invalid', 'sales@promanaged-it.com', RH_VENDOR_WEBSITE, '', true], [$si['version'], $si['released'], $si['name'], $si['support_email'], $si['sales_email'], $si['website'], $si['phone'], $si['from_panel']], 'system info: panel values win; a bad email or a non-https website keeps the built-in one');
+$si = rh_system_info(['system_version' => '<b>1</b>', 'system_released' => '2027-02-30', 'vendor' => 'x']);
+eq([RH_SYSTEM_VERSION, RH_SYSTEM_RELEASED, false], [$si['version'], $si['released'], $si['from_panel']], 'system info: a malformed version / date / vendor is ignored');
+eq('ProManaged IT (support@promanaged-it.com)', rh_system_support_words(rh_system_info([])), 'system info: contact words name the support email');
 echo "Licence client: $pass passed, $fail failed\n";
 exit($fail > 0 ? 1 : 0);
