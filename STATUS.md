@@ -29,6 +29,10 @@ Measured 10-17 Nov: about 55 model calls per commit, 97% on Opus, department-lea
   `MSP/usage-reports/<date>.md` + a row in `MSP/usage-reports/HISTORY.md`. COST_LOG.md is retired.
   Baseline 10-16 Nov: 22,793 calls, 50 per hotel commit, 95% Opus, 53 agent runs past today's caps.
 
+## Shipped 2026-12-03: till barcode scanning quick and exact (owner PATCH; port of Liwonde 9c368d5)
+- admin/pos.php browser JS only: no double adds from the handheld scanner or camera, camera reads the next item in 0.5 s,
+  scan cards warn on refused/unknown scans. Test + LATER lines in Liwonde STATUS.md (test runs at Liwonde only).
+
 ## Docs catch-up 2026-12-03 (owner; port of Liwonde docs catch-up) - commit "Docs catch-up 2026-12-03"
 - Added the missing lines below; staff guides 01-pos-till, 08-stock-orders, faq updated (card fields optional, tile
   "No stock: ask manager"); .claude/agents/manager-guides-lead.md describes the picture-step pages. Details in Liwonde STATUS.md.

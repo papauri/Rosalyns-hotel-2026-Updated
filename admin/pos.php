@@ -6936,9 +6936,11 @@ Use for dine-in: staff can prepare while the customer is still seated."><span id
             return a.replace(/^0+/, '') === b.replace(/^0+/, '');
         }
 
+        /* Returns what happened, so the camera feed card shows the same outcome as the till:
+           { status: 'added' | '86' | 'mode' | 'unknown' | 'ignored', item, code }. */
         async function posHandleBarcodeInput(code) {
             code = posNormalizeBarcode(code);
-            if (!code || code.length < BC_MIN_LEN) return;
+            if (!code || code.length < BC_MIN_LEN) return { status: 'ignored', item: null, code: code };
             let match = menuList.find(m => posBarcodeMatches(m.barcode, code));
             const lastEl = document.getElementById('barcodeScanLast');
             if (!match) {
@@ -6946,17 +6948,20 @@ Use for dine-in: staff can prepare while the customer is still seated."><span id
                 // before telling the cashier the label is unregistered.
                 const resolved = await posResolveBarcode(code);
                 if (resolved) {
-                    menuList.push(resolved);
-                    match = resolved;
+                    // Two quick scans of the same new label both ask the server: keep one copy.
+                    match = menuList.find(m => m.id === resolved.id && m.type === resolved.type);
+                    if (!match) { menuList.push(resolved); match = resolved; }
                 }
             }
             if (match) {
                 if (!match.is_available) {
                     posToast('86\'d: ' + match.name, 'err', 2500);
                     if (lastEl) lastEl.textContent = '✗ 86\'d';
+                    return { status: '86', item: match, code: code };
                 } else if (!menuItemVisibleInMode(match)) {
                     posToast('Not available in this mode: ' + match.name, 'err', 2500);
                     if (lastEl) lastEl.textContent = '✗ mode';
+                    return { status: 'mode', item: match, code: code };
                 } else {
                     // Stock never blocks a scan (owner decision): warn when the snapshot shows none on record, then add.
                     const stockKey = match.type + ':' + match.id;
@@ -6967,11 +6972,12 @@ Use for dine-in: staff can prepare while the customer is still seated."><span id
                     addToCart(match);
                     posToast('+ ' + match.name + (noneOnRecord ? ' (no stock on record: ask a manager)' : ''), 'ok', noneOnRecord ? 3000 : 1400);
                     if (lastEl) lastEl.textContent = '✓ ' + match.name + (noneOnRecord ? ' (no stock on record: ask a manager)' : '');
+                    return { status: 'added', item: match, code: code };
                 }
-            } else {
-                posToast('Barcode not registered: ' + code, 'err', 2800);
-                if (lastEl) lastEl.textContent = '? ' + code;
             }
+            posToast('Barcode not registered: ' + code, 'err', 2800);
+            if (lastEl) lastEl.textContent = '? ' + code;
+            return { status: 'unknown', item: null, code: code };
         }
 
         /* Server fallback for a code the baked-in catalogue does not carry. */
@@ -6994,42 +7000,73 @@ Use for dine-in: staff can prepare while the customer is still seated."><span id
         /* HID/USB barcode scanner listener — active whenever scanner mode is on OR the
            camera overlay is open. External wedge scanners emit keystrokes very fast
            (< 50 ms between chars) then send Enter; human typing is much slower. */
+        /* Capture phase (owner 2026-12-03, scanning must be quick and exact): the scanner's
+           keystrokes and its closing Enter are taken here before anything else sees them,
+           so a focused menu tile is not added again by the Enter and a focused button
+           (scanner toggle, camera) is not pressed. The menu search box (#search) is also
+           scanned from: the code typed into it is taken back out. Every other input,
+           including the Assign Barcode box, keeps its own typing and is never a sale. */
+        let _bcSlowGaps = 0;          // gaps in this buffer slower than a scanner
+        let _bcSearchBefore = null;   // #search value before this buffer started
         document.addEventListener('keydown', function(e) {
-            const camOverlayOpen = (document.getElementById('posCamScanOverlay') || {}).style &&
-                                   document.getElementById('posCamScanOverlay').style.display === 'flex';
+            const ov = document.getElementById('posCamScanOverlay');
+            const camOverlayOpen = !!(ov && ov.style.display === 'flex');
             if (!barcodeScannerEnabled && !camOverlayOpen) return;
-            // Ignore if focus is inside a text input (unless it's the barcode assign input)
             const ae = document.activeElement || {};
-            if (['INPUT','TEXTAREA','SELECT'].includes(ae.tagName || '') && ae.id !== 'bcAssignInput') return;
+            const inSearch = ae.id === 'search';
+            if (!inSearch && (['INPUT','TEXTAREA','SELECT'].includes(ae.tagName || '') || ae.isContentEditable)) return;
             // Ctrl/Alt/Cmd combos are shortcuts, not scanner output — without this
             // a Ctrl+C put a stray "c" in the buffer and corrupted the next scan.
             if (e.ctrlKey || e.altKey || e.metaKey) return;
             const now = Date.now();
             if (e.key === 'Enter') {
-                if (_bcBuffer.length >= BC_MIN_LEN && (now - _bcLastChar) < BC_SPEED_MS * 5) {
+                const quickEnter = (now - _bcLastChar) < BC_SPEED_MS * 5;
+                // In the search box a person may type and press Enter: only an all-fast burst counts there.
+                const isScan = _bcBuffer.length >= BC_MIN_LEN && quickEnter && (!inSearch || _bcSlowGaps === 0);
+                if (isScan) {
+                    e.preventDefault();
+                    e.stopImmediatePropagation();
                     const scanned = _bcBuffer;
-                    _bcBuffer = '';
+                    if (inSearch && _bcSearchBefore !== null) {
+                        ae.value = _bcSearchBefore;
+                        if (typeof renderMenu === 'function') renderMenu();
+                    }
+                    _bcBuffer = ''; _bcSlowGaps = 0; _bcSearchBefore = null;
                     (async function () {
-                        await posHandleBarcodeInput(scanned);
-                        // If camera overlay is open, also trigger the camera feed card
+                        const result = await posHandleBarcodeInput(scanned);
+                        // If camera overlay is open, also show the camera feed card
                         if (camOverlayOpen && typeof window._posCamOnExternalCode === 'function') {
-                            window._posCamOnExternalCode(scanned);
+                            window._posCamOnExternalCode(scanned, result);
                         }
                     }());
                     return;
                 }
-                _bcBuffer = '';
+                _bcBuffer = ''; _bcSlowGaps = 0; _bcSearchBefore = null;
                 return;
             }
             if (typeof e.key === 'string' && e.key.length === 1) { // autofill fires keydown with no key
                 // A gap longer than a wedge ever leaves between characters means a
                 // human was typing: start the buffer over rather than splicing the
                 // tail of their keystrokes onto the next scan.
-                if (now - _bcLastChar > BC_SPEED_MS * 5) _bcBuffer = '';
+                const gap = now - _bcLastChar;
+                if (_bcBuffer === '' || gap > BC_SPEED_MS * 5) {
+                    _bcBuffer = ''; _bcSlowGaps = 0;
+                    _bcSearchBefore = inSearch ? ae.value : null; // keydown fires before the character lands
+                } else if (gap >= BC_SPEED_MS) {
+                    _bcSlowGaps++;
+                } else if (!inSearch) {
+                    // Scanner speed outside the search box: keep this key from a focused tile
+                    // (Space adds it) and the "/" search shortcut; it only goes to the buffer.
+                    // In the search box it lands as normal (a fast typist loses nothing) and
+                    // the box is put back when the burst ends in a scan.
+                    e.preventDefault();
+                    e.stopImmediatePropagation();
+                }
+                if (inSearch && _bcSearchBefore === null) _bcSearchBefore = ae.value;
                 _bcBuffer += e.key;
                 _bcLastChar = now;
             }
-        });
+        }, true);
 
         /* Barcode assign modal (long-press a menu tile) */
         function posShowBarcodeAssignModal(menuItem) {
@@ -7063,6 +7100,13 @@ Use for dine-in: staff can prepare while the customer is still seated."><span id
             inp.focus();
             inp.select();
             modal.querySelector('#bcAssignCancel').onclick = () => modal.remove();
+            // A scanner ends with Enter: scanning the label into this box saves it straight away.
+            inp.addEventListener('keydown', ev => {
+                if (ev.key !== 'Enter') return;
+                ev.preventDefault();
+                const saveBtn = modal.querySelector('#bcAssignSave');
+                if (saveBtn && !saveBtn.disabled) saveBtn.click();
+            });
             modal.querySelector('#bcAssignSave').onclick = async () => {
                 const newCode = inp.value.trim();
                 const btn = modal.querySelector('#bcAssignSave');
@@ -11856,7 +11900,7 @@ Use for dine-in: staff can prepare while the customer is still seated."><span id
     (function () {
         'use strict';
         var _stream = null, _detector = null, _loopId = null, _canvas = null, _ctx = null;
-        var _cooldown = false, _torchOn = false;
+        var _torchOn = false;
         var _ac = null; // AudioContext — created once on scanner open (requires user gesture)
         var _dispCanvas = null, _dispCtx = null, _drawId = null;
 
@@ -11884,7 +11928,19 @@ Use for dine-in: staff can prepare while the customer is still seated."><span id
             if (_dispCtx && _dispCanvas) { _dispCtx.clearRect(0, 0, _dispCanvas.width, _dispCanvas.height); }
             _dispCanvas = null; _dispCtx = null;
         }
-        var COOLDOWN_MS = 2200;
+        /* Scan pacing (owner 2026-12-03: scanning must be quick and exact). One decode at a
+           time (a slow decoder used to run two at once and add the item twice). The same
+           code is taken again only after it has been out of view for SAME_CODE_GAP_MS (a
+           held item used to be added again every 2.2 s); a different code after
+           NEXT_CODE_GAP_MS (it used to wait 2.2 s too). */
+        var SCAN_EVERY_MS = 150, SAME_CODE_GAP_MS = 1000, NEXT_CODE_GAP_MS = 500;
+        var _scanGen = 0, _lastCode = '', _lastSeenAt = 0, _lastAcceptAt = 0;
+        function _normCode(raw) {
+            return (typeof posNormalizeBarcode === 'function')
+                ? posNormalizeBarcode(raw)
+                : String(raw || '').replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+        }
+        function _resetPacing() { _lastCode = ''; _lastSeenAt = 0; _lastAcceptAt = 0; }
 
         async function _waitDetector() {
             // Already available natively (Chrome Android) — return immediately
@@ -11956,16 +12012,20 @@ Use for dine-in: staff can prepare while the customer is still seated."><span id
 
             _canvas = document.createElement('canvas');
             _ctx = _canvas.getContext('2d', { willReadFrequently: true });
-            _cooldown = false; _torchOn = false;
-            _loopId = setInterval(_scanFrame, 200);
+            _torchOn = false;
+            _resetPacing();
+            clearTimeout(_loopId);
+            _scanGen++;
+            _scheduleScan(_scanGen);
             _setStatus('Point camera at a barcode');
             document.getElementById('posCamScanBtn') && document.getElementById('posCamScanBtn').classList.add('is-active');
         };
 
         window.posCamScanClose = function (fromPopstate) {
-            clearInterval(_loopId); _loopId = null;
+            _scanGen++; // a decode still running finds a stale generation and stops
+            clearTimeout(_loopId); _loopId = null;
             _stopDrawLoop();
-            _cooldown = false; _torchOn = false;
+            _resetPacing(); _torchOn = false;
             if (_stream) { _stream.getTracks().forEach(function (t) { t.stop(); }); _stream = null; }
             if (_ac) { try { _ac.close(); } catch(e) {} _ac = null; }
             var video = document.getElementById('posCamVideo');
@@ -11984,9 +12044,9 @@ Use for dine-in: staff can prepare while the customer is still seated."><span id
         };
 
         // Expose so HID/USB scanners can trigger feed cards when overlay is open
-        window._posCamOnExternalCode = function (code) {
+        window._posCamOnExternalCode = function (code, result) {
             _refreshCart();
-            _addFeedItem(code);
+            _addFeedItem(code, result);
         };
 
         window.posCamToggleTorch = async function () {
@@ -12001,19 +12061,37 @@ Use for dine-in: staff can prepare while the customer is still seated."><span id
             } catch (e) { _torchOn = !_torchOn; }
         };
 
-        async function _scanFrame() {
-            if (_cooldown || !_stream) return;
+        // The next decode is booked only after this one has finished, so two never overlap.
+        function _scheduleScan(gen) {
+            _loopId = setTimeout(function () { _scanFrame(gen); }, SCAN_EVERY_MS);
+        }
+
+        async function _scanFrame(gen) {
+            if (gen !== _scanGen || !_stream) return;
             var video = document.getElementById('posCamVideo');
-            if (!video || video.readyState < 2 || video.paused) return;
             try {
-                var barcodes = await _detector.detect(video);
-                if (barcodes.length > 0) await _onCode(barcodes[0].rawValue);
+                if (video && video.readyState >= 2 && !video.paused) {
+                    var barcodes = await _detector.detect(video);
+                    if (gen !== _scanGen || !_stream) return; // closed while decoding
+                    if (barcodes.length > 0) {
+                        var raw = barcodes[0].rawValue;
+                        var code = _normCode(raw);
+                        var now = Date.now();
+                        if (code && code === _lastCode && now - _lastSeenAt < SAME_CODE_GAP_MS) {
+                            _lastSeenAt = now; // still in view: not a new item
+                        } else if (code && now - _lastAcceptAt >= NEXT_CODE_GAP_MS) {
+                            _lastCode = code; _lastSeenAt = now; _lastAcceptAt = now;
+                            await _onCode(raw);
+                            if (gen !== _scanGen) return;
+                            _lastSeenAt = Date.now(); // the lookup may have taken a while
+                        }
+                    }
+                }
             } catch (e) { /* ignore decode errors */ }
+            if (gen === _scanGen && _stream) _scheduleScan(gen);
         }
 
         async function _onCode(code) {
-            _cooldown = true;
-            setTimeout(function () { _cooldown = false; }, COOLDOWN_MS);
 
             // Haptic
             navigator.vibrate && navigator.vibrate(50);
@@ -12037,10 +12115,10 @@ Use for dine-in: staff can prepare while the customer is still seated."><span id
             _setStatus('Scanned: ' + code);
             // Awaited: on a local miss this round-trips to the server, and the mini
             // cart below would otherwise render before the item lands in it.
-            if (typeof posHandleBarcodeInput === 'function') await posHandleBarcodeInput(code);
+            var result = (typeof posHandleBarcodeInput === 'function') ? await posHandleBarcodeInput(code) : null;
 
             _refreshCart();
-            _addFeedItem(code);
+            _addFeedItem(code, result);
 
             var keepOpen = document.getElementById('posCamKeepOpen');
             if (!keepOpen || !keepOpen.checked) {
@@ -12048,7 +12126,7 @@ Use for dine-in: staff can prepare while the customer is still seated."><span id
                 setTimeout(function () { _setStatus('Closing…'); }, 2600);
                 setTimeout(posCamScanClose, 3000);
             } else {
-                setTimeout(function () { _setStatus('Ready — scan next item'); }, 1200);
+                setTimeout(function () { _setStatus('Ready — scan next item'); }, NEXT_CODE_GAP_MS);
             }
         }
 
@@ -12111,7 +12189,7 @@ Use for dine-in: staff can prepare while the customer is still seated."><span id
                 var stockKey = item.type + ':' + item.id;
                 var inStock = Object.prototype.hasOwnProperty.call(stockSnapshot, stockKey) ? stockSnapshot[stockKey] : null;
                 if (inStock !== null && item.qty >= inStock) {
-                    posToast('None on record: ' + item.name + ' (sale still allowed)', 'ok', 1600);
+                    posToast('+ ' + item.name + ' (no stock on record: ask a manager)', 'ok', 3000);
                 }
             }
             bump(idx, d);
@@ -12134,23 +12212,22 @@ Use for dine-in: staff can prepare while the customer is still seated."><span id
         window.posCamFeedRm = function (btn) {
             var el = btn.closest('.pos-cam-feed-item');
             if (!el || el.classList.contains('is-removed')) return;
-            var code = el.dataset.barcode;
-            if (code && typeof menuList !== 'undefined') {
-                var matched = menuList.find(function (m) { return m.barcode && m.barcode === code; });
-                if (matched && typeof cart !== 'undefined') {
-                    var idx = cart.findIndex(function (c) { return c.id === matched.id && c.type === matched.type; });
-                    if (idx !== -1) { rm(idx); _refreshCart(); }
-                }
+            // The card carries the cart item it added (id + type), so × removes that line
+            // even when the label was read as EAN-13 by one scan and UPC-A by another.
+            var itemId = el.dataset.itemId, itemType = el.dataset.itemType;
+            if (itemId && typeof cart !== 'undefined') {
+                var idx = cart.findIndex(function (c) { return String(c.id) === itemId && String(c.type) === itemType; });
+                if (idx !== -1) { rm(idx); _refreshCart(); }
             }
             el.classList.add('is-removed');
         };
 
-        function _buildFeedInner(recognised, name, code, qty, unitPrice, lineTotal, netCartTotal, sym, itemDeals, pendingDeals) {
+        function _buildFeedInner(recognised, name, code, qty, unitPrice, lineTotal, netCartTotal, sym, itemDeals, pendingDeals, warnLabel) {
             if (!recognised) {
                 return '<i class="fas fa-exclamation-circle fi-icon fi-icon--warn"></i>'
                     + '<div class="fi-body">'
-                    +   '<span class="fi-name">' + _esc(code) + '</span>'
-                    +   '<span class="fi-qty-label" style="color:#f87171;">Not registered — long-press a menu item to link</span>'
+                    +   '<span class="fi-name">' + _esc(name || code) + '</span>'
+                    +   '<span class="fi-qty-label" style="color:#f87171;">' + _esc(warnLabel || 'Not registered — long-press a menu item to link') + '</span>'
                     + '</div>';
             }
             var dealHtml = '';
@@ -12182,23 +12259,30 @@ Use for dine-in: staff can prepare while the customer is still seated."><span id
                 + '<button class="fi-rm" onclick="posCamFeedRm(this)" title="Remove from cart"><i class="fas fa-times"></i></button>';
         }
 
-        function _addFeedItem(code) {
+        /* result = what posHandleBarcodeInput did ({status, item, code}); the card shows
+           exactly that, so a refused (86'd / other mode) or unknown scan never shows a tick. */
+        function _addFeedItem(code, result) {
             var feed = document.getElementById('posCamFeed');
             if (!feed) return;
+            if (result && result.status === 'ignored') return;
 
-            var matched = (typeof menuList !== 'undefined')
-                ? menuList.find(function (m) { return m.barcode && m.barcode === code; })
+            var status  = result ? result.status : 'unknown';
+            var matched = (result && result.item) ? result.item : null;
+            var recognised = (status === 'added') && !!matched;
+            var warnLabel = status === '86' ? '86\'d: not on sale now'
+                : (status === 'mode' ? 'Not sold in this mode' : '');
+            var cartItem = recognised && (typeof cart !== 'undefined')
+                ? cart.find(function (c) { return c.id === matched.id && c.type === matched.type; })
                 : null;
-            var cartItem = matched && (typeof cart !== 'undefined')
-                ? cart.find(function (c) { return c.id === matched.id; })
-                : null;
+            var normCode  = (result && result.code) ? result.code : _normCode(code);
 
             var name      = matched ? matched.name : code;
-            var unitPrice = matched ? (parseFloat(matched.price) || 0) : null;
+            var unitPrice = recognised ? (parseFloat(matched.price) || 0) : null;
             var qty       = cartItem ? (parseFloat(cartItem.qty) || 1) : 1;
             var lineTotal = unitPrice !== null ? unitPrice * qty : null;
             var sym       = (typeof currencySymbol !== 'undefined') ? currencySymbol : 'MWK';
-            var recognised = matched !== null;
+            // One card per cart item (or per unknown code), whatever form the label was read in.
+            var cardKey = recognised ? ('item:' + matched.type + ':' + matched.id) : ('code:' + status + ':' + normCode);
 
             // Evaluate deals so the card reflects the current savings
             if (typeof applyDeals === 'function') applyDeals();
@@ -12277,9 +12361,9 @@ Use for dine-in: staff can prepare while the customer is still seated."><span id
             }
 
             // If a card for this barcode already exists, update it in-place (bump animation)
-            var existing = feed.querySelector('[data-barcode="' + CSS.escape(code) + '"]');
-            if (existing && !existing.classList.contains('is-removed')) {
-                existing.innerHTML = _buildFeedInner(recognised, name, code, qty, unitPrice, lineTotal, netCartTotal, sym, itemDeals, pendingDeals);
+            var existing = feed.querySelector('[data-card-key="' + CSS.escape(cardKey) + '"]:not(.is-removed)');
+            if (existing) {
+                existing.innerHTML = _buildFeedInner(recognised, name, code, qty, unitPrice, lineTotal, netCartTotal, sym, itemDeals, pendingDeals, warnLabel);
                 // Re-play the pop-in animation so the user sees the update
                 existing.classList.remove('feed-bump');
                 void existing.offsetWidth; // reflow
@@ -12293,8 +12377,10 @@ Use for dine-in: staff can prepare while the customer is still seated."><span id
             // New barcode — create a fresh card
             var el = document.createElement('div');
             el.className = 'pos-cam-feed-item' + (recognised ? '' : ' is-unknown');
-            el.dataset.barcode = code;
-            el.innerHTML = _buildFeedInner(recognised, name, code, qty, unitPrice, lineTotal, netCartTotal, sym, itemDeals, pendingDeals);
+            el.dataset.cardKey = cardKey;
+            el.dataset.barcode = normCode;
+            if (recognised) { el.dataset.itemId = String(matched.id); el.dataset.itemType = String(matched.type); }
+            el.innerHTML = _buildFeedInner(recognised, name, code, qty, unitPrice, lineTotal, netCartTotal, sym, itemDeals, pendingDeals, warnLabel);
             feed.appendChild(el);
 
             // Cap at 20 unique cards
