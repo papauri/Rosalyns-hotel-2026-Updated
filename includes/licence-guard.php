@@ -38,6 +38,7 @@
  */
 
 require_once __DIR__ . '/licence.php';
+require_once __DIR__ . '/system-info.php'; // supplier name/contact for the "please contact ..." words (owner 2026-12-03)
 require_once __DIR__ . '/view-only.php'; // view-only people and view-only free trials (owner 2026-11-10)
 
 if (!function_exists('rh_licence_guard_request')) {
@@ -269,7 +270,7 @@ if (!function_exists('rh_licence_guard_request')) {
     function rh_licence_contact_words(array $st): string
     {
         $c = trim((string)($st['contact'] ?? ''));
-        return $c !== '' ? 'Please contact ' . $c . '.' : 'Please contact your system provider.';
+        return 'Please contact ' . ($c !== '' ? $c : rh_system_support_words()) . '.';
     }
 
     function rh_licence_date_words(string $ymd): string
@@ -311,11 +312,11 @@ if (!function_exists('rh_licence_guard_request')) {
         }
     }
 
-    /** "contact ProManaged to continue" / "contact your system provider to continue". */
+    /** "contact <licence contact> to continue", else the supplier from includes/system-info.php. */
     function rh_licence_trial_contact_words(array $st): string
     {
         $c = trim((string)($st['contact'] ?? ''));
-        return 'contact ' . ($c !== '' ? $c : 'your system provider') . ' to continue';
+        return 'contact ' . ($c !== '' ? $c : rh_system_support_words()) . ' to continue';
     }
 
     function rh_licence_refusal_message(array $st): string

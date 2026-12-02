@@ -144,9 +144,9 @@ check($ev($tt)['trial'] === false && $ev($tt)['status'] === 'grace', 'trial: an 
 // trial wording (pure): the banner in the last 7 days, "Your free trial has ended" instead of "Payment overdue" after it
 $tw = static function (array $st): string { return rh_licence_banner_text($st + ['reason' => 'ok', 'source' => 'server', 'dates' => [], 'contact' => '']); };
 eq('Free trial: 5 days left — contact ProManaged IT to continue.', $tw(['status' => 'active', 'trial' => true, 'trial_until' => $day(5), 'contact' => 'ProManaged IT']), 'trial banner: days left and who to contact');
-eq('Free trial: 1 day left — contact your system provider to continue.', $tw(['status' => 'active', 'trial' => true, 'trial_until' => $day(1)]), 'trial banner: 1 day, no contact set');
-eq('Free trial: 7 days left — contact your system provider to continue.', $tw(['status' => 'active', 'trial' => true, 'trial_until' => $day(7)]), 'trial banner: shown from 7 days before the end');
-eq('Free trial: last day — contact your system provider to continue.', $tw(['status' => 'active', 'trial' => true, 'trial_until' => $day(0)]), 'trial banner: the last day');
+eq('Free trial: 1 day left — contact ' . rh_system_support_words() . ' to continue.', $tw(['status' => 'active', 'trial' => true, 'trial_until' => $day(1)]), 'trial banner: 1 day, no contact set');
+eq('Free trial: 7 days left — contact ' . rh_system_support_words() . ' to continue.', $tw(['status' => 'active', 'trial' => true, 'trial_until' => $day(7)]), 'trial banner: shown from 7 days before the end');
+eq('Free trial: last day — contact ' . rh_system_support_words() . ' to continue.', $tw(['status' => 'active', 'trial' => true, 'trial_until' => $day(0)]), 'trial banner: the last day');
 eq('', $tw(['status' => 'active', 'trial' => true, 'trial_until' => $day(8)]), 'trial banner: nothing 8 days before the end');
 eq('', $tw(['status' => 'active', 'trial' => false, 'trial_until' => $day(3)]), 'no trial: active has no banner');
 $ro = $tw(['status' => 'read_only', 'trial' => true, 'trial_until' => $day(-1), 'dates' => ['suspended_from' => $day(3)]]);

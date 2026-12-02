@@ -11,6 +11,11 @@
         <p style="margin: 0; opacity: 0.9; font-size: 14px;">
             &copy; <?php echo date('Y'); ?> <?php echo htmlspecialchars(getSetting('site_name')); ?>
         </p>
+        <?php require_once __DIR__ . '/../../includes/system-info.php'; /* supplier + version (owner 2026-12-03); not editable from Settings */ ?>
+        <p class="rh-admin-footer__system" style="margin: 4px 0 0; opacity: 0.75; font-size: 12px;">
+            System by <a href="<?php echo htmlspecialchars(RH_VENDOR_WEBSITE, ENT_QUOTES, 'UTF-8'); ?>" target="_blank" rel="noopener" style="color: inherit; text-decoration: underline;"><?php echo htmlspecialchars(RH_VENDOR_NAME); ?></a>
+            &middot; Version <?php echo htmlspecialchars(RH_SYSTEM_VERSION); ?>
+        </p>
     </div>
 </footer>
 <?php endif; ?>

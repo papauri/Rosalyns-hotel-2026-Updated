@@ -27,6 +27,7 @@
  */
 
 require_once __DIR__ . '/licence.php';
+require_once __DIR__ . '/system-info.php'; // supplier name/contact for the trial words (owner 2026-12-03)
 
 if (!function_exists('rh_view_only_guard')) {
 
@@ -129,7 +130,7 @@ if (!function_exists('rh_view_only_guard')) {
                 $c = '';
             }
             return 'Not saved: this system is view only during the free trial. You can look at everything, but nothing can be changed. '
-                . 'Contact ' . ($c !== '' ? $c : 'your system provider') . ' to start using it fully.';
+                . 'Contact ' . ($c !== '' ? $c : rh_system_support_words()) . ' to start using it fully.';
         }
         return 'Not saved: your account is view only. You can look at everything, but you cannot change anything. Ask your administrator if you need to.';
     }
