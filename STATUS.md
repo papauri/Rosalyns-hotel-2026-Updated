@@ -1,7 +1,7 @@
 # STATUS: Rosalyn's Beach Hotel 2026 (hotel PMS / HMS)
 
 **Read this first.** Any agent (Claude, Cline, another provider) should be able to continue from this file alone. Keep it
-current during work. Last updated: **2026-12-02**.
+current during work. Last updated: **2026-12-03**.
 
 This is the original platform; `../Liwonde_Sun_Hotel_2026` is its fork. Most fixes go into both repos with the same
 commit message.
@@ -29,6 +29,17 @@ Measured 10-17 Nov: about 55 model calls per commit, 97% on Opus, department-lea
   `MSP/usage-reports/<date>.md` + a row in `MSP/usage-reports/HISTORY.md`. COST_LOG.md is retired.
   Baseline 10-16 Nov: 22,793 calls, 50 per hotel commit, 95% Opus, 53 agent runs past today's caps.
 
+## Docs catch-up 2026-12-03 (owner; port of Liwonde docs catch-up) - commit "Docs catch-up 2026-12-03"
+- Added the missing lines below; staff guides 01-pos-till, 08-stock-orders, faq updated (card fields optional, tile
+  "No stock: ask manager"); .claude/agents/manager-guides-lead.md describes the picture-step pages. Details in Liwonde STATUS.md.
+
+## Shipped 2026-12-02 (ports, lines added 2026-12-03)
+- c87cf2c: Sheet view small fixes, 23 LATER items (port of Liwonde 20dbb76).
+- 856d191: Order Lifecycle page items, 24-hour hourly chart, in-place navigation sweep (port of Liwonde 1e15ea5).
+- ca96a02: Orders & Tabs Items popup works after in-place navigation; hourly chart hour labels (port of Liwonde 22b0174).
+- 9d38dca: Products screen keeps the stock link on rename / category move (port of Liwonde e9cdd39).
+- 9935130 + 92516e3: POS card last 4 + auth code optional, tile "No stock: ask manager" (port of Liwonde f73ec6c + dbdebae).
+- de3b624: trusts the panel's new signing key (ClaudeWorkOne; Liwonde 8a69acc). OWNER TO DO: Update from Remote, then Check now.
 ## Shipped 2026-12-02: sync-log LATER fixes (owner; port of Liwonde 8ef76a1) - 7f53d8e
 - Review test made date-independent, guide text shown once in the Assistant and FAQ list, who/why guide search ranking.
   Tests ran at Liwonde only (this folder is live). GUIDES_AI_SYNC.md Pending is now empty.

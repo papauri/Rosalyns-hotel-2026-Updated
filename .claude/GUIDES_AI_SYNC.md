@@ -16,7 +16,7 @@ when prompted."
   brief for all Assistant items (only if a grep of `includes/ai/` finds an overlap), ONE combined
   review, ship both hotels, then move the done entries to "Synced" with the sync commit hash.
 - Both hotels share this list; the file lives in both repos (keep them identical).
-- **Manager Guides (owner 2026-11-19: "always up to date"):** illustrated PDFs (2 pages, 3 where needed: owner 2026-12-01) in
+- **Manager Guides (owner 2026-11-19: "always up to date"):** illustrated PDFs (2 pages, 3 where needed: owner 2026-12-01, then picture-step pages with real screenshots: owner 2026-12-02) in
   `OneDrive\MSP\Manager Guides` (outside both repos; area map + last-synced line in its README.md).
   Every sync also checks each Pending entry against that map; where a manager-level fact changed
   (a step, rule, permission, button or "coming soon" item), one `manager-guides-lead` brief (haiku)
@@ -25,13 +25,28 @@ when prompted."
 
 ## Pending (oldest first)
 
-- 2026-12-02 Products screen keeps the stock link on rename / category move (owner PATCH; Liwonde + Rosalyn's commit
-  "Products screen: a product keeps its stock item when renamed or moved to another category"). Only for presets with
+- 2026-12-02 Products screen keeps the stock link on rename / category move (owner PATCH; Liwonde e9cdd39 / Rosalyn's
+  9d38dca "Products screen: a product keeps its stock item when renamed or moved to another category"). Only for presets with
   the restaurant off (Menu Management shows "Products"). Staff SEE: moving a product to another category while it is on
   an open order is refused ("This product is on an open order, so it cannot move to another category yet. Close or
   settle those orders first ..."), same rule as the restaurant menu. Before, rename + move in one save made a second
   stock item at 0. Guides: the Products/retail section (if any) can add the open-order rule. Assistant: no overlap
   (stock_recipes.menu_type now follows the category slug on the Products screen too, as it already did on the menu).
+
+## Done 2026-12-03 (owner: "Lets update all this"; commit "Docs catch-up 2026-12-03" in both repos · entries that were shipped on 2026-12-02 without a line here, added and synced at once)
+
+- 2026-12-02 POS card fields optional + "No stock: ask manager" (owner PATCH; Liwonde f73ec6c + dbdebae / Rosalyn's
+  9935130 + 92516e3). Staff SEE: on the till, Tables settle and Orders & Tabs settle (split legs too), Card (manual)
+  needs neither the last 4 digits nor the authorisation code (both "(optional)"); typed digits must be all 4 ("Card last
+  4 digits: type all 4, or leave it empty."); receipts show only what was typed. A till tile with no stock on record
+  says "No stock: ask manager" (was "Low / none on record"), a scan adds "(no stock on record: ask a manager)"; selling
+  is still never blocked. Guides DONE: 01-pos-till (tile legend, card fields x4, error table, zero-stock row),
+  08-stock-orders (Settle card fields, tile wording x2), faq (zero-stock question). Assistant: no overlap (grep of
+  includes/ai finds no card-field or tile wording). Manager Guides: POS guide already says it (pos-kds.html, 2026-12-02).
+- 2026-12-02 Licence: the hotels trust the panel's new signing key (ClaudeWorkOne; Liwonde 8a69acc / Rosalyn's de3b624,
+  includes/licence-public-key.php only). No sync needed (nothing staff see; owner runs Update from Remote + Check now).
+- 2026-12-02 manager-guides-lead.md (both repos) now describes the picture-step pages and points to the Manager Guides
+  README "Picture steps" instead of "drawn example screens / 2 pages".
 
 ## Done 2026-12-02 (2) (owner "yes fix"; commit "Sync log LATER fixes 2026-12-02" in both repos · ai_review_engine_test isolates today's cached reviews inside its rolled-back transaction (the engine was right; the test was date-dependent) · Assistant guide reads show each long section once, also across parts; FAQ list lists split sections once and keeps "How to block a room" · guide search scores a who/why match like a heading instead of a flat bonus tuned by one point; the 20 common queries keep their first result) - entries kept for reference
 
