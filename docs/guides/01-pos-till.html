@@ -34,6 +34,7 @@
       <li><a href="#perms">Who can do what</a></li>
       <li><a href="#float">How to start your shift and record the opening float</a></li>
       <li><a href="#pay-now">How to take an order and pay straight away</a></li>
+      <li><a href="#barcode">How to sell by scanning barcodes</a></li>
       <li><a href="#tab">How to open a tab (send now, pay later)</a></li>
       <li><a href="#add-round">How to add another round to a tab</a></li>
       <li><a href="#settle">How to settle a tab (split bill, tip, discount)</a></li>
@@ -146,6 +147,47 @@
   <p>What happens next: food items are sent to the Kitchen screen. Bar and Coffee Bar drinks are marked as handed over (served) straight away, so they do not wait on the Bar or Coffee Bar screens. Stock for those drinks comes off at that moment.</p>
   <p>The closed-station warning follows the station each dish goes to (the coffee bar included), and it updates while the screen is open. If the connection drops after you press Fire or Add to tab, pressing it again sends the order only once.</p>
   <div class="note"><p>If a station is closed when you send an order, you see a window headed with the closed station, its opening hours and the word "Closed" (for example "Kitchen (06:00 – 23:00) Closed"), saying the ticket "will sit unseen on the station display until it reopens". Click <strong>Cancel</strong> to stop, or <strong>Fire Anyway</strong> to send it. For payment the same warning is shown inside the <strong>Take payment</strong> window.</p></div>
+
+  <h2 id="barcode">How to sell by scanning barcodes</h2>
+  <p>Use this to add items by their barcode instead of tapping the tile. It works for shops, bars, restaurants and any till that sells items with a barcode. Anyone on the till can scan. Only a manager (someone with <strong>POS Quick-86 Items</strong>) can turn the handheld scanner on or off and give an item its barcode.</p>
+  <p><strong>Option 1: handheld scanner (USB or Bluetooth)</strong></p>
+  <p>A manager turns it on once on each till; it then stays on for everyone who uses that till.</p>
+  <ol class="steps">
+    <li>On a computer, click the <strong>barcode</strong> button next to the menu <strong>Search</strong> box. Its tooltip says <em>"Barcode scanner OFF &mdash; click to enable"</em>. Click it again to turn it off.</li>
+    <li>On a phone, click <strong>Menu</strong> (top left) &rarr; <strong>Barcode Scanner</strong> under Tools. It shows <strong>Scanner: ON</strong> or <strong>Scanner: OFF</strong>.</li>
+    <li>When it is on, a green strip reads <em>"Barcode scanner active &mdash; scan an item to add it to the cart"</em>.</li>
+    <li>Scan one item. It is added to the cart, the same as tapping its tile. Scan the next item. Each scan adds one.</li>
+  </ol>
+  <p>The setting is remembered on each device, so each till is set up on its own. The scanner works whatever is selected on the screen, including with the cursor in the menu <strong>Search</strong> box (anything you typed there is put back; there a barcode must be at least 6 characters, so a very short code only searches). It does not work while you are typing in another box, such as <strong>Guest name</strong>, <strong>Notes</strong> or a payment amount. Click off that box first.</p>
+  <p><strong>Option 2: camera (phone, tablet or laptop)</strong></p>
+  <ol class="steps">
+    <li>Click the green camera button. On a phone it says <strong>Scan</strong>.</li>
+    <li>Point the camera at the barcode label. Hold it steady until it is read.</li>
+    <li>Leave <strong>Keep open</strong> ticked (it is ticked by default) to scan item after item. If you untick it, the camera closes 3 seconds after a scan.</li>
+    <li>Each scan beeps and buzzes. The scan list under the camera shows each item with its quantity. Click <strong>&times;</strong> on a line to remove it, or <strong>+</strong> to add one more.</li>
+  </ol>
+  <p>The camera picks up a new item about half a second after the last one. The same item is counted again only after it has been out of view for about a second. To add two of the same item, move it away and back, or tap <strong>+</strong> on its line. A package with two barcodes on it is still counted once.</p>
+  <p><strong>What the messages mean</strong></p>
+  <table>
+    <thead><tr><th>Message</th><th>What it means and what to do</th></tr></thead>
+    <tbody>
+      <tr><td><em>"+ &lt;item&gt;"</em></td><td>The item was added to the cart.</td></tr>
+      <tr><td><em>"+ &lt;item&gt; (no stock on record: ask a manager)"</em></td><td>The item was added anyway. Stock never blocks a sale. Tell a manager so the stock is corrected.</td></tr>
+      <tr><td><em>"86'd: &lt;item&gt;"</em> (camera: <em>"86'd: not on sale now"</em>)</td><td>The item is marked unavailable, so it was not added.</td></tr>
+      <tr><td><em>"Not available in this mode: &lt;item&gt;"</em> (camera: <em>"Not sold in this mode"</em>)</td><td>The item is not sold in the mode you are in (for example Restaurant or Room Service). Change the mode, or do not sell it here.</td></tr>
+      <tr><td><em>"Barcode not registered: &lt;code&gt;"</em> (camera: <em>"Not registered &mdash; long-press a menu item to link"</em>)</td><td>No item has this barcode. Ask a manager to assign it (see below).</td></tr>
+      <tr><td><em>"Stock ingredient, not a till item: &lt;name&gt;"</em></td><td>The barcode belongs to a stock ingredient (used when a delivery is received), not to something sold. Do not sell it at the till.</td></tr>
+    </tbody>
+  </table>
+  <p><strong>How a manager gives an item its barcode</strong></p>
+  <ol class="steps">
+    <li>On the till, press and hold the item's tile for about one second. The <strong>Assign Barcode</strong> box opens.</li>
+    <li>Scan the label into the <strong>Barcode / SKU</strong> box. The scanner's Enter saves it straight away. Or type the barcode and click <strong>Save</strong>.</li>
+    <li>You will see <em>"Barcode assigned"</em>.</li>
+    <li>To remove a barcode, empty the box and click <strong>Save</strong>. You will see <em>"Barcode cleared"</em>.</li>
+  </ol>
+  <p>You can also set it in <strong>Restaurant &amp; Bar</strong> &rarr; <strong>Menu</strong>: find the item, click <strong>Edit</strong> and fill in the <strong>Barcode</strong> field (see <a href="#menu">How to add or change a menu item</a>). A barcode belongs to one item only. If you see <em>"That barcode is already assigned to another item."</em>, the code is already on another item: check which item it belongs to first. The same label printed with 12 or 13 digits (UPC-A or EAN-13, with an extra leading zero) matches the same item.</p>
+  <div class="note"><p>Scanning does not check stock. A scanned item is sold the same way as a tapped one, so the stock and payment rules are the same. Payment is still taken with <strong>Pay</strong> as usual.</p></div>
 
   <h2 id="tab">How to open a tab (send now, pay later, keep a table open)</h2>
   <p>Use this for dine-in, where the guest eats first and pays later.</p>
@@ -733,6 +775,9 @@
       <tr><td><em>"Invalid manager credentials."</em> / <em>"You cannot authorise your own actions &mdash; a different manager must approve."</em> / <em>"(Name) does not have the POS Force-Serve Tab permission."</em></td><td>The approval failed.</td><td>Ask a manager who holds that permission to sign in.</td></tr>
       <tr><td><em>"Security token invalid &mdash; refresh the page."</em></td><td>The till page is out of date.</td><td>Refresh the till page and repeat.</td></tr>
       <tr><td><em>"Network error &mdash; could not reach the server. Please retry."</em></td><td>No connection.</td><td>Check the internet and look in <strong>Tabs</strong> before retrying.</td></tr>
+      <tr><td><em>"Barcode not registered: &lt;code&gt;"</em> (camera: <em>"Not registered &mdash; long-press a menu item to link"</em>)</td><td>No item has this barcode yet.</td><td>Ask a manager to give the item its barcode (see <a href="#barcode">How to sell by scanning barcodes</a>). Until then, tap the item's tile.</td></tr>
+      <tr><td>The scanner types the code into a box instead of adding the item</td><td>The scanner is off, or the cursor is in another box (customer name, notes, payment amount).</td><td>Ask a manager to turn on the barcode button next to the menu <strong>Search</strong> box (on a phone: <strong>Menu</strong> &rarr; <strong>Barcode Scanner</strong>). Click off the box, then scan again. Delete any stray text you typed.</td></tr>
+      <tr><td>The camera adds an item only once while you hold it in front of the camera</td><td>The same item is counted again only after it has been out of view for about a second.</td><td>Move the item away and back, or tap <strong>+</strong> on its line in the scan list.</td></tr>
     </tbody>
   </table>
 

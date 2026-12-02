@@ -32,14 +32,19 @@ when prompted."
   settle those orders first ..."), same rule as the restaurant menu. Before, rename + move in one save made a second
   stock item at 0. Guides: the Products/retail section (if any) can add the open-order rule. Assistant: no overlap
   (stock_recipes.menu_type now follows the category slug on the Products screen too, as it already did on the menu).
-- 2026-12-03 Till barcode scanning quick and exact (owner PATCH; commit "POS barcode scanning" in both repos). Staff SEE:
-  scanning works with the cursor in the menu search box; the camera takes the next item after half a second and a held
-  label only once (move it away for a second, or tap +, to add another); camera scan cards show "86'd: not on sale now",
-  "Not sold in this mode" or "Not registered" as warnings; in the Assign Barcode box (long-press a tile) a scan saves
-  straight away. Guides GAP (owner asked 2026-12-03 whether a guide exists): 01-pos-till has no "Selling by barcode"
-  section (turn the scanner on, camera + Keep open, long-press to assign, the messages); add one tagged for the till
-  module so every till preset (Full Hotel, Bar/Restaurant, Gym, Retail, Supermarket) shows it; faq: "How do I sell by
-  scanning?". Manager Guides: POS guide has one picture step only; add scanning + assigning. Assistant: no overlap.
+
+## Done 2026-12-03 (2) (owner: "Write them now and fix the small gaps"; commits "POS barcode scanning" + "Barcode scanning gaps + Selling by barcode guides" in both repos)
+
+- 2026-12-03 Till barcode scanning quick and exact (Liwonde 9c368d5 / Rosalyn's a5803ab) + gap fixes (same day): staff
+  SEE scanning from the menu search box (a barcode there must be 6+ characters); camera next item after half a second,
+  a held label once even with two codes on the package or read in two forms; ticking Keep open within 3 s keeps the
+  camera open; Assign Barcode box saves on scan. GUIDES DONE: 01-pos-till new section #barcode "How to sell by
+  scanning barcodes" (handheld scanner turned on by a manager with POS Quick-86 Items, button next to the menu Search
+  box / phone Menu -> Barcode Scanner; camera + Keep open; messages table; long-press to assign) + 3 Problems rows; faq
+  #faq-sell-by-barcode + #faq-give-item-barcode; KB finds them (index rebuilds on file change). No data-module: every
+  till preset sees them. MANAGER GUIDE DONE: POS and Kitchen Screens now 3 text pages (page 3 "Selling by barcode") +
+  5 picture pages, PDF rebuilt. Manager Guides README.md NOT updated (area map row + Last synced 2026-12-03 line; its
+  picture-step count says 3, the POS guide has 5): left for the next guides sync. Assistant: no overlap.
 
 ## Done 2026-12-03 (owner: "Lets update all this"; commit "Docs catch-up 2026-12-03" in both repos · entries that were shipped on 2026-12-02 without a line here, added and synced at once)
 

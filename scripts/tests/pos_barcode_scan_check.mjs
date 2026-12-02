@@ -1,7 +1,7 @@
 // Headless check of the till barcode scanning (wedge + camera), owner 2026-12-03. Liwonde only. No DB writes:
 // barcodes are set in page memory, the assign/lookup server calls are stubbed, the camera decoder is a stub.
 // 1. php -S 127.0.0.1:8000 -t . scripts/tests/dev-router.php   2. node scripts/tests/pos_barcode_scan_check.mjs [1400|390]
-// Old code (before 2026-12-03) fails 12 of these checks.
+// Old code (before 2026-12-03) fails 12 of these checks; T14-T17 (gap fixes, same day) fail on 9c368d5. Camera checks depend on timing: run 3 times at each width.
 import { spawn } from 'node:child_process';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -45,11 +45,13 @@ await send('Page.addScriptToEvaluateOnNewDocument', { source: `
   window.__fakeCode = null; window.__detectCalls = 0; window.__detectInFlight = 0; window.__detectMaxInFlight = 0;
   window.BarcodeDetector = class { constructor(){} static async getSupportedFormats(){ return ['ean_13']; }
     async detect(){ window.__detectCalls++; window.__detectInFlight++; window.__detectMaxInFlight = Math.max(window.__detectMaxInFlight, window.__detectInFlight);
-      await new Promise(r => setTimeout(r, 300)); window.__detectInFlight--; return window.__fakeCode ? [{ rawValue: window.__fakeCode }] : []; } };
+      await new Promise(r => setTimeout(r, 300)); window.__detectInFlight--; if (window.__fakeAlt) { const a = window.__fakeAlt; return [{ rawValue: a[window.__detectCalls % a.length] }]; }
+      if (window.__fakeBoth) return window.__fakeBoth.map(v => ({ rawValue: v }));
+      return window.__fakeCode ? [{ rawValue: window.__fakeCode }] : []; } };
   window.__fetchLog = [];
   const _f = window.fetch; window.fetch = function(u, o){ const s = String(u);
     if (s.includes('assign_barcode')) { window.__fetchLog.push('assign'); return Promise.resolve(new Response(JSON.stringify({error:'stubbed save'}), {headers:{'Content-Type':'application/json'}})); }
-    if (s.includes('lookup_barcode')) { window.__fetchLog.push('lookup'); return Promise.resolve(new Response(JSON.stringify({found:false}), {headers:{'Content-Type':'application/json'}})); }
+    if (s.includes('lookup_barcode')) { window.__fetchLog.push('lookup'); const r = new Response(JSON.stringify({found:false}), {headers:{'Content-Type':'application/json'}}); return window.__lookupDelay ? new Promise(ok => setTimeout(() => ok(r), window.__lookupDelay)) : Promise.resolve(r); }
     return _f.apply(this, arguments); };
 ` });
 await send('Page.navigate', { url: 'http://localhost:8000/__devlogin?to=pos.php' });
@@ -113,7 +115,7 @@ check('T6 decodes never overlap', await ev('__detectMaxInFlight') === 1, 'max in
 await ev(`window.__fakeCode = 'TESTC3333'; true`); await sleep(1200);
 check('T7 next item added within 1.2 s', await qty('__C') === 1, 'C=' + await qty('__C'));
 // T8: B out of view 1.3 s, then back: second B counted.
-await ev(`window.__fakeCode = null; true`); await sleep(1300);
+await ev(`window.__fakeCode = null; true`); await sleep(2000); // out of view: 3 decodes and 1 s
 await ev(`window.__fakeCode = '012345678905'; true`); await sleep(1200);
 check('T8 same item again after leaving view: counted', await qty('__B') === 2, 'B=' + await qty('__B'));
 // T9: unknown code held 2 s: one server lookup only.
@@ -137,9 +139,47 @@ check('T11 × on the card removes B', await qty('__B') === 0);
 await ev(`(() => { stockSnapshot[__C.type + ':' + __C.id] = 1; const i = cart.findIndex(c => c.id === __C.id && c.type === __C.type); __toasts.length = 0; posCamBump(i, 1); return true; })()`);
 const toasts = await ev('__toasts.join(" || ")');
 check('T12 + at the stock limit says ask a manager', toasts.includes('no stock on record: ask a manager') && !toasts.includes('None on record'), toasts);
-await ev('posCamScanClose(); true'); await sleep(300);
+// T14: one label read in its UPC-A / EAN-13 forms on different frames, held 3 s: B added once.
+await ev(`(() => { cart.splice(0); renderCart(); return true; })()`); await sleep(1200);
+await ev(`window.__fakeAlt = ['12345678905', '012345678905', '0012345678905']; true`); await sleep(3000);
+check('T14 one label read in two forms, held: added once', await qty('__B') === 1, 'B=' + await qty('__B'));
+await ev(`window.__fakeAlt = null; true`); await sleep(2000); // out of view: 3 decodes and 1 s
+// T15: a package with two codes in view (decoder switches between them), held 3 s: each added once.
+await ev(`(() => { cart.splice(0); renderCart(); return true; })()`);
+await ev(`window.__fakeAlt = ['TESTC3333', '012345678905']; true`); await sleep(3000);
+check('T15 two codes in view, held: each added once', await qty('__B') === 1 && await qty('__C') === 1, 'B=' + await qty('__B') + ' C=' + await qty('__C'));
+await ev(`window.__fakeAlt = null; true`); await sleep(2000); // out of view: 3 decodes and 1 s
+// T15b: two codes returned in one frame: both taken, once each.
+await ev(`(() => { cart.splice(0); renderCart(); return true; })()`);
+await ev(`window.__fakeBoth = ['TESTC3333', '012345678905']; true`); await sleep(3000);
+check('T15b two codes in one frame, held: each added once', await qty('__B') === 1 && await qty('__C') === 1, 'B=' + await qty('__B') + ' C=' + await qty('__C'));
+await ev(`window.__fakeBoth = null; true`); await sleep(2000); // out of view: 3 decodes and 1 s
+// T15c: B held next to an unknown label whose server lookup takes 1.5 s: B still added once.
+await ev(`(() => { cart.splice(0); renderCart(); window.__lookupDelay = 1500; return true; })()`);
+await ev(`window.__fakeBoth = ['012345678905', 'UNKNOWN7777']; true`); await sleep(4000);
+check('T15c held item next to a slow lookup: added once', await qty('__B') === 1, 'B=' + await qty('__B'));
+await ev(`window.__fakeBoth = null; window.__lookupDelay = 0; true`); await sleep(300);await ev('posCamScanClose(); true'); await sleep(300);
 const callsAfterClose = await ev('__detectCalls'); await sleep(800);
 check('T13 no decodes after close', await ev('__detectCalls') === callsAfterClose);
+// T16: Keep open unticked: scan, close, reopen within 3 s: the new session stays open.
+await ev(`(() => { cart.splice(0); renderCart(); return true; })()`);
+await ev('posCamScanOpen().then(() => { document.getElementById("posCamKeepOpen").checked = false; return true; })');
+await ev(`window.__fakeCode = 'TESTC3333'; true`); await sleep(900);
+await ev(`window.__fakeCode = null; posCamScanClose(); true`); await sleep(300);
+await ev('posCamScanOpen().then(() => true)'); await sleep(3500);
+check('T16 reopened camera not closed by the earlier scan', await ev('document.getElementById("posCamScanOverlay").style.display') === 'flex', await ev('document.getElementById("posCamScanOverlay").style.display'));
+await ev('posCamScanClose(); true'); await sleep(300);
+// T16b: Keep open unticked, scan, then tick Keep open within the 3 s: camera stays open.
+await ev('posCamScanOpen().then(() => { document.getElementById("posCamKeepOpen").checked = false; return true; })');
+await ev(`window.__fakeCode = 'TESTA1111'; true`); await sleep(900);
+await ev(`window.__fakeCode = null; document.getElementById("posCamKeepOpen").checked = true; true`); await sleep(3500);
+check('T16b ticking Keep open after a scan keeps the camera open', await ev('document.getElementById("posCamScanOverlay").style.display') === 'flex');
+await ev('document.getElementById("posCamKeepOpen").checked = true; posCamScanClose(); true'); await sleep(300);
+
+// T17: a quick typist rolls "tea" (8 ms gaps) + quick Enter in the search box: not a scan, text stays.
+await ev(`(() => { __B.barcode = 'TEA'; cart.splice(0); renderCart(); const s = document.getElementById('search'); s.value = ''; s.focus(); return true; })()`);
+await burst('tea');
+check('T17 fast short typing in search is not a scan', await qty('__B') === 0 && await ev(`document.getElementById('search').value`) === 'tea', 'B=' + await qty('__B') + ' search=' + JSON.stringify(await ev(`document.getElementById('search').value`)));
 
 if (logs.length) console.log(logs.join('\n'));
 check('no console errors / exceptions', !logs.some(l => l.startsWith('[exception]') || l.startsWith('[console.error]')));

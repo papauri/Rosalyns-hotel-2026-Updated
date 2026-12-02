@@ -6899,6 +6899,7 @@ Use for dine-in: staff can prepare while the customer is still seated."><span id
         let _bcLastChar = 0;
         const BC_SPEED_MS  = 50;  // chars faster than this = scanner (not human typing)
         const BC_MIN_LEN   = 3;   // ignore strings shorter than this
+        const BC_SEARCH_MIN_LEN = 6; // in the menu search box a scan must be at least this long
 
         function posInitBarcodeUI() {
             const btn  = document.getElementById('barcodeToggleBtn');
@@ -7021,8 +7022,13 @@ Use for dine-in: staff can prepare while the customer is still seated."><span id
             const now = Date.now();
             if (e.key === 'Enter') {
                 const quickEnter = (now - _bcLastChar) < BC_SPEED_MS * 5;
-                // In the search box a person may type and press Enter: only an all-fast burst counts there.
-                const isScan = _bcBuffer.length >= BC_MIN_LEN && quickEnter && (!inSearch || _bcSlowGaps === 0);
+                // In the search box a person may type and press Enter: only a fast burst of at
+                // least BC_SEARCH_MIN_LEN characters counts there (one late key allowed, as a busy
+                // tablet can delay one). A quick typist can roll 3 keys ("tea") under 50 ms each,
+                // never 6 with at most one slower; retail barcodes are 8 to 13 digits.
+                const isScan = quickEnter && (inSearch
+                    ? (_bcBuffer.length >= BC_SEARCH_MIN_LEN && _bcSlowGaps <= 1)
+                    : _bcBuffer.length >= BC_MIN_LEN);
                 if (isScan) {
                     e.preventDefault();
                     e.stopImmediatePropagation();
@@ -11929,18 +11935,26 @@ Use for dine-in: staff can prepare while the customer is still seated."><span id
             _dispCanvas = null; _dispCtx = null;
         }
         /* Scan pacing (owner 2026-12-03: scanning must be quick and exact). One decode at a
-           time (a slow decoder used to run two at once and add the item twice). The same
-           code is taken again only after it has been out of view for SAME_CODE_GAP_MS (a
-           held item used to be added again every 2.2 s); a different code after
-           NEXT_CODE_GAP_MS (it used to wait 2.2 s too). */
-        var SCAN_EVERY_MS = 150, SAME_CODE_GAP_MS = 1000, NEXT_CODE_GAP_MS = 500;
-        var _scanGen = 0, _lastCode = '', _lastSeenAt = 0, _lastAcceptAt = 0;
+           time (a slow decoder used to run two at once and add the item twice). Every code
+           already taken is remembered: it is taken again only once it has been missing from at
+           least GONE_FRAMES finished decodes in a row AND for SAME_CODE_GAP_MS of scanning time
+           (time spent waiting on a lookup does not count, and a code a decoder reads only on
+           every other frame never looks gone). So a package with two codes, or one label read
+           as UPC-A on some frames and EAN-13 on others (same key: digits without leading zeros,
+           as posBarcodeMatches compares them), is added once while held. A new code is taken
+           NEXT_CODE_GAP_MS after the last one (it used to wait 2.2 s). */
+        var SCAN_EVERY_MS = 150, SAME_CODE_GAP_MS = 1000, NEXT_CODE_GAP_MS = 500, GONE_FRAMES = 3;
+        var _scanGen = 0, _seen = {}, _lastAcceptAt = 0, _lastFrameAt = 0;
         function _normCode(raw) {
             return (typeof posNormalizeBarcode === 'function')
                 ? posNormalizeBarcode(raw)
                 : String(raw || '').replace(/[^A-Za-z0-9]/g, '').toUpperCase();
         }
-        function _resetPacing() { _lastCode = ''; _lastSeenAt = 0; _lastAcceptAt = 0; }
+        function _codeKey(raw) {
+            var c = _normCode(raw);
+            return /^\d+$/.test(c) ? (c.replace(/^0+/, '') || '0') : c;
+        }
+        function _resetPacing() { _seen = {}; _lastAcceptAt = 0; _lastFrameAt = 0; }
 
         async function _waitDetector() {
             // Already available natively (Chrome Android) — return immediately
@@ -12073,25 +12087,40 @@ Use for dine-in: staff can prepare while the customer is still seated."><span id
                 if (video && video.readyState >= 2 && !video.paused) {
                     var barcodes = await _detector.detect(video);
                     if (gen !== _scanGen || !_stream) return; // closed while decoding
-                    if (barcodes.length > 0) {
-                        var raw = barcodes[0].rawValue;
-                        var code = _normCode(raw);
-                        var now = Date.now();
-                        if (code && code === _lastCode && now - _lastSeenAt < SAME_CODE_GAP_MS) {
-                            _lastSeenAt = now; // still in view: not a new item
-                        } else if (code && now - _lastAcceptAt >= NEXT_CODE_GAP_MS) {
-                            _lastCode = code; _lastSeenAt = now; _lastAcceptAt = now;
-                            await _onCode(raw);
-                            if (gen !== _scanGen) return;
-                            _lastSeenAt = Date.now(); // the lookup may have taken a while
+                    var now = Date.now(), dt = _lastFrameAt ? now - _lastFrameAt : 0;
+                    _lastFrameAt = now;
+                    var inFrame = {}, fresh = null, k;
+                    for (var bi = 0; bi < barcodes.length; bi++) {
+                        var key = _codeKey(barcodes[bi].rawValue);
+                        if (!key || inFrame[key]) continue;
+                        inFrame[key] = true;
+                        var s = _seen[key];
+                        if (s && (s.miss < GONE_FRAMES || s.missMs < SAME_CODE_GAP_MS)) {
+                            s.miss = 0; s.missMs = 0; // already taken and still in view: not a new item
+                        } else if (!fresh) {
+                            fresh = { key: key, raw: barcodes[bi].rawValue };
                         }
+                    }
+                    for (k in _seen) {
+                        if (inFrame[k]) continue;
+                        _seen[k].miss++; _seen[k].missMs += dt;
+                        if (_seen[k].miss > 200) delete _seen[k]; // long gone: keep the list short
+                    }
+                    // A code not taken yet is only remembered once it is taken, so one that
+                    // comes into view during the short gap is still taken right after it.
+                    if (fresh && now - _lastAcceptAt >= NEXT_CODE_GAP_MS) {
+                        _seen[fresh.key] = { miss: 0, missMs: 0 }; _lastAcceptAt = now;
+                        await _onCode(fresh.raw, gen);
+                        if (gen !== _scanGen) return;
+                        _lastFrameAt = Date.now(); // time spent on the lookup is not time out of view
                     }
                 }
             } catch (e) { /* ignore decode errors */ }
             if (gen === _scanGen && _stream) _scheduleScan(gen);
         }
 
-        async function _onCode(code) {
+        async function _onCode(code, gen) {
+            var closeGen = (typeof gen === 'number') ? gen : _scanGen; // the camera session this scan belongs to
 
             // Haptic
             navigator.vibrate && navigator.vibrate(50);
@@ -12120,11 +12149,18 @@ Use for dine-in: staff can prepare while the customer is still seated."><span id
             _refreshCart();
             _addFeedItem(code, result);
 
+            if (closeGen !== _scanGen) return; // closed while the lookup ran
             var keepOpen = document.getElementById('posCamKeepOpen');
             if (!keepOpen || !keepOpen.checked) {
-                // Give user 3 seconds to see the scan feedback before closing
-                setTimeout(function () { _setStatus('Closing…'); }, 2600);
-                setTimeout(posCamScanClose, 3000);
+                // Give user 3 seconds to see the scan feedback before closing. Tied to this
+                // camera session (closing and reopening within the 3 s keeps the new one open),
+                // and ticking Keep open in those 3 s keeps it open too.
+                var stillClosing = function () {
+                    var ko = document.getElementById('posCamKeepOpen');
+                    return closeGen === _scanGen && !(ko && ko.checked);
+                };
+                setTimeout(function () { if (stillClosing()) _setStatus('Closing…'); }, 2600);
+                setTimeout(function () { if (stillClosing()) posCamScanClose(); }, 3000);
             } else {
                 setTimeout(function () { _setStatus('Ready — scan next item'); }, NEXT_CODE_GAP_MS);
             }
