@@ -331,15 +331,6 @@ $sourceWords = ['server' => 'the licence service', 'server_override' => 'set by 
                     <p style="margin:0 0 .5rem"><strong><?php echo $h($lxNew['title']); ?></strong><?php echo $lxNew['released'] !== '' ? ' <small>(' . $h(rh_licence_date_words($lxNew['released'])) . ')</small>' : ''; ?></p>
                     <p style="margin:0"><?php echo nl2br($h($lxNew['body'])); ?></p>
                 <?php endif; ?>
-                <h3 style="margin:1.25rem 0 .5rem;font-size:1rem">Other software used</h3>
-                <p style="margin:0 0 .5rem"><small>This system includes free software from other authors, used under their own licences:</small></p>
-                <table class="rh-kv">
-                    <tr><th scope="row">PHPMailer</th><td>Sends the system's emails. GNU LGPL 2.1.</td></tr>
-                    <tr><th scope="row">TCPDF</th><td>Makes the PDF invoices, receipts and reports. GNU LGPL 3.0.</td></tr>
-                    <tr><th scope="row">Font Awesome Free</th><td>Icons. Icons CC BY 4.0, fonts SIL OFL 1.1, code MIT.</td></tr>
-                    <tr><th scope="row">flatpickr</th><td>Date pickers. MIT.</td></tr>
-                    <tr><th scope="row">Google Fonts</th><td>Cormorant Garamond, Jost, DM Sans, DM Serif Display. SIL OFL 1.1.</td></tr>
-                </table>
             </div>
         </section>
     </div>
