@@ -277,6 +277,11 @@ when prompted."
   also show the small unit ("-2 bottles (-50 shots)"); the Net quantity change card reads in plain words (same
   figures). Guides: stock cost fix, stock reports. Assistant: 'sort stock adjustments by quantity' -> Stock reports
   Grid view, tap the column heading.
+- 2026-12-02 Liwonde 20dbb76 / Rosalyn's c87cf2c (owner request): Sheet view small fixes. Budget grid flags big moves,
+  names every bad row and refuses an item pasted twice; "who else is here" box on Stock Items, Reorder and Budget
+  grids; recipe log shows units and records deleted recipes; Receiving review shows expiry + over-delivery, Wastage
+  review shows the date; Price & value log keeps full decimals. Guides: budget (duplicate refusal), recipes (deleted
+  recipe in the log). Assistant: 'who deleted the chips recipe' -> Staff activity, Price & value changes.
 - 2026-11-30 Liwonde ad3e789 / Rosalyn's 487311b (owner request): Orders & Tabs decluttered. The top cards show
   only a label, the figure and one short line; the detail (refund payouts, expected after payouts, share of till
   sales) is in each card's "?". The repeated Gross sales / Orders / Cash / Mobile / Card / Voids cards under
