@@ -212,7 +212,9 @@ ok('  rolled back', dx_clean($r), json_encode($r));
 
 $bid = dx_next_id(); $ref = 'DXRM' . $bid % 100000;
 $r = dx_run('admin/payment-add.php', array_merge($post, ['booking_id' => $bid, 'payment_status' => 'pending']), ['setup' => [dx_booking_sql($bid, $ref, $mail)], 'verify' => ["SELECT payment_status, receipt_emailed_at IS NOT NULL AS emailed FROM payments WHERE booking_id = $bid"]]);
-ok('pending room payment: saved, but NO email (nothing received yet)', count($r['emails']) === 0 && ($r['verify'][0][0]['payment_status'] ?? '') === 'pending', json_encode([dx_kinds($r['emails']), $r['verify'][0] ?? $r]));
+// Owner 2026-12-04: Record payment is money received; a posted 'pending' is ignored (stored completed, one receipt).
+ok('room payment posted as pending: stored completed with exactly ONE receipt emailed', dx_count($r['emails'], 'receipt') === 1 && count($r['emails']) === 1
+    && ($r['verify'][0][0]['payment_status'] ?? '') === 'completed', json_encode([dx_kinds($r['emails']), $r['verify'][0] ?? $r]));
 
 $bid = dx_next_id(); $ref = 'DXRM' . $bid % 100000; $pid = dx_next_id('payments');
 $post3 = array_merge($post, ['booking_id' => $bid, 'payment_status' => 'completed']);

@@ -264,7 +264,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $paymentAmount = (float)($_POST['payment_amount'] ?? 0);
     $paymentDate = $_POST['payment_date'] ?? date('Y-m-d');
     $paymentMethod = $_POST['payment_method'] ?? '';
-    $paymentStatus = $_POST['payment_status'] ?? 'pending';
+    $paymentStatus = (string)($_POST['payment_status'] ?? '');
+    // Record payment is for money that has arrived (owner 2026-12-04): a NEW payment is always 'completed',
+    // whatever status is posted. Part or full payment is set from the amount (payment_type), never from a status.
+    if (!$editId) {
+        $paymentStatus = 'completed';
+    }
     $transactionReference = $_POST['transaction_reference'] ?? '';
     $notes = $_POST['notes'] ?? '';
     // Strip newlines before storage to prevent email header injection
@@ -303,6 +308,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $_SESSION['alert'] = ['type' => 'error', 'message' => 'Payment amount must be greater than zero'];
     } elseif ($paymentAmount > 99999999) {
         $_SESSION['alert'] = ['type' => 'error', 'message' => 'Payment amount exceeds the maximum allowed value'];
+    } elseif ($editId && $payment && !$editLocked && !isset(rh_payment_add_status_choices($payment)[$paymentStatus])) {
+        // A pending / part entry is either money received now or cancelled; a cancelled entry stays cancelled.
+        $_SESSION['alert'] = ['type' => 'error', 'message' => in_array((string)$payment['payment_status'], ['completed', 'paid', 'cancelled'], true)
+            ? 'Invalid payment status.'
+            : 'Choose "Money received" or "Cancel this entry". Nothing was changed.'];
     } elseif (!in_array($paymentStatus, ['pending', 'partial', 'paid', 'completed', 'cancelled', 'refunded', 'partially_refunded'], true)) {
         $_SESSION['alert'] = ['type' => 'error', 'message' => 'Invalid payment status.'];
     } elseif (in_array($paymentStatus, ['refunded', 'partially_refunded'], true) && !($editId && $editLocked)) {
@@ -859,6 +869,26 @@ function updateConferenceEnquiryPayments(PDO $pdo, int $enquiryId)
     // Single source of truth for conference balances (gross/locked model, refunds netted).
     syncConferenceInquiryPaymentSnapshot($pdo, $enquiryId);
 }
+
+/**
+ * The statuses this form offers (owner 2026-12-04), value => label. A new payment is money received ('completed').
+ * A pending or part entry is either "Money received" (completed: counted, receipt, balances re-synced by the edit path)
+ * or "Cancel this entry". A cancelled entry stays cancelled. A received entry keeps Paid / Completed (collected lock).
+ */
+function rh_payment_add_status_choices(?array $payment): array
+{
+    if (!$payment) {
+        return ['completed' => 'Received'];
+    }
+    $current = (string)($payment['payment_status'] ?? '');
+    if (in_array($current, ['completed', 'paid'], true)) {
+        return ['paid' => 'Paid', 'completed' => 'Completed'];
+    }
+    if ($current === 'cancelled') {
+        return ['cancelled' => 'Cancelled'];
+    }
+    return ['completed' => 'Money received', 'cancelled' => 'Cancel this entry'];
+}
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -1207,10 +1237,24 @@ function updateConferenceEnquiryPayments(PDO $pdo, int $enquiryId)
                         </div>
 
                         <div class="payment-form-row" style="margin-top:1rem;">
-                            <div>
+                            <div id="pa-status-field">
+                                <?php if (!$editId): ?>
+                                    <?php /* Record payment is money that has arrived (owner 2026-12-04): no status choice; the server stores 'completed'. */ ?>
+                                    <span class="pa-label">
+                                        Payment Status
+                                        <button type="button" class="wm-help" data-tooltip="Record only money that has arrived. Part or full payment is worked out from the amount." aria-label="Help">?</button>
+                                    </span>
+                                    <input type="hidden" id="pa-status" name="payment_status" value="completed">
+                                    <p class="pa-static">Received</p>
+                                <?php else: ?>
+                                <?php $paOpenEntry = !$editLocked && !in_array((string)$payment['payment_status'], ['completed', 'paid', 'cancelled'], true); ?>
                                 <label class="pa-label" for="pa-status">
                                     Payment Status <span class="pa-required">*</span>
+                                    <?php if ($paOpenEntry): ?>
+                                    <button type="button" class="wm-help" data-tooltip="This entry is not counted yet. Money received counts it now, issues the receipt and updates the balance. Cancel this entry if the money never arrived, or if it was already entered again as a new payment (otherwise it is counted twice)." aria-label="Help">?</button>
+                                    <?php else: ?>
                                     <button type="button" class="wm-help" data-tooltip="'Completed' or 'Paid' triggers a receipt email to the guest and updates the booking balance immediately." aria-label="Help">?</button>
+                                    <?php endif; ?>
                                 </label>
                                 <?php if ($editLocked): ?>
                                     <input type="hidden" name="payment_status" value="<?php echo htmlspecialchars((string)$payment['payment_status']); ?>">
@@ -1232,20 +1276,31 @@ function updateConferenceEnquiryPayments(PDO $pdo, int $enquiryId)
                                     if ($collectedLock) {
                                         $statuses = array_intersect_key($statuses, ['paid' => true, 'completed' => true]);
                                     } elseif (!$editLocked) {
-                                        unset($statuses['refunded'], $statuses['partially_refunded']);
+                                        // Pending / part entry: "Money received" or "Cancel this entry"; a cancelled entry stays cancelled.
+                                        $statuses = rh_payment_add_status_choices($payment);
                                     } else {
                                         $statuses = array_intersect_key($statuses, [(string)$payment['payment_status'] => true]);
                                     }
                                     $currentStatus = $payment['payment_status'] ?? 'completed';
+                                    if (!isset($statuses[$currentStatus])):
+                                        // Nothing preselected: saving must never mark the entry received (or cancel it) by default.
+                                    ?>
+                                        <option value="" selected disabled>Choose…</option>
+                                    <?php
+                                    endif;
                                     foreach ($statuses as $val => $lbl):
                                     ?>
-                                        <option value="<?php echo $val; ?>" <?php echo $currentStatus === $val ? 'selected' : ''; ?>>
-                                            <?php echo $lbl; ?>
+                                        <option value="<?php echo htmlspecialchars((string)$val); ?>" <?php echo $currentStatus === $val ? 'selected' : ''; ?>>
+                                            <?php echo htmlspecialchars((string)$lbl); ?>
                                         </option>
                                     <?php endforeach; ?>
                                 </select>
                                 <?php if (!empty($collectedLock)): ?>
                                     <p class="pa-hint">Use Process Refund to give money back.</p>
+                                <?php elseif ($paOpenEntry): ?>
+                                    <p class="pa-hint">Part or full payment is worked out from the amount.</p>
+                                    <p class="pa-hint"><strong>Already entered this money again as a new payment?</strong> Choose Cancel this entry, or it will be counted twice.</p>
+                                <?php endif; ?>
                                 <?php endif; ?>
                             </div>
                         </div>
@@ -1741,12 +1796,18 @@ function updateConferenceEnquiryPayments(PDO $pdo, int $enquiryId)
         }
 
         /* ── Status change watcher ────────────────────────────── */
+        // A new payment has no status choice (a hidden 'completed' = Received); an edit of a pending entry has a select.
+        function statusText() {
+            if (statusSel.tagName !== 'SELECT') return 'Received';
+            const o = statusSel.selectedIndex >= 0 ? statusSel.options[statusSel.selectedIndex] : null;
+            return o && o.value ? o.text.trim() : '—';
+        }
         statusSel.addEventListener('change', function () {
-            el('prev-status').textContent = statusSel.options[statusSel.selectedIndex].text;
+            el('prev-status').textContent = statusText();
             updatePreview();
             requestGroupPreview();
         });
-        el('prev-status').textContent = statusSel.options[statusSel.selectedIndex].text;
+        el('prev-status').textContent = statusText();
 
         /* ── Amount watcher ───────────────────────────────────── */
         amountInput.addEventListener('input', updatePreview);
@@ -1953,11 +2014,11 @@ function updateConferenceEnquiryPayments(PDO $pdo, int $enquiryId)
                     text: 'The outstanding balance is pre-filled for you. You can change it for partial payments. <?php echo $vatEnabled ? 'VAT at ' . $vatRate . '% is added automatically.' : ''; ?>',
                 },
                 {
-                    target: '#pa-status',
+                    target: '#pa-status-field',
                     icon: 'fa-check-circle',
                     label: 'Step 4 of 5',
-                    title: 'Set the Status',
-                    text: 'Use <strong>Completed</strong> or <strong>Paid</strong> for received payments — this triggers a receipt email and updates the booking balance. Use <strong>Pending</strong> for payments not yet confirmed.',
+                    title: 'Money received',
+                    text: 'Record only money that has arrived. It is counted straight away, a receipt is sent and the balance drops. Part or full payment is worked out from the amount.',
                 },
                 {
                     target: '#pa-summary-card',

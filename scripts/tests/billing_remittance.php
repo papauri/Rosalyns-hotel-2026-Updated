@@ -341,7 +341,9 @@ $pr = br_run('admin/payment-add.php', $paPost + ['client_uuid' => 'brpa-' . bin2
 ok('Add Payment, on account, no "paid by": refused, nothing recorded', (int)($pr['verify'][1][0]['c'] ?? -1) === 0, json_encode($pr['verify'] ?? $pr['raw'] ?? null));
 $pr = br_run('admin/payment-add.php', ['paid_by' => 'company', 'payment_status' => 'pending', 'client_uuid' => 'brpa-' . bin2hex(random_bytes(6))] + $paPost,
     ['setup' => $setup, 'vars' => $vars, 'verify' => $paVerify]);
-ok('Add Payment, company payment marked pending: refused (a company payment is money received)', (int)($pr['verify'][1][0]['c'] ?? -1) === 0, json_encode($pr['verify'] ?? $pr['raw'] ?? null));
+// Owner 2026-12-04: Record payment is money received; a posted 'pending' is ignored and the payment is stored as received.
+ok('Add Payment, company payment posted as pending: the status is ignored, recorded as money received (one company line)',
+    (int)($pr['verify'][0][0]['c'] ?? 0) === 1 && $near($pr['verify'][0][0]['s'] ?? 0, 1000) && (int)($pr['verify'][1][0]['c'] ?? -1) === 1, json_encode($pr['verify'] ?? $pr['raw'] ?? null));
 $pr = br_run('admin/payment-add.php', $paPost + ['paid_by' => 'company', 'confirm_overpay' => '1', 'client_uuid' => 'brpa-' . bin2hex(random_bytes(6))],
     ['setup' => $setup, 'vars' => $vars, 'verify' => $paVerify]);
 ok('Add Payment, company payment with the overpay tick: refused', (int)($pr['verify'][1][0]['c'] ?? -1) === 0, json_encode($pr['verify'] ?? $pr['raw'] ?? null));

@@ -352,8 +352,11 @@ if (!$port || !is_resource($smtp) || !is_file($spool . '.ready')) {
     $u = 'grppage-' . bin2hex(random_bytes(8));
     $r = gp_run(['booking_type' => 'room', 'booking_id' => (string)$lead, 'payment_amount' => '1000.00', 'payment_method' => 'cash', 'payment_status' => 'pending',
         'payment_date' => date('Y-m-d'), 'client_uuid' => $u, 'pay_scope' => 'group', 'group_expect' => json_encode($pre['expect'])], [
-        'verify' => ["SELECT COUNT(*) AS n FROM payments WHERE client_uuid = '$u' OR client_uuid LIKE '$u:g%'"]]);
-    ok('page: pending whole-group payment refused, nothing recorded', $clean($r) && (int)($r['verify'][0][0]['n'] ?? -1) === 0);
+        'verify' => ["SELECT COUNT(*) AS n, COALESCE(SUM(total_amount),0) AS s, SUM(payment_status <> 'completed') AS np FROM payments WHERE client_uuid = '$u' OR client_uuid LIKE '$u:g%'"]]);
+    // Owner 2026-12-04: Record payment is money received; a posted 'pending' is ignored, the group payment is stored as received.
+    $v = $r['verify'][0][0] ?? [];
+    ok('page: whole-group payment posted as pending: status ignored, recorded as received (sum = amount)', $clean($r) && (int)($v['n'] ?? 0) >= 1
+        && (int)($v['np'] ?? 1) === 0 && $near($v['s'] ?? 0, 1000), json_encode($v));
 
     // Payments & balance (Bookings list): the group room count comes with the booking; whole group goes through the same code.
     $r = gp_run(['action' => 'consolidation_fetch', 'id' => (string)$lead], ['page' => 'admin/bookings.php', 'ajax' => true]);

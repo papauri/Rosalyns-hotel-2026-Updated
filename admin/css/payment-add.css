@@ -591,6 +591,15 @@
     color: #6b625a;
 }
 
+/* Read-only value in place of a field (Record payment: status "Received"). */
+.pa-static {
+    margin: 0;
+    padding: 0.62rem 0;
+    font-size: 0.9rem;
+    font-weight: 600;
+    color: var(--finance-text);
+}
+
 .pa-required {
     color: var(--finance-danger);
 }
