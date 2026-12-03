@@ -29,6 +29,15 @@ Measured 10-17 Nov: about 55 model calls per commit, 97% on Opus, department-lea
   `MSP/usage-reports/<date>.md` + a row in `MSP/usage-reports/HISTORY.md`. COST_LOG.md is retired.
   Baseline 10-16 Nov: 22,793 calls, 50 per hotel commit, 95% Opus, 53 agent runs past today's caps.
 
+## Shipped 2026-12-04: panel "Sign out now" / "Delete (keep history)" for staff + check-in user (owner FEATURE; port of Liwonde 477efd9) - fed77cf
+Owner tested on Liwonde 2026-12-04 ("Liwonde works"). Same 9 files as Liwonde 477efd9 (identical except Rosalyn's own
+login hero image). From the panel's HMS staff page: Sign out now (ends their sessions; they can sign straight back in)
+and Delete (only once deactivated; hidden from Users and the panel list, never signs in again, username/email stay
+reserved, history keeps the name). Never a super admin or the last active admin. No DDL: two site_settings rows. The
+check-in sends the signed-in staff member (panel "User" column). Tests cannot run here (LIVE DB guard); proof is
+Liwonde's identical copies (licence_staff 114/0, licence_extras 145/0) + reviewer-critical PASS with security sign-off.
+LATER: see Liwonde STATUS.md (make-super-admin.php can reactivate a removed person; a broken removed row reads as empty).
+
 ## Shipped 2026-12-03 (2): barcode scanning gaps + Selling by barcode guides (owner; port of Liwonde e572a7c)
 - admin/pos.php camera/search-box scan fixes and docs/guides 01-pos-till #barcode + faq. Tests and details in Liwonde
   STATUS.md (tests run at Liwonde only).
