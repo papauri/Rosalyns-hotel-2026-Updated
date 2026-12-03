@@ -2888,6 +2888,116 @@ unset($_SESSION['success_message'], $_SESSION['error_message'], $_SESSION['flash
                 </table>
             </div>
             <p class="bd-group-rooms__net">Net position: <strong><?php echo $bd_grp_net_txt; ?></strong> <i class="help" data-tip="<?php echo htmlspecialchars($bd_grp_help['net']); ?>">?</i></p>
+            <?php
+            // Group payments (owner 2026-12-04, display only): one row per payment as it was taken, split per room, with
+            // its receipts; rows that do not count toward Paid are shown greyed. Read-only (includes/group-payments-list.php).
+            require_once __DIR__ . '/../includes/group-payments-list.php';
+            $bd_gpl = rh_group_payments_list($pdo, (int)$booking['id'], (string)$currency_symbol, $bd_grp['rows']);
+            $bd_gpl_back = 0.0; // paid back out or moved to a credit note: already taken off the table's Paid
+            $bd_gpl_ids = [];
+            foreach ($bd_grp['rows'] as $bd_gpl_r) {
+                $bd_gpl_back += (float)$bd_gpl_r['refunds'] + (float)$bd_gpl_r['credit_note_refunds'];
+                $bd_gpl_ids[] = (int)$bd_gpl_r['id'];
+            }
+            // Refunds or credit notes on the group (paid back, moved to credit, an overpay note, credit used): the total
+            // below is then not the same as the rooms table's Paid, so its "?" says where that money is.
+            $bd_gpl_cn = false;
+            foreach ($bd_gpl['rows'] as $bd_gpl_x) {
+                if ($bd_gpl_x['kind'] === 'credit_note') { $bd_gpl_cn = true; }
+            }
+            if (!$bd_gpl_cn && $bd_gpl_ids) {
+                try {
+                    $bd_gpl_q = $pdo->prepare("SELECT 1 FROM credit_notes WHERE booking_type = 'room' AND booking_id IN ("
+                        . implode(',', array_fill(0, count($bd_gpl_ids), '?')) . ') LIMIT 1');
+                    $bd_gpl_q->execute($bd_gpl_ids);
+                    $bd_gpl_cn = (bool)$bd_gpl_q->fetchColumn();
+                } catch (Throwable $e) { $bd_gpl_cn = false; }
+            }
+            $bd_gpl_refund_note = $bd_gpl_back > BALANCE_TOLERANCE || $bd_gpl_cn;
+            $bd_gpl_rcpt_total = 0.0; // money on the counted lines that carry a receipt
+            foreach ($bd_gpl['rows'] as $bd_gpl_x) {
+                if (!$bd_gpl_x['counted']) continue;
+                foreach ($bd_gpl_x['legs'] as $bd_gpl_l) {
+                    if ($bd_gpl_l['receipt'] !== '') { $bd_gpl_rcpt_total += (float)$bd_gpl_l['amount']; }
+                }
+            }
+            $bd_gpl_room = static function (array $l): string {
+                return htmlspecialchars(trim($l['room'] . ($l['ref'] !== '' ? ' (' . $l['ref'] . ')' : '')));
+            };
+            ?>
+            <p class="bd-group-rooms__receipts">Receipts issued:
+                <?php if ($bd_gpl['receipts']): ?>
+                <?php $bd_gpl_rn = count($bd_gpl['receipts']); echo htmlspecialchars(implode(', ', $bd_gpl['receipts'])); ?> (<?php echo $bd_gpl_rn; ?> receipt<?php echo $bd_gpl_rn === 1 ? '' : 's'; ?>, <?php echo $bd_m($bd_gpl_rcpt_total); ?>)
+                <?php else: ?>none<?php endif; ?>
+                <i class="help" data-tip="The receipt numbers of every counted payment of this group, all rooms: how many there are and the money they cover. A whole-group payment has one receipt per room.">?</i>
+            </p>
+            <?php if ($bd_gpl['uncounted_open']):
+                $bd_gpl_n = count($bd_gpl['uncounted_open']);
+                $bd_gpl_parts = [];
+                foreach ($bd_gpl['uncounted_open'] as $u) {
+                    $bd_gpl_parts[] = $bd_m($u['amount']) . ' ' . htmlspecialchars($u['status']) . ' on ' . $bd_gpl_room($u['legs'][0]);
+                }
+            ?>
+            <p class="bd-group-rooms__warn" role="status"><i class="fas fa-triangle-exclamation" aria-hidden="true"></i>
+                <?php echo $bd_gpl_n; ?> entr<?php echo $bd_gpl_n === 1 ? 'y' : 'ies'; ?> not counted: <?php echo implode('; ', $bd_gpl_parts); ?>
+                <i class="help" data-tip="A payment entered on a room of this group that is not part of what has been paid (for example still pending). It is not in Paid, Owed or the total below. Confirm it or cancel it from the room's payments.">?</i>
+            </p>
+            <?php endif; ?>
+
+            <h4 class="bd-group-pays__title" id="bdGroupPaysTitle">Group payments (<?php echo count($bd_gpl['rows']); ?>)
+                <i class="help" data-tip="Every payment for the rooms of this group, one row per payment as it was taken. A whole-group payment is one row, with how it was split per room and each room's receipt. A payment taken for one room only is its own row. Greyed rows are not counted.">?</i>
+            </h4>
+            <?php if (!$bd_gpl['rows']): ?>
+            <p class="rh-group-split-help">No payments recorded for this group yet.</p>
+            <?php else: ?>
+            <div class="rh-group-split-wrap bd-group-rooms__wrap">
+                <table class="rh-group-split bd-group-rooms__table bd-group-pays__table" aria-labelledby="bdGroupPaysTitle">
+                    <thead>
+                        <tr>
+                            <th scope="col">Date <i class="help" data-tip="The payment date entered on the payment.">?</i></th>
+                            <th scope="col">Method <i class="help" data-tip="How the money was paid. Credit note: credit already held was used, no new money came in.">?</i></th>
+                            <th scope="col" class="num">Amount <i class="help" data-tip="The whole payment: for a whole-group payment, all the rooms' shares added together (VAT and levy included).">?</i></th>
+                            <th scope="col">Split per room <i class="help" data-tip="Which rooms the payment went to and how much each room got. Each share is that room's own payment line.">?</i></th>
+                            <th scope="col">Receipts <i class="help" data-tip="The receipt number of each room's share. A payment that is not counted has no receipt.">?</i></th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <?php foreach ($bd_gpl['rows'] as $gp): ?>
+                        <tr<?php echo $gp['counted'] ? '' : ' class="is-not-counted"'; ?>>
+                            <td data-label="Date"><?php echo $bd_d($gp['date']); ?></td>
+                            <td data-label="Method"><?php echo htmlspecialchars($gp['method']); ?><?php if ($gp['kind'] === 'credit_note' && $gp['credit_note_number'] !== ''): ?> <small><?php echo htmlspecialchars($gp['credit_note_number']); ?> used</small><?php endif; ?></td>
+                            <td data-label="Amount" class="num"><span class="bd-group-pays__amt"><?php echo $bd_m($gp['amount']); ?></span></td>
+                            <td data-label="Split per room"><div class="bd-group-pays__split">
+                                <?php if (!$gp['counted']): ?>
+                                <span class="bd-group-pays__nc"><?php echo htmlspecialchars($gp['not_counted_text']); ?></span>
+                                <small><?php echo $bd_gpl_room($gp['legs'][0]); ?></small>
+                                <?php else: ?>
+                                <ul class="bd-group-pays__legs">
+                                    <?php foreach ($gp['legs'] as $l): ?>
+                                    <li><?php echo $bd_gpl_room($l); ?>: <strong><?php echo $bd_m($l['amount']); ?></strong></li>
+                                    <?php endforeach; ?>
+                                </ul>
+                                <?php if ($gp['kind'] === 'group' && $gp['note_amount'] !== null && abs($gp['note_amount'] - $gp['amount']) > BALANCE_TOLERANCE): ?>
+                                <small>Recorded as <?php echo $bd_m((float)$gp['note_amount']); ?> for the whole group; the shares above are what is on this group's rooms now.</small>
+                                <?php endif; ?>
+                                <?php endif; ?>
+                            </div></td>
+                            <td data-label="Receipts"><?php echo $gp['receipts'] ? htmlspecialchars(implode(', ', $gp['receipts'])) : '&mdash;'; ?></td>
+                        </tr>
+                        <?php endforeach; ?>
+                    </tbody>
+                    <tfoot>
+                        <tr class="bd-group-rooms__total">
+                            <th scope="row" colspan="2" data-label="Total received">Total received <i class="help" data-tip="<?php echo htmlspecialchars($bd_gpl_refund_note
+                                ? 'All counted payments above added together. Refunds and credit notes are not taken off here: they are in the Refunds and Credit columns of the rooms table above, whose Paid is what is left.'
+                                : 'All counted payments above added together. The same as Paid for all rooms in the table above. Not-counted rows are left out.'); ?>">?</i></th>
+                            <td data-label="Amount" class="num"><?php echo $bd_m($bd_gpl['total_received']); ?></td>
+                            <td colspan="2" class="bd-group-rooms__total-pad" aria-hidden="true"></td>
+                        </tr>
+                    </tfoot>
+                </table>
+            </div>
+            <?php endif; ?>
         </details>
         <script>
         // Remember this viewer's fold choice for the group rooms section (browser only; the page works without it).

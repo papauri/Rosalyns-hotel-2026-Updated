@@ -397,7 +397,13 @@ if (!function_exists('rh_hist_tol')) {
                 if (isset($meta['balance_before'], $meta['balance_after'])) {
                     $lines[] = 'Owed before: ' . rh_hist_money($meta['balance_before'], $ctx['cur']) . ' · owed after: ' . rh_hist_money(max(0, (float)$meta['balance_after']), $ctx['cur']);
                 }
-                $ev = rh_hist_ev($at, $who, $action !== '' ? $action : 'Payment', implode("\n", array_filter($lines)), 'payment', $keys, 1,
+                $title = $action !== '' ? $action : 'Payment';
+                $nc = $isDel ? null : ($ctx['pay_not_counted']['id:' . (int)($meta['payment_id'] ?? 0)] ?? ($pref !== '' ? ($ctx['pay_not_counted']['ref:' . $pref] ?? null) : null));
+                if ($nc) {
+                    $title .= ' · Not counted';
+                    $lines[] = rh_hist_not_counted_line($nc);
+                }
+                $ev = rh_hist_ev($at, $who, $title, implode("\n", array_filter($lines)), 'payment', $keys, 1,
                     [(int)($meta['payment_id'] ?? 0)]);
             } elseif ($type === 'email' || $type === 'reminder') {
                 $et = (string)($meta['email_type'] ?? $action);
@@ -505,6 +511,12 @@ if (!function_exists('rh_hist_tol')) {
                 $what = ($pending ? 'Payment ' . $pref . ' of ' . rh_hist_money($amt, $cur) . ' entered as ' . rh_hist_status_word($status)
                     : 'Payment ' . $pref . ' of ' . rh_hist_money($amt, $cur) . ' recorded') . ($method !== '' ? ' (' . strtolower($method) . ')' : '');
                 $lines = [];
+                // Not counted (owner 2026-12-04): the same rule as Paid (recalculateBookingFinancials); a removed row
+                // already has its own "removed" step.
+                if (rh_hist_payment_not_counted($r)) {
+                    $what .= ' · Not counted';
+                    $lines[] = rh_hist_not_counted_line($r);
+                }
                 if (trim((string)($r['receipt_number'] ?? '')) !== '') $lines[] = 'Receipt ' . $r['receipt_number'] . '.';
                 if (trim((string)($r['payment_date'] ?? '')) !== '' && strtotime((string)$r['payment_date']) && substr((string)$r['payment_date'], 0, 10) !== substr($at, 0, 10)) {
                     $lines[] = 'Payment date on the record: ' . date('j M Y', strtotime((string)$r['payment_date'])) . '.';
@@ -606,7 +618,9 @@ if (!function_exists('rh_hist_tol')) {
             }
             $detail = implode("\n", $lines);
             if ($action === 'created') {
-                $ev = rh_hist_ev($at, $who, 'Payment ' . $pref . ' recorded', $detail, 'payment', ['payment:' . $pref], 1, [$pid]);
+                $nc = $ctx['pay_not_counted']['id:' . $pid] ?? null;
+                if ($nc) $detail = trim($detail . "\n" . rh_hist_not_counted_line($nc));
+                $ev = rh_hist_ev($at, $who, 'Payment ' . $pref . ' recorded' . ($nc ? ' · Not counted' : ''), $detail, 'payment', ['payment:' . $pref], 1, [$pid]);
             } elseif ($action === 'edited') {
                 $ev = rh_hist_ev($at, $who, 'Payment ' . $pref . ' changed', $detail, 'payment', ['payedit:' . $pref . ':' . md5($detail)], 1, [$pid]);
             } elseif ($action === 'deleted') {
@@ -1165,8 +1179,15 @@ if (!function_exists('rh_hist_tol')) {
         foreach ($src['payment_audit'] ?? [] as $pa) {
             if (strtolower((string)($pa['action'] ?? '')) === 'created') $ctx['pay_created_audit'][(int)($pa['payment_id'] ?? 0)] = true;
         }
+        // Payments that do not count toward Paid right now (their current row, never an old logged status): the
+        // timeline and payment-audit steps about them carry the same "Not counted" mark as the payment row.
+        $ctx['pay_not_counted'] = [];
         foreach ($src['payments'] ?? [] as $p) {
             $ctx['pay_refs'][(int)$p['id']] = (string)($p['payment_reference'] ?? '');
+            if (rh_hist_payment_not_counted($p)) {
+                $ctx['pay_not_counted']['id:' . (int)$p['id']] = $p;
+                if ((string)($p['payment_reference'] ?? '') !== '') $ctx['pay_not_counted']['ref:' . $p['payment_reference']] = $p;
+            }
             if (!empty($p['credit_note_id'])) $ctx['cn_payment_ids'][(int)$p['credit_note_id']] = (int)($p['original_payment_id'] ?? 0);
         }
         foreach ($src['credit_notes'] ?? [] as $cn) {
@@ -1231,6 +1252,27 @@ if (!function_exists('rh_hist_tol')) {
             }
         }
         return $out;
+    }
+
+    /**
+     * A non-refund payments row that does not count toward Paid (the recalculateBookingFinancials rule: payment_status
+     * completed / paid / refunded / partially_refunded counts) and is not removed.
+     */
+    function rh_hist_payment_not_counted(array $p): bool
+    {
+        return (string)($p['payment_type'] ?? '') !== 'refund' && empty($p['deleted_at'])
+            && !in_array((string)($p['payment_status'] ?? ''), ['completed', 'paid', 'refunded', 'partially_refunded'], true);
+    }
+
+    /** The plain line on a payment step that does not count: its status, and what staff should do. */
+    function rh_hist_not_counted_line(array $p): string
+    {
+        $ps = strtolower(trim((string)($p['payment_status'] ?? '')));
+        $st = strtolower(trim((string)($p['status'] ?? '')));
+        $word = (in_array($ps, ['pending', 'failed', 'cancelled'], true) || $st === '') ? $ps : $st;
+        $word = $word === '' ? 'not recorded' : str_replace(['_', '-'], ' ', $word);
+        return 'Not counted: status ' . $word . ', so this is not part of what has been paid.'
+            . (in_array($ps, ['failed', 'cancelled'], true) ? '' : ' Confirm it or cancel it.');
     }
 
     /** The sentence logged when a payment is saved (payment-add): who, amount, method, owed before and after, overpay. */

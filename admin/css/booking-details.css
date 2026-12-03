@@ -393,6 +393,78 @@
     font-variant-numeric: tabular-nums;
 }
 
+/* Group payments (owner 2026-12-04): receipts line, not-counted warning, one row per payment as it was taken. */
+.bd-group-rooms__receipts {
+    margin: 0.35rem 0 0;
+    font-size: 0.85rem;
+    color: var(--bd-muted);
+    text-align: right;
+    overflow-wrap: anywhere;
+}
+
+.bd-group-rooms__warn {
+    margin: 0.5rem 0 0;
+    padding: 0.45rem 0.7rem;
+    font-size: 0.85rem;
+    color: #92400e;
+    background: #fffbeb;
+    border: 1px solid #fde68a;
+    border-radius: 8px;
+}
+
+.bd-group-pays__title {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+    margin: 1rem 0 0.5rem;
+    font-size: 0.9rem;
+    font-weight: 600;
+    color: #5A4A3A;
+}
+
+.bd-group-pays__legs {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.bd-group-pays__legs li + li {
+    margin-top: 2px;
+}
+
+.bd-group-pays__legs strong {
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+.bd-group-pays__table tr.is-not-counted td {
+    color: var(--bd-muted);
+    background: #f4f2ef;
+}
+
+/* Five columns only: the money stays on one line (the rooms table above lets it wrap to fit ten columns). */
+.rh-group-split.bd-group-pays__table :is(th, td).num {
+    white-space: nowrap;
+}
+
+.bd-group-pays__table tr.is-not-counted .bd-group-pays__amt {
+    text-decoration: line-through;
+}
+
+.bd-group-pays__nc {
+    display: block;
+    font-style: italic;
+}
+
+.bd-group-pays__split small {
+    display: block;
+}
+
+.bd-group-pays__split {
+    min-width: 0;
+}
+
 @media (max-width: 48rem) {
     /* Phones: the totals row is one more card, like the room rows above it. */
     .rh-group-split-wrap .bd-group-rooms__table tfoot {
