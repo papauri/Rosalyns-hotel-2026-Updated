@@ -365,13 +365,46 @@
     font-variant-numeric: tabular-nums;
 }
 
-/* Money may wrap after "MWK" so all ten columns fit beside the side menu (the figure itself never breaks). */
-.rh-group-split.bd-group-rooms__table td.num {
+/* Money never wraps ("MWK" and the figure stay together); if the columns do not fit, the table scrolls sideways. */
+.rh-group-split.bd-group-rooms__table :is(td, th).num,
+.rh-group-split.bd-group-rooms__table tfoot td.num {
+    white-space: nowrap;
+}
+
+/* A header label keeps its "?" on the same line. */
+.rh-group-split.bd-group-rooms__table thead th {
+    white-space: nowrap;
+}
+
+/* Money headers read "Billed (MWK) ?": the label may sit above, "(MWK) ?" stays together. */
+.rh-group-split.bd-group-rooms__table thead th.num,
+.rh-group-split.bd-group-rooms__table thead th.bd-group-rooms__th-wrap {
     white-space: normal;
 }
 
+/* Dates and rate: at most two lines, broken only between the two parts. */
+.bd-group-rooms__nw {
+    white-space: nowrap;
+}
+
+/* Group column: the buttons are one width, never wrap, stacked from the top with an even gap. */
+.bd-group-rooms__ops-stack {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+    width: max-content;
+    min-width: 6.4rem;
+    max-width: 100%;
+}
+
+.bd-group-rooms__table tbody .bd-group-rooms__ops-stack .bd-group-rooms__act {
+    margin: 0;
+    width: 100%;
+}
+
 /* Buttons in the rows may wrap too, so the last column never hides behind the side menu. */
-.bd-group-rooms__table tbody button {
+.bd-group-rooms__table tbody button:not(.bd-group-rooms__act) {
     white-space: normal;
     word-break: normal;
     overflow-wrap: normal;
@@ -379,6 +412,78 @@
 
 .bd-group-rooms__ops .btn-sm {
     margin: 0 0 4px;
+}
+
+/* Rooms table, row actions (owner 2026-12-04): "Who's staying" (a button) and "Change dates" (a button or a link)
+   look the same and sit on one line in every row: each of the two cells keeps its action at the cell's bottom edge. */
+.bd-group-rooms__table tbody .bd-group-rooms__act {
+    box-sizing: border-box;
+    justify-content: center;
+    margin: 6px 0 0;
+    padding: 0.35rem 0.7rem;
+    border: 1px solid #b3b9c2;
+    border-radius: 0.62rem;
+    font-family: inherit;
+    font-size: 0.78rem;
+    font-weight: 500;
+    line-height: 1.25;
+    white-space: nowrap;
+    cursor: pointer;
+    box-shadow: none;
+    -webkit-appearance: none;
+    appearance: none;
+}
+
+.bd-group-rooms__cell {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    align-items: flex-start;
+    height: 100%;
+    min-width: 0;
+}
+
+.bd-group-rooms__cell > .bd-group-rooms__link,
+.bd-group-rooms__cell > .bd-group-rooms__cell-info {
+    flex: 1 1 auto;
+    max-width: 100%;
+}
+
+/* While "Who's staying" is open the row grows: the cells then stack from the top instead of pinning to the bottom. */
+.bd-group-rooms__table tbody tr:has([data-who-panel]:not([hidden])) .bd-group-rooms__cell {
+    justify-content: flex-start;
+}
+
+.bd-group-rooms__table tbody tr:has([data-who-panel]:not([hidden])) .bd-group-rooms__cell > * {
+    flex: 0 0 auto;
+}
+
+/* "Lead" is a small label beside the reference, so it never adds a line to the row. */
+.bd-group-rooms__table .bd-group-rooms__ref {
+    display: flex;
+    align-items: center;
+    flex-wrap: nowrap;
+    gap: 6px;
+    white-space: nowrap;
+}
+
+.bd-group-rooms__badge {
+    flex: 0 0 auto;
+    padding: 0 6px;
+    border: 1px solid #ddd2c2;
+    border-radius: 999px;
+    background: #f7f3ee;
+    color: #5A4A3A;
+    font-size: 10.5px;
+    font-weight: 600;
+    line-height: 16px;
+}
+
+@media (min-width: 48.01rem) {
+    /* Lets the cell's content fill the row's height (so the action sits at the bottom edge). */
+    .bd-group-rooms__table tbody td.bd-group-rooms__td-act {
+        height: 1px;
+    }
 }
 
 .rh-group-split.bd-group-rooms__table :is(th, td) {
@@ -423,7 +528,10 @@
     color: #5A4A3A;
 }
 
+/* One line per room share: the room on the left, the amount right-aligned at the same edge in every row. */
 .bd-group-pays__legs {
+    width: 100%;
+    max-width: 30rem;
     margin: 0;
     padding: 0;
     list-style: none;
@@ -433,9 +541,36 @@
     margin-top: 2px;
 }
 
-.bd-group-pays__legs strong {
+.bd-group-pays__leg {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+}
+
+.bd-group-pays__leg-room {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.bd-group-pays__legs strong,
+.bd-group-pays__amt {
     font-variant-numeric: tabular-nums;
+    font-weight: 600;
     white-space: nowrap;
+    text-align: right;
+}
+
+.bd-group-pays__leg-amt {
+    flex: 0 0 auto;
+    text-align: right;
+}
+
+/* Amount column and Total received: same right edge (same cell padding as set above), same figures, same weight. */
+.bd-group-pays__table :is(tbody, tfoot) td.num {
+    font-variant-numeric: tabular-nums;
+    font-weight: 600;
+    text-align: right;
 }
 
 .bd-group-pays__table tr.is-not-counted td {
@@ -463,9 +598,39 @@
 
 .bd-group-pays__split {
     min-width: 0;
+    text-align: left;
 }
 
 @media (max-width: 48rem) {
+    /* Phones: the room action cells stack (text above the button, both at the right) instead of side by side. */
+    .bd-group-rooms__cell {
+        flex: 1 1 auto;
+        align-items: flex-end;
+        height: auto;
+    }
+
+    .bd-group-rooms__table .bd-group-rooms__ref {
+        justify-content: flex-end;
+    }
+
+    .bd-group-rooms__ops-stack {
+        flex: 0 0 auto;
+        margin-left: auto;
+    }
+
+    /* Phones: "Split per room" gets the card's full width under its label, so the room shares line up at one right edge. */
+    .rh-group-split-wrap .bd-group-pays__table tbody td.bd-group-pays__split-td {
+        flex-wrap: wrap;
+    }
+
+    .rh-group-split-wrap .bd-group-pays__table tbody td.bd-group-pays__split-td::before {
+        flex-basis: 100%;
+    }
+
+    .bd-group-pays__split {
+        flex: 1 1 100%;
+    }
+
     /* Phones: the totals row is one more card, like the room rows above it. */
     .rh-group-split-wrap .bd-group-rooms__table tfoot {
         display: block;

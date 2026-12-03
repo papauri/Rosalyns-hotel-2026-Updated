@@ -2763,6 +2763,11 @@ unset($_SESSION['success_message'], $_SESSION['error_message'], $_SESSION['flash
         $bd_m = static function (float $v) use ($currency_symbol): string {
             return htmlspecialchars((string)$currency_symbol) . ' ' . number_format($v, 2);
         };
+        // Group tables show the currency once, in the column header; the cells hold the plain figure (display only).
+        $bd_cur = htmlspecialchars((string)$currency_symbol);
+        $bd_n = static function (float $v): string {
+            return number_format($v, 2);
+        };
         $bd_d = static function (string $ymd): string {
             return $ymd !== '' ? htmlspecialchars(date('j M Y', strtotime($ymd))) : '&mdash;';
         };
@@ -2798,13 +2803,13 @@ unset($_SESSION['success_message'], $_SESSION['error_message'], $_SESSION['flash
                         <tr>
                             <th scope="col">Room <i class="help" data-tip="The room type and room number, the guest staying in it and its booking reference. Who's staying: set or clear the name of who sleeps in that room (empty shows the lead booker).">?</i></th>
                             <th scope="col">Dates <i class="help" data-tip="Check-in to check-out. The check-out day is not a night. Change dates opens that room's own Adjust Stay Dates (before check-out) or Correct Stay Dates (after check-out); you see the new bill before anything is saved.">?</i></th>
-                            <th scope="col">Rate &times; nights <i class="help" data-tip="<?php echo htmlspecialchars($bd_grp_help['rate']); ?>">?</i></th>
+                            <th scope="col" class="bd-group-rooms__th-wrap">Rate &times; <span class="bd-group-rooms__nw">nights <i class="help" data-tip="<?php echo htmlspecialchars($bd_grp_help['rate']); ?>">?</i></span></th>
                             <th scope="col">Status <i class="help" data-tip="Where the room's booking is now.">?</i></th>
-                            <th scope="col" class="num">Billed <i class="help" data-tip="<?php echo htmlspecialchars($bd_grp_help['billed']); ?>">?</i></th>
-                            <th scope="col" class="num">Paid <i class="help" data-tip="<?php echo htmlspecialchars($bd_grp_help['paid']); ?>">?</i></th>
-                            <th scope="col" class="num">Refunds <i class="help" data-tip="<?php echo htmlspecialchars($bd_grp_help['refunds']); ?>">?</i></th>
-                            <th scope="col" class="num">Credit <i class="help" data-tip="<?php echo htmlspecialchars($bd_grp_help['credit']); ?>">?</i></th>
-                            <th scope="col" class="num">Owed <i class="help" data-tip="<?php echo htmlspecialchars($bd_grp_help['owed']); ?>">?</i></th>
+                            <th scope="col" class="num">Billed <span class="bd-group-rooms__nw">(<?php echo $bd_cur; ?>) <i class="help" data-tip="<?php echo htmlspecialchars($bd_grp_help['billed']); ?>">?</i></span></th>
+                            <th scope="col" class="num">Paid <span class="bd-group-rooms__nw">(<?php echo $bd_cur; ?>) <i class="help" data-tip="<?php echo htmlspecialchars($bd_grp_help['paid']); ?>">?</i></span></th>
+                            <th scope="col" class="num">Refunds <span class="bd-group-rooms__nw">(<?php echo $bd_cur; ?>) <i class="help" data-tip="<?php echo htmlspecialchars($bd_grp_help['refunds']); ?>">?</i></span></th>
+                            <th scope="col" class="num">Credit <span class="bd-group-rooms__nw">(<?php echo $bd_cur; ?>) <i class="help" data-tip="<?php echo htmlspecialchars($bd_grp_help['credit']); ?>">?</i></span></th>
+                            <th scope="col" class="num">Owed <span class="bd-group-rooms__nw">(<?php echo $bd_cur; ?>) <i class="help" data-tip="<?php echo htmlspecialchars($bd_grp_help['owed']); ?>">?</i></span></th>
                             <?php if ($bd_go_on): ?>
                             <th scope="col">Group <i class="help" data-tip="Make primary: that room becomes the group's lead (contact, documents, folio); the group invoice number stays the same. Remove: the room becomes an individual booking with its own payments, balance and invoice; you can also move part of the group payment to it. You see what changes before anything is saved.">?</i></th>
                             <?php endif; ?>
@@ -2817,11 +2822,12 @@ unset($_SESSION['success_message'], $_SESSION['error_message'], $_SESSION['flash
                             $gr_dates = rh_group_row_date_path((string)$gr['status'], false, $bd_perm_edit, $bd_perm_correct);
                         ?>
                         <tr<?php echo $gr_cur ? ' class="is-current" aria-current="true"' : ''; ?>>
-                            <td data-label="Room">
+                            <td data-label="Room" class="bd-group-rooms__td-act">
+                                <div class="bd-group-rooms__cell">
                                 <a class="bd-group-rooms__link" href="booking-details.php?id=<?php echo (int)$gr['id']; ?>">
-                                    <span class="rh-group-split-room"><?php echo htmlspecialchars($gr['room']); ?><?php echo $gr['room_number'] !== '' ? ' ' . htmlspecialchars($gr['room_number']) : ''; ?><?php echo $gr['is_root'] ? ' <small>(lead)</small>' : ''; ?></span>
+                                    <span class="rh-group-split-room"><?php echo htmlspecialchars($gr['room']); ?><?php echo $gr['room_number'] !== '' ? ' ' . htmlspecialchars($gr['room_number']) : ''; ?></span>
                                     <small data-who-name="<?php echo (int)$gr['id']; ?>"<?php echo $gr['guest'] === '' ? ' hidden' : ''; ?>><?php echo htmlspecialchars($gr['guest']); ?></small>
-                                    <small><?php echo htmlspecialchars($gr['ref']); ?></small>
+                                    <small class="bd-group-rooms__ref"><?php echo htmlspecialchars($gr['ref']); ?><?php echo $gr['is_root'] ? ' <span class="bd-group-rooms__badge">Lead</span>' : ''; ?></small>
                                 </a>
                                 <?php if ($bd_perm_edit): /* G3: "Who's staying" (optional name on this room), any status, never a deleted room */ ?>
                                 <div class="bd-group-rooms__who" data-who="<?php echo (int)$gr['id']; ?>">
@@ -2839,8 +2845,9 @@ unset($_SESSION['success_message'], $_SESSION['error_message'], $_SESSION['flash
                                     <small class="bd-group-rooms__who-msg" data-who-msg role="status" aria-live="polite"></small>
                                 </div>
                                 <?php endif; ?>
+                                </div>
                             </td>
-                            <td data-label="Dates"><?php echo $bd_d($gr['check_in']); ?> &ndash; <?php echo $bd_d($gr['check_out']); ?>
+                            <td data-label="Dates" class="bd-group-rooms__td-act"><div class="bd-group-rooms__cell"><span class="bd-group-rooms__cell-info"><span class="bd-group-rooms__nw"><?php echo $bd_d($gr['check_in']); ?> &ndash;</span> <span class="bd-group-rooms__nw"><?php echo $bd_d($gr['check_out']); ?></span></span>
                                 <?php if ($gr_dates['path'] !== ''): /* G2: that room's own existing path (Adjust / Correct Stay Dates) */ ?>
                                 <div class="bd-group-rooms__dates-act">
                                     <?php if ($gr_cur): ?>
@@ -2850,25 +2857,39 @@ unset($_SESSION['success_message'], $_SESSION['error_message'], $_SESSION['flash
                                     <?php endif; ?>
                                 </div>
                                 <?php endif; ?>
-                            </td>
-                            <td data-label="Rate x nights"><?php echo $gr['rate_compact'] !== '' ? htmlspecialchars($gr['rate_compact']) . ' night' . ($gr['nights'] === 1 ? '' : 's') : '&mdash;'; ?></td>
+                            </div></td>
+                            <td data-label="Rate x nights"><?php
+                                if ($gr['rate_compact'] === '') { echo '&mdash;'; }
+                                else {
+                                    // Display only: the rate on one line, "x N nights" on the next (never more than two lines).
+                                    $gr_rate_txt = (string)$gr['rate_compact'];
+                                    if ((string)$currency_symbol !== '' && strpos($gr_rate_txt, (string)$currency_symbol) === 0) { $gr_rate_txt = ltrim(substr($gr_rate_txt, strlen((string)$currency_symbol))); }
+                                    $gr_rate_parts = explode(' × ', $gr_rate_txt, 2);
+                                    $gr_rate_tail = ($gr['nights'] === 1 ? ' night' : ' nights');
+                                    if (count($gr_rate_parts) === 2) {
+                                        echo '<span><span class="bd-group-rooms__nw">' . htmlspecialchars($gr_rate_parts[0]) . '</span> <span class="bd-group-rooms__nw">&times; ' . htmlspecialchars($gr_rate_parts[1]) . $gr_rate_tail . '</span></span>';
+                                    } else {
+                                        echo '<span class="bd-group-rooms__nw">' . htmlspecialchars($gr_rate_txt) . $gr_rate_tail . '</span>';
+                                    }
+                                }
+                            ?></td>
                             <td data-label="Status"><?php echo htmlspecialchars(ucwords(str_replace(['-', '_'], ' ', $gr['status']))); ?></td>
-                            <td data-label="Billed" class="num"><?php echo $bd_m($gr['billed']); ?></td>
-                            <td data-label="Paid" class="num"><?php echo $bd_m($gr['paid']); ?></td>
-                            <td data-label="Refunds" class="num"><?php echo $gr['refunds'] > BALANCE_TOLERANCE ? $bd_m($gr['refunds']) : '&mdash;'; ?><?php if ($gr['credit_note_refunds'] > BALANCE_TOLERANCE): ?> <i class="help" data-tip="<?php echo htmlspecialchars($bd_m($gr['credit_note_refunds']) . ' of this room\'s payments was moved to a credit note (not paid out, so not counted here).'); ?>">?</i><?php endif; ?></td>
-                            <td data-label="Credit" class="num"><?php echo $gr['credit'] > BALANCE_TOLERANCE ? $bd_m($gr['credit']) : '&mdash;'; ?><?php
+                            <td data-label="Billed (<?php echo $bd_cur; ?>)" class="num"><?php echo $bd_n($gr['billed']); ?></td>
+                            <td data-label="Paid (<?php echo $bd_cur; ?>)" class="num"><?php echo $bd_n($gr['paid']); ?></td>
+                            <td data-label="Refunds (<?php echo $bd_cur; ?>)" class="num"><?php echo $gr['refunds'] > BALANCE_TOLERANCE ? $bd_n($gr['refunds']) : '&mdash;'; ?><?php if ($gr['credit_note_refunds'] > BALANCE_TOLERANCE): ?> <i class="help" data-tip="<?php echo htmlspecialchars($bd_m($gr['credit_note_refunds']) . ' of this room\'s payments was moved to a credit note (not paid out, so not counted here).'); ?>">?</i><?php endif; ?></td>
+                            <td data-label="Credit (<?php echo $bd_cur; ?>)" class="num"><?php echo $gr['credit'] > BALANCE_TOLERANCE ? $bd_n($gr['credit']) : '&mdash;'; ?><?php
                                 if ($bd_gc_on && $gr['credit'] > BALANCE_TOLERANCE && array_diff($bd_gc_owing, [(int)$gr['id']])): ?>
                                 <span class="bd-group-rooms__credit-use"><button type="button" class="btn-secondary btn-sm" data-group-credit="<?php echo (int)$gr['id']; ?>">Use this credit for the rooms that owe</button>
                                 <i class="help" data-tip="Pays the other rooms that still owe from this room's credit, split by what each owes. One credit note is issued on this room and used on those rooms; no payment or receipt changes. Cancelled and no-show rooms are left out. You see every room's figures before anything is saved.">?</i></span>
                                 <?php endif; ?></td>
-                            <td data-label="Owed" class="num"><?php echo $bd_m($gr['owed']); ?></td>
+                            <td data-label="Owed (<?php echo $bd_cur; ?>)" class="num"><?php echo $bd_n($gr['owed']); ?></td>
                             <?php if ($bd_go_on): ?>
-                            <td data-label="Group" class="bd-group-rooms__ops">
+                            <td data-label="Group" class="bd-group-rooms__ops"><div class="bd-group-rooms__ops-stack">
                                 <?php if (!$gr['is_root'] && rh_group_can_join(['status' => (string)$gr['status'], 'amount_due' => 0], true)['ok']): /* G4: never a no-show / cancelled / expired room */ ?>
-                                <button type="button" class="btn-secondary btn-sm" data-group-op="make_primary" data-target="<?php echo (int)$gr['id']; ?>">Make primary</button>
+                                <button type="button" class="btn-secondary btn-sm bd-group-rooms__act" data-group-op="make_primary" data-target="<?php echo (int)$gr['id']; ?>">Make primary</button>
                                 <?php endif; ?>
-                                <button type="button" class="btn-secondary btn-sm" data-group-op="remove" data-target="<?php echo (int)$gr['id']; ?>">Remove</button>
-                            </td>
+                                <button type="button" class="btn-secondary btn-sm bd-group-rooms__act" data-group-op="remove" data-target="<?php echo (int)$gr['id']; ?>">Remove</button>
+                            </div></td>
                             <?php endif; ?>
                         </tr>
                         <?php endforeach; ?>
@@ -2877,11 +2898,11 @@ unset($_SESSION['success_message'], $_SESSION['error_message'], $_SESSION['flash
                         <?php /* Group totals: every room of the group added together (rh_group_room_table totals, never only the rows shown). */ ?>
                         <tr class="bd-group-rooms__total">
                             <th scope="row" colspan="4" data-label="Group total">All <?php echo (int)$bd_grp_t['rooms']; ?> rooms <i class="help" data-tip="Every room of the group added together, whatever its status.">?</i></th>
-                            <td data-label="Billed" class="num"><?php echo $bd_m($bd_grp_t['billed']); ?></td>
-                            <td data-label="Paid" class="num"><?php echo $bd_m($bd_grp_t['paid']); ?></td>
-                            <td data-label="Refunds" class="num"><?php echo $bd_m($bd_grp_t['refunds']); ?></td>
-                            <td data-label="Credit" class="num"><?php echo $bd_m($bd_grp_t['credit']); ?></td>
-                            <td data-label="Owed" class="num"><?php echo $bd_m($bd_grp_t['owed']); ?></td>
+                            <td data-label="Billed (<?php echo $bd_cur; ?>)" class="num"><?php echo $bd_n($bd_grp_t['billed']); ?></td>
+                            <td data-label="Paid (<?php echo $bd_cur; ?>)" class="num"><?php echo $bd_n($bd_grp_t['paid']); ?></td>
+                            <td data-label="Refunds (<?php echo $bd_cur; ?>)" class="num"><?php echo $bd_n($bd_grp_t['refunds']); ?></td>
+                            <td data-label="Credit (<?php echo $bd_cur; ?>)" class="num"><?php echo $bd_n($bd_grp_t['credit']); ?></td>
+                            <td data-label="Owed (<?php echo $bd_cur; ?>)" class="num"><?php echo $bd_n($bd_grp_t['owed']); ?></td>
                             <?php if ($bd_go_on): ?><td class="bd-group-rooms__total-pad" aria-hidden="true"></td><?php endif; ?>
                         </tr>
                     </tfoot>
@@ -2956,8 +2977,8 @@ unset($_SESSION['success_message'], $_SESSION['error_message'], $_SESSION['flash
                         <tr>
                             <th scope="col">Date <i class="help" data-tip="The payment date entered on the payment.">?</i></th>
                             <th scope="col">Method <i class="help" data-tip="How the money was paid. Credit note: credit already held was used, no new money came in.">?</i></th>
-                            <th scope="col" class="num">Amount <i class="help" data-tip="The whole payment: for a whole-group payment, all the rooms' shares added together (VAT and levy included).">?</i></th>
-                            <th scope="col">Split per room <i class="help" data-tip="Which rooms the payment went to and how much each room got. Each share is that room's own payment line.">?</i></th>
+                            <th scope="col" class="num">Amount <span class="bd-group-rooms__nw">(<?php echo $bd_cur; ?>) <i class="help" data-tip="The whole payment: for a whole-group payment, all the rooms' shares added together (VAT and levy included).">?</i></span></th>
+                            <th scope="col">Split per room <span class="bd-group-rooms__nw">(<?php echo $bd_cur; ?>) <i class="help" data-tip="Which rooms the payment went to and how much each room got. Each share is that room's own payment line.">?</i></span></th>
                             <th scope="col">Receipts <i class="help" data-tip="The receipt number of each room's share. A payment that is not counted has no receipt.">?</i></th>
                         </tr>
                     </thead>
@@ -2966,15 +2987,15 @@ unset($_SESSION['success_message'], $_SESSION['error_message'], $_SESSION['flash
                         <tr<?php echo $gp['counted'] ? '' : ' class="is-not-counted"'; ?>>
                             <td data-label="Date"><?php echo $bd_d($gp['date']); ?></td>
                             <td data-label="Method"><?php echo htmlspecialchars($gp['method']); ?><?php if ($gp['kind'] === 'credit_note' && $gp['credit_note_number'] !== ''): ?> <small><?php echo htmlspecialchars($gp['credit_note_number']); ?> used</small><?php endif; ?></td>
-                            <td data-label="Amount" class="num"><span class="bd-group-pays__amt"><?php echo $bd_m($gp['amount']); ?></span></td>
-                            <td data-label="Split per room"><div class="bd-group-pays__split">
+                            <td data-label="Amount (<?php echo $bd_cur; ?>)" class="num"><span class="bd-group-pays__amt"><?php echo $bd_n((float)$gp['amount']); ?></span></td>
+                            <td data-label="Split per room (<?php echo $bd_cur; ?>)" class="bd-group-pays__split-td"><div class="bd-group-pays__split">
                                 <?php if (!$gp['counted']): ?>
                                 <span class="bd-group-pays__nc"><?php echo htmlspecialchars($gp['not_counted_text']); ?></span>
                                 <small><?php echo $bd_gpl_room($gp['legs'][0]); ?></small>
                                 <?php else: ?>
                                 <ul class="bd-group-pays__legs">
                                     <?php foreach ($gp['legs'] as $l): ?>
-                                    <li><?php echo $bd_gpl_room($l); ?>: <strong><?php echo $bd_m($l['amount']); ?></strong></li>
+                                    <li class="bd-group-pays__leg"><span class="bd-group-pays__leg-room"><?php echo $bd_gpl_room($l); ?></span><strong class="bd-group-pays__leg-amt"><?php echo $bd_n((float)$l['amount']); ?></strong></li>
                                     <?php endforeach; ?>
                                 </ul>
                                 <?php if ($gp['kind'] === 'group' && $gp['note_amount'] !== null && abs($gp['note_amount'] - $gp['amount']) > BALANCE_TOLERANCE): ?>
@@ -2991,7 +3012,7 @@ unset($_SESSION['success_message'], $_SESSION['error_message'], $_SESSION['flash
                             <th scope="row" colspan="2" data-label="Total received">Total received <i class="help" data-tip="<?php echo htmlspecialchars($bd_gpl_refund_note
                                 ? 'All counted payments above added together. Refunds and credit notes are not taken off here: they are in the Refunds and Credit columns of the rooms table above, whose Paid is what is left.'
                                 : 'All counted payments above added together. The same as Paid for all rooms in the table above. Not-counted rows are left out.'); ?>">?</i></th>
-                            <td data-label="Amount" class="num"><?php echo $bd_m($bd_gpl['total_received']); ?></td>
+                            <td data-label="Amount (<?php echo $bd_cur; ?>)" class="num"><?php echo $bd_n((float)$bd_gpl['total_received']); ?></td>
                             <td colspan="2" class="bd-group-rooms__total-pad" aria-hidden="true"></td>
                         </tr>
                     </tfoot>
