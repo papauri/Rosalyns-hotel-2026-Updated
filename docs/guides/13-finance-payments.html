@@ -32,7 +32,7 @@
     <ol>
       <li><a href="#screen">What is on the screen</a></li>
       <li><a href="#find">How to find a payment</a></li>
-      <li><a href="#add">How to record a payment</a></li>
+      <li><a href="#add">How to record a payment</a> (with <a href="#safe-payments">Recording payments safely</a>)</li>
       <li><a href="#overpay">What happens when a guest pays too much</a></li>
       <li><a href="#edit">How to edit a payment</a></li>
       <li><a href="#sent">What the guest is sent, and when</a></li>
@@ -77,6 +77,7 @@
   <p>Collected and Refunds follow your filters. Still owed and Today do not.</p>
   <p><strong>More filters.</strong> Under the cards (on a phone, behind <strong>More filters</strong>) you can narrow the list by <strong>Money in / Refunds</strong> (money out), <strong>Booking status</strong> (upcoming, in-house, checked out, no-show, cancelled), <strong>Group or company</strong>, <strong>Recorded by</strong> (staff member), <strong>Room type</strong>, and <strong>Amount from</strong> and <strong>Amount to</strong>. Each filter you set shows as a chip with its own <strong>Clear</strong>.</p>
   <p><strong>Click a row.</strong> Click anywhere on a Payments row (or a row in the list of accounts that owe money) to open it, instead of only the eye button.</p>
+  <p>An entry that is Pending or Partial is not money received. It is left out of what the booking has paid. In a group's <strong>Group payments</strong> list it is greyed and marked <strong>Not counted</strong>, and the booking's History marks it the same way. Open it and choose <strong>Money received</strong> or <strong>Cancel this entry</strong> (see <a href="#edit">How to edit a payment</a>).</p>
   <p>Each payment row reads <strong>Received</strong>, then one of <em>"Booking still owes MWK x"</em>, <em>"Bill settled"</em> or <em>"Not confirmed yet"</em>. A payment never reads "Completed" while the bill still owes money. A refund row shows its step: <em>"Refund: Paid out"</em>, or <em>"Refund: Moved to credit note"</em> for an overpayment or store credit moved onto a credit note. A payment made from a credit note reads <em>"Paid from credit note"</em>: it is guest credit used, not money received. The list shows 10 rows to a page; use the <strong>Show</strong> picker (10, 25, 50, 100) to see more.</p>
 
   <h2 id="find">How to find a payment</h2>
@@ -103,19 +104,31 @@
     <li><strong>Step 2, Payment Method:</strong> click one of <strong>Cash</strong>, <strong>Bank Transfer</strong>, <strong>Credit Card</strong>, <strong>Debit Card</strong>, <strong>Mobile Money</strong>, <strong>Cheque</strong> or <strong>Other</strong>. If you skip this you will see <em>"Please choose a payment method."</em></li>
     <li>Fill in <strong>Transaction Reference</strong> if there is one: a bank reference, cheque number or mobile money transaction ID.</li>
     <li><strong>Step 3, Amount &amp; Details:</strong> enter <strong>Payment Amount</strong>. This is the full amount received, including VAT. Set <strong>Payment Date</strong> (today by default).</li>
-    <li>Choose <strong>Payment Status</strong>. It starts on <strong>Completed</strong>. Use <strong>Completed</strong> or <strong>Paid</strong> for money you have in hand. Use <strong>Pending</strong> or <strong>Partial</strong> for money not yet confirmed.</li>
+    <li><strong>Payment Status</strong> shows <strong>Received</strong> and you cannot change it. Its small <strong>?</strong> says: record only money that has arrived. Part or full payment is worked out from the amount, so a part payment leaves the booking on <strong>Part paid</strong> with the balance still owed.</li>
     <li>Optional: <strong>Additional CC Emails</strong> (separate with commas) and <strong>Notes</strong>.</li>
     <li>Check the <strong>Payment Preview</strong> on the right: <strong>Subtotal</strong>, <strong>VAT</strong> (only when VAT is on), <strong>Total to record</strong>, and <strong>Outstanding after this payment</strong>.</li>
     <li>Click <strong>Record Payment</strong>, then confirm. You will see <em>"Payment recorded successfully."</em> and the payment details page opens.</li>
   </ol>
   <p><strong>Before you save, check the Booked at line and the Balance due.</strong> For a room booking, the box next to the amount shows <em>Booked at MWK 356,000 &times; 3 nights = MWK 1,068,000</em>, then <strong>Paid so far</strong> and <strong>Balance due</strong>. Type the amount still owed on the booked price, never on today's room price.</p>
-  <p>Amount rules: it must be more than zero and not above 99,999,999. Example: a guest owes MWK 150,000 and hands over MWK 100,000 cash. Enter 100000, method Cash, status Completed. The balance becomes MWK 50,000.</p>
+  <p>Amount rules: it must be more than zero and not above 99,999,999. Example: a guest owes MWK 150,000 and hands over MWK 100,000 cash. Enter 100000 and choose method Cash. The booking shows <strong>Part paid</strong> and the balance becomes MWK 50,000.</p>
   <p>When you pick a booking, the card shows <em>"Balance due MWK ..."</em>, and the same figure appears under the amount box. Type less for a part payment.</p>
   <p>If nothing is owed, there is no way to take a payment. The page shows <em>"Nothing is owed on this booking."</em> with <em>"No payment can be recorded here. Use a credit note or refund instead."</em>, the amount box stays locked and <strong>Record Payment</strong> is switched off. In the list of matching bookings, a settled one reads <em>"Nothing owed"</em> instead of a balance. The same rule applies to a payment saved through the API, and to <strong>Record payment</strong> on conference, gym and event enquiries.</p>
   <p>If the guest paid more than the balance, see the next section. Without the tick the payment is refused.</p>
-  <p>What goes out automatically when you save as <strong>Paid</strong> or <strong>Completed</strong>: a <strong>receipt</strong> with a PDF goes to the guest's email, once, for every type (Room, Conference, Gym and Event). Your <strong>Additional CC Emails</strong> get it too. No invoice is sent, because an invoice asks for money and this guest has just paid. The success line tells you what happened, for example <em>"Receipt emailed to the guest."</em> See <a href="#sent">What the guest is sent, and when</a>. If the receipt cannot go, the same line says why (see Problems and fixes).</p>
+  <p>What goes out automatically when you save: a <strong>receipt</strong> with a PDF goes to the guest's email, once, for every type (Room, Conference, Gym and Event). Your <strong>Additional CC Emails</strong> get it too. No invoice is sent, because an invoice asks for money and this guest has just paid. The success line tells you what happened, for example <em>"Receipt emailed to the guest."</em> See <a href="#sent">What the guest is sent, and when</a>. If the receipt cannot go, the same line says why (see Problems and fixes).</p>
   <p><strong>A room in a group.</strong> Under the booking, choose <strong>This room only</strong> or <strong>Whole group (split across rooms)</strong>. Whole group shares the amount out by what each room still owes. Rooms paid in full get nothing, and every room gets its own receipt. A company-billed group, or a group that is still pending, cannot take a whole-group payment; the window says why. The same choice is on Add Payment and Payments &amp; balance.</p>
   <div class="note"><p>Clicking <strong>Record Payment</strong> twice by accident does not record it twice. You will see <em>"Payment already recorded (reference). Duplicate submission ignored."</em></p></div>
+
+  <h3 id="safe-payments">Recording payments safely</h3>
+  <p>Go through this list every time. Who can do it: staff with <strong>Add Payments</strong>. A payment you record counts as money received at once, so a wrong entry changes the balance and the day's figures.</p>
+  <ul>
+    <li>Record only money that has arrived.</li>
+    <li>Copy the amount and the bank reference from the bank statement. Never copy them from the <strong>Owed</strong> figure.</li>
+    <li>Use the date the money arrived, not today's date if it came earlier.</li>
+    <li>After you save, check that a receipt number appeared and the balance went down. If not, ask a manager. Do not enter the payment again.</li>
+    <li>For a group, look at the group total in <strong>Rooms in this group</strong> before and after you save. Each room's own page shows only that room's balance.</li>
+    <li>If you entered something wrong, cancel that entry the same day and write a note saying why. Then record it again correctly if needed.</li>
+    <li>Every day, match the receipts to the bank statement.</li>
+  </ul>
 
   <h3 id="paid-by">Paid by: the guest or the company</h3>
   <p>On a booking that is on a company account (company pays later), the Record payment window asks <strong>Paid by</strong>: <strong>The guest</strong> or the company. Nothing is picked for you, and you must choose one. Choosing the company records the money against the company's share. Needs <strong>Add Payments</strong>, and <strong>Company Accounts</strong> to record a company payment.</p>
@@ -136,7 +149,7 @@
   <ol class="steps">
     <li>Type the amount the guest handed over. A warning appears: <em>"That is MWK ... more than owed. The extra will be issued to the guest as a credit note."</em></li>
     <li>Tick <strong>The guest paid more than owed</strong>. The tick is required; you cannot save without it. (On <strong>Create Booking</strong> the <strong>Amount Collected</strong> box has the same tick. In <strong>Payments &amp; balance</strong> on the bookings list it is in the same place.)</li>
-    <li>Record the payment as <strong>Completed</strong> or <strong>Paid</strong>. The payment gets its receipt, the same as any other payment.</li>
+    <li>Click <strong>Record Payment</strong>. The payment gets its receipt, the same as any other payment.</li>
     <li>You will see <em>"Overpayment detected — credit note CN... for ... issued and queued under Credit Notes."</em></li>
     <li>On the booking, the extra shows as a refund line with reason <strong>Overpayment</strong>, paid by credit note. The booking reads Paid with no balance.</li>
     <li>If the guest has an email address, the credit note is emailed to them.</li>
@@ -145,13 +158,20 @@
   <p>If you forget the tick you will see <em>"That is more than the balance due. Tick 'The guest paid more than owed' to record it &mdash; the extra becomes a credit note."</em> Check the amount for a typing slip before you tick. For software that records payments through the API, the request must contain <strong>allow_overpayment</strong> set to true, otherwise it gets the same refusal.</p>
 
   <h2 id="edit">How to edit a payment</h2>
-  <p>There are two ways. Use the first for a <strong>Pending</strong> payment that has not been received yet. Use the second for a payment that has been received.</p>
+  <p>There are two ways. Use the first for an old entry that is still <strong>Pending</strong> or <strong>Partial</strong> (not counted as money received). New payments are always recorded as received, so you will only meet these on older entries. Use the second for a payment that has been received.</p>
   <h3>Edit a pending payment</h3>
   <ol class="steps">
     <li>Open the payment and click <strong>Edit</strong>, or click the pencil on the Payments list.</li>
-    <li>Change the method, date, amount, status, CC emails or notes. The booking cannot be changed.</li>
+    <li>Change the method, date, amount, CC emails or notes. The booking cannot be changed.</li>
+    <li>Open <strong>Payment Status</strong> and choose one of two things. Click the small <strong>?</strong> beside it if you are not sure.
+      <ul>
+        <li><strong>Money received</strong>: the money has arrived. It is counted now, the receipt is issued and the balance goes down.</li>
+        <li><strong>Cancel this entry</strong>: choose this when the money never arrived, <strong>or</strong> when the same money was already entered again as a new payment. If you do not cancel it, the money is counted twice.</li>
+      </ul>
+    </li>
     <li>Click <strong>Update Payment</strong> and confirm. You will see <em>"Payment updated successfully"</em>.</li>
   </ol>
+  <p><strong>If something goes wrong.</strong> Nothing is chosen until you pick one of the two. If you save without choosing you will see <em>Choose "Money received" or "Cancel this entry". Nothing was changed.</em> Pick one and save again.</p>
   <h3 id="edit-received">Edit a received payment (Edit payment)</h3>
   <p>Needs the <strong>Edit payment</strong> permission. It is on for administrators and super administrators. Anyone else needs it ticked in <strong>Staff &amp; Access</strong> &rarr; <strong>Permissions</strong> (it is listed as <strong>Edit payments</strong>). The money paid is changed, so the booking balance changes with it.</p>
   <ol class="steps">
@@ -173,7 +193,7 @@
   <p><strong>Pending payments only (Edit, not Edit payment):</strong></p>
   <ul>
     <li>The amount is the full amount received. The VAT split keeps the rate the payment was first recorded with. (With <strong>Edit payment</strong> on a received payment, a changed amount is split again at the booking's VAT.)</li>
-    <li>Marking a Pending payment as Paid or Completed gives it a receipt number, recalculates the balance and emails the receipt to the guest (once; a payment that already had its receipt emailed is not sent again).</li>
+    <li>Choosing <strong>Money received</strong> on a Pending or Partial entry gives it a receipt number, recalculates the balance and emails the receipt to the guest (once; a payment that already had its receipt emailed is not sent again).</li>
     <li>Refund lines cannot be edited. Use <strong>Settle this refund</strong> instead.</li>
     <li>A payment with refunds against it can still be corrected with <strong>Edit payment</strong>, but never below the amount already refunded.</li>
     <li>If a pending payment's edit raises the amount above what is owed, the extra becomes a credit note, as described above. <strong>Edit payment</strong> on a received payment never does this: it refuses an amount above what the booking owed.</li>
@@ -192,7 +212,7 @@
       <tr><td>A front-desk booking is made and nothing is paid yet</td><td>The booking email and a <strong>Quotation</strong> (the agreed price, with the balance due)</td><td>By itself when you create the booking</td></tr>
       <tr><td>Money is owed and you want to ask for it</td><td>An <strong>Invoice</strong></td><td>By hand, and only while a balance is due: <strong>Send Invoice (balance due)</strong> on the booking, or <strong>Send invoice (balance due)</strong> on a conference, gym or event enquiry. Once the account is fully paid there is no invoice: <strong>Send receipt</strong> is offered instead</td></tr>
       <tr><td>You want to send a receipt again</td><td>The <strong>Receipt</strong> for a payment already received</td><td>By hand: <strong>Send receipt</strong> (booking page, More menu on the list, conference, gym or event enquiry, or Invoices page). One payment: you confirm. Several payments: pick one from the list, the latest is already selected</td></tr>
-      <tr><td>Any payment is saved as Paid or Completed (Room, Conference, Gym, Event)</td><td>A <strong>Receipt</strong> with a PDF, one per payment</td><td>By itself, once. Also when a Pending payment is later marked Paid or Completed</td></tr>
+      <tr><td>Any payment is saved as Paid or Completed (Room, Conference, Gym, Event)</td><td>A <strong>Receipt</strong> with a PDF, one per payment</td><td>By itself, once. Also when an old Pending entry is later set to Money received</td></tr>
       <tr><td>A restaurant or room-service sale is paid on the till</td><td>A <strong>Receipt</strong></td><td>By itself, only when the order has a customer email. A bill split between several people sends one receipt for each part, to the email on the order</td></tr>
       <tr><td>Check-out and the guest still owes money</td><td>A <strong>Final Invoice</strong></td><td>By itself at check-out</td></tr>
       <tr><td>Check-out and nothing is owed</td><td>A <strong>Stay statement (paid in full)</strong> (the same itemised list, with no request for money)</td><td>By itself at check-out. If the guest had already checked out and the last payment clears the balance later, it is emailed once at that point, with the same invoice number</td></tr>
