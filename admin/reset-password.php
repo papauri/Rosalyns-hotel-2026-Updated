@@ -23,6 +23,7 @@ if (isset($_SESSION['admin_user_id'])) {
 
 require_once '../config/database.php';
 require_once __DIR__ . '/../config/security.php';
+require_once __DIR__ . '/../includes/licence-staff.php'; // people deleted from the licence panel never set a password (owner 2026-12-04)
 
 $error_message = '';
 $token = $_GET['token'] ?? $_POST['token'] ?? '';
@@ -63,7 +64,10 @@ if (!empty($token)) {
         ");
         $stmt->execute([$hashed_token]);
         $reset = $stmt->fetch(PDO::FETCH_ASSOC);
-        
+        if ($reset && in_array((int)$reset['user_id'], rh_licence_staff_removed_ids($pdo), true)) {
+            $reset = false; // deleted from the licence panel (keep history): the link never works
+        }
+
         if ($reset) {
             $valid_token = true;
             $user_data = $reset;

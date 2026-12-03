@@ -95,6 +95,11 @@ $rh_role_is_relevant = static function (string $roleKey) use ($rh_role_module_ma
 };
 $relevant_roles = array_filter($all_roles, static fn($k) => $rh_role_is_relevant((string)$k), ARRAY_FILTER_USE_KEY);
 
+// People deleted from the licence panel (owner 2026-12-04, includes/licence-staff.php): their account row stays so old records
+// keep their name, but they are not listed here and nothing here changes them (they can never be reactivated).
+require_once __DIR__ . '/../includes/licence-staff.php';
+$rh_removed_ids = rh_licence_staff_removed_ids($pdo);
+
 // Handle form submissions
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     // Finish the whole request even if the browser gives up while the mail server is slow.
@@ -105,8 +110,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     } else {
         $action = $_POST['action'] ?? '';
 
+        // ---- A PERSON DELETED FROM THE LICENCE PANEL: never changed here ----
+        if (in_array($action, ['update_user', 'save_permissions', 'reset_permissions', 'resend_welcome', 'delete_user'], true)
+            && in_array((int)($_POST['user_id'] ?? 0), $rh_removed_ids, true)) {
+            $error_msg = 'This person was deleted; their history is kept and they cannot be changed.';
+        }
+
         // ---- ADD NEW USER ----
-        if ($action === 'add_user') {
+        elseif ($action === 'add_user') {
             if (!hasPermission($user['id'], 'user_create')) {
                 $error_msg = 'You do not have permission to create users.';
             } else {
@@ -477,6 +488,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             } else {
                 $user_ids = is_array($_POST['user_ids'] ?? null) ? $_POST['user_ids'] : [];
                 $user_ids = array_values(array_unique(array_filter(array_map('intval', $user_ids), static fn($i) => $i > 0)));
+                $user_ids = array_values(array_diff($user_ids, $rh_removed_ids)); // people deleted from the licence panel: never changed
                 $new_role = (string)($_POST['new_role'] ?? '');
 
                 if (!isset($all_roles[$new_role])) {
@@ -555,6 +567,8 @@ $users_stmt = $pdo->query("
     ORDER BY u.role ASC, u.full_name ASC
 ");
 $all_users = $users_stmt->fetchAll(PDO::FETCH_ASSOC);
+// People deleted from the licence panel are not listed (nor counted, nor openable through ?permissions=).
+$all_users = array_values(array_filter($all_users, static fn($u) => !in_array((int)$u['id'], $rh_removed_ids, true)));
 // Rows are JSON-encoded into the page for the Edit/Permissions buttons; never ship credentials.
 foreach ($all_users as &$rh_u) {
     unset($rh_u['password_hash'], $rh_u['password'], $rh_u['remember_token'], $rh_u['two_factor_secret']);

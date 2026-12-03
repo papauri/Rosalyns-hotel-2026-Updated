@@ -114,6 +114,58 @@ check($body !== '' && strlen($body) <= 4096 && is_array($dec) && ($dec['tenant']
 check(strlen((string)json_encode(['terms_accepted' => $long], JSON_UNESCAPED_SLASHES)) < 200 + 600, 'terms_accepted stays small');
 check(strlen((string)json_encode(['terms_accepted' => ['version' => 2, 'by' => str_repeat('a', 120), 'at' => $at]], JSON_UNESCAPED_SLASHES)) < 200, 'terms_accepted under 200 bytes for a plain name');
 
+// ---- 3b. who made the check-in (owner 2026-12-04): user = the signed-in staff member of a web request
+$sess = ['admin_user_id' => 7, 'admin_username' => 'jane', 'admin_full_name' => 'Jane Banda'];
+eq(null, rh_licence_checkin_user($sess, 'cli'), 'command line (cron, licence-check, deploy-check): no user');
+eq(null, rh_licence_checkin_user([], 'apache2handler'), 'no session (the panel\'s nudge): no user');
+eq(null, rh_licence_checkin_user(['admin_username' => 'jane'], 'fpm-fcgi'), 'nobody signed in: no user');
+eq(['username' => 'jane', 'name' => 'Jane Banda'], rh_licence_checkin_user($sess, 'fpm-fcgi'), 'a signed-in staff web request: username and name');
+eq(['username' => 'jane', 'name' => ''], rh_licence_checkin_user(['admin_user_id' => 7, 'admin_username' => 'jane'], 'cgi-fcgi'), 'no name: empty name');
+eq(null, rh_licence_checkin_user(['admin_user_id' => 7, 'admin_username' => " \x01 "], 'cgi-fcgi'), 'no usable username: no user');
+$cu = rh_licence_checkin_user(['admin_user_id' => 7, 'admin_username' => str_repeat('a', 150), 'admin_full_name' => str_repeat('b', 150)], 'cgi-fcgi');
+eq([100, 100], [strlen($cu['username']), strlen($cu['name'])], 'each value capped at 100 characters');
+$emoji = "\u{1F600}";
+$cu = rh_licence_checkin_user(['admin_user_id' => 7, 'admin_username' => str_repeat('é', 150), 'admin_full_name' => str_repeat($emoji, 150)], 'cgi-fcgi');
+check(mb_strlen($cu['username'], 'UTF-8') === 100 && mb_strlen($cu['name'], 'UTF-8') === 100 && preg_match('//u', $cu['username'] . $cu['name']) === 1,
+    'multibyte names at the cap are cut on a character edge (valid UTF-8)');
+$mbBody = rh_licence_request_json(['tenant' => 't1', 'domain' => 'hotel.example', 'key' => 'k', 'version' => 'pms-20261204', 'user' => $cu]);
+check($mbBody !== '' && (json_decode($mbBody, true)['user'] ?? null) === $cu, 'a multibyte name at the cap still json_encodes and is sent', (string)strlen($mbBody));
+$cu = rh_licence_checkin_user(['admin_user_id' => 7, 'admin_username' => "jo\xC3\x28hn\x01", 'admin_full_name' => "Bad \xFF\xFE byte\n" . str_repeat('é', 99) . "\xC3"], 'cgi-fcgi');
+check(preg_match('//u', $cu['username'] . $cu['name']) === 1 && !preg_match('/[\x00-\x1F]/', $cu['username'] . $cu['name']) && mb_strlen($cu['name'], 'UTF-8') <= 100,
+    'invalid bytes and control characters cleaned', $cu['username'] . ' | ' . $cu['name']);
+$badBody = rh_licence_request_json(['tenant' => 't1', 'domain' => 'hotel.example', 'key' => 'k', 'version' => 'v', 'user' => $cu]);
+check($badBody !== '' && (json_decode($badBody, true)['user'] ?? null) === $cu, 'a name with an invalid byte still gives a body that json_encodes, with user');
+// The worst case: every other field at its cap (4-byte characters escape to 12 bytes each in the body).
+$worstUser = rh_licence_checkin_user(['admin_user_id' => 7, 'admin_username' => str_repeat($emoji, 100), 'admin_full_name' => str_repeat($emoji, 100)], 'cgi-fcgi');
+$worst = ['tenant' => str_repeat('t', 64), 'domain' => str_repeat('d', 253), 'key' => str_repeat('k', 200), 'version' => 'pms-20261204',
+    'backup' => ['last_at' => 1_800_000_000, 'size' => 999999999999, 'error_at' => 1_800_000_000, 'error_code' => str_repeat('e', 40),
+        'offsite_at' => 1_800_000_000, 'requested_seen' => 1_800_000_000],
+    'staff_done_id' => 2147483647, 'staff_error' => str_repeat('é', 240), 'maintenance_seen' => 2147483647,
+    'terms_accepted' => rh_lx_terms_to_send($t2, 2, str_repeat('é', 100), $at), 'user' => $worstUser,
+    'deploy' => ['seen_id' => 2147483647, 'done_id' => 2147483647, 'ok' => false, 'msg' => str_repeat('m', 6000), 'sha' => str_repeat('a', 40)]];
+$wb = rh_licence_request_json($worst);
+$wd = json_decode($wb, true);
+check(strlen($wb) <= 4096 && is_array($wd) && !isset($wd['deploy']) && !isset($wd['user']) && ($wd['tenant'] ?? '') === $worst['tenant'] && ($wd['staff_error'] ?? '') === $worst['staff_error'],
+    'worst case: deploy then user dropped, every other field kept, body within 4096', (string)strlen($wb));
+check(strlen((string)json_encode(array_diff_key($worst, ['deploy' => 1]), JSON_UNESCAPED_SLASHES)) > 4096
+    && strlen((string)json_encode(array_diff_key($worst, ['deploy' => 1, 'user' => 1]), JSON_UNESCAPED_SLASHES)) <= 4096,
+    'the worst case fits only once user is dropped (so the case above proves the drop)');
+$plain = $worst;
+$plain['user'] = rh_licence_checkin_user($sess, 'cgi-fcgi');
+$pd = json_decode(rh_licence_request_json($plain), true);
+check(($pd['user'] ?? null) === ['username' => 'jane', 'name' => 'Jane Banda'] && ($pd['deploy']['msg'] ?? 'x') !== str_repeat('m', 6000), 'a plain user is kept; deploy.msg is cut first');
+$edge = strlen((string)json_encode(array_diff_key($plain, ['deploy' => 1]), JSON_UNESCAPED_SLASHES)); // fits exactly without deploy
+$pd = json_decode(rh_licence_request_json($plain, $edge), true);
+check(($pd['user'] ?? null) === ['username' => 'jane', 'name' => 'Jane Banda'] && !isset($pd['deploy']), 'deploy is dropped before user');
+$pd = json_decode(rh_licence_request_json($plain, $edge - 1), true);
+check(!isset($pd['user']) && !isset($pd['deploy']) && ($pd['tenant'] ?? '') === $plain['tenant'], 'one byte less: user dropped too, the rest kept');
+$small = json_decode(rh_licence_request_json(['tenant' => 't1', 'domain' => 'h', 'key' => 'k', 'version' => 'v', 'user' => ['username' => 'jane', 'name' => 'Jane'],
+    'deploy' => ['seen_id' => 1, 'done_id' => 0]]), true);
+check(isset($small['user'], $small['deploy']), 'a body that fits keeps both user and deploy');
+$lic = (string)file_get_contents($root . '/includes/licence.php');
+check(strpos($lic, "\$who = rh_licence_checkin_user(isset(\$_SESSION) && is_array(\$_SESSION) ? \$_SESSION : [], PHP_SAPI);") !== false
+    && strpos($lic, "\$req['user'] = \$who;") < strpos($lic, "\$req['deploy'] = rh_licence_deploy_block("), 'the check-in adds user from the session, before deploy');
+
 // ---- 4. the report
 $in = ['subject' => 'Receipt does not print', 'message' => "I pressed Print.\r\nNothing came out.", 'page' => '/admin/pos.php?x=1',
     'browser' => 'Mozilla/5.0', 'user' => ['name' => 'Jane', 'username' => 'jane', 'role' => 'Manager', 'email' => 'jane@example.invalid'],

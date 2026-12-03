@@ -38,6 +38,7 @@
  */
 
 require_once __DIR__ . '/licence.php';
+require_once __DIR__ . '/licence-staff.php'; // Sign out now / Delete marks read by rh_staff_session_guard (owner 2026-12-04)
 require_once __DIR__ . '/system-info.php'; // supplier name/contact for the "please contact ..." words (owner 2026-12-03)
 require_once __DIR__ . '/view-only.php'; // view-only people and view-only free trials (owner 2026-11-10)
 
@@ -545,14 +546,26 @@ if (!function_exists('rh_licence_guard_request')) {
         if (!($pdo instanceof PDO)) {
             return;
         }
+        $uid = (int)$_SESSION['admin_user_id'];
+        $signedOut = false;
         try {
             $st = $pdo->prepare('SELECT is_active, role FROM admin_users WHERE id = ?');
-            $st->execute([(int)$_SESSION['admin_user_id']]);
+            $st->execute([$uid]);
             $row = $st->fetch(PDO::FETCH_ASSOC);
+            if ($row && (int)$row['is_active'] === 1) {
+                // Owner 2026-12-04 (includes/licence-staff.php): deleted from the panel = inactive; "Sign out now" ends every
+                // session signed in at or before its stamp (a session from before sign-in times were kept counts as 0).
+                $marks = rh_licence_staff_marks($pdo);
+                if (isset($marks['removed'][$uid])) {
+                    $row['is_active'] = 0;
+                } elseif (rh_licence_staff_signed_out((int)($_SESSION['admin_signed_in_at'] ?? 0), $marks['signout'][$uid] ?? null)) {
+                    $signedOut = true;
+                }
+            }
         } catch (Throwable $e) {
             return;
         }
-        if ($row && (int)$row['is_active'] === 1) {
+        if ($row && (int)$row['is_active'] === 1 && !$signedOut) {
             $role = (string)$row['role'];
             if ($role !== (string)($_SESSION['admin_role'] ?? '')) {
                 $_SESSION['admin_role'] = $role;
@@ -568,14 +581,15 @@ if (!function_exists('rh_licence_guard_request')) {
         }
         [$area] = rh_licence_request_target();
         if ($area === 'admin' && rh_licence_wants_html() && !headers_sent()) {
-            header('Location: login.php?error=account_disabled');
+            header('Location: login.php?error=' . ($signedOut ? 'signed_out' : 'account_disabled'));
             exit;
         }
         if (!headers_sent()) {
             http_response_code(401);
             header('Content-Type: application/json');
         }
-        echo json_encode(['success' => false, 'error' => 'Your account has been deactivated.']);
+        echo json_encode(['success' => false, 'error' => $signedOut ? 'You were signed out by your administrator. Sign in again to continue.'
+            : 'Your account has been deactivated.']);
         exit;
     }
 

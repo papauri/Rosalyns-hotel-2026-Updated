@@ -21,7 +21,15 @@
  *
  * Settings rows used (site_settings, no new tables): licence_staff_done_id, licence_staff_results (JSON, results not yet
  * confirmed by the panel), licence_staff_sent_hash / licence_staff_sent_at (last report), licence_staff_list_seen,
- * licence_staff_error (why the last run did not finish, '' when it did; sent with the next check-in so the panel can show it).
+ * licence_staff_error (why the last run did not finish, '' when it did; sent with the next check-in so the panel can show it),
+ * licence_staff_signout (JSON {user id: unix time of "Sign out now"}; entries older than 2 days pruned on each write) and
+ * licence_staff_removed (JSON {user id: unix time of "Delete (keep history)"}; never pruned). Both are written only inside
+ * rh_licence_staff_run while it holds its lock, and read fresh (never a cached setting).
+ *
+ * Owner 2026-12-04: signout (the person's open sessions end at their next request; they may sign straight back in) and
+ * remove ("Delete, keep history": only once deactivated; the account row, its username / email and permissions stay so old
+ * records still show who did what, but the person is gone from the Users page and the staff report and can never sign in
+ * again). Any other change for a removed person fails.
  *
  * Nothing here throws to the caller, and nothing here can affect the licence status itself.
  */
@@ -31,9 +39,12 @@ require_once __DIR__ . '/licence.php';
 if (!function_exists('rh_licence_staff_run')) {
 
     // ai_setup (owner 2026-11-11): the Assistant set up from the panel (includes/licence-ai.php); it has no username.
-    define('RH_LICENCE_STAFF_KINDS', ['deactivate', 'activate', 'role', 'permissions', 'create', 'invite', 'ai_setup']);
+    // signout, remove (owner 2026-12-04): Sign out now, Delete (keep history). The list goes to the panel in the catalog
+    // ('kinds'), so the panel offers only what this copy can run.
+    define('RH_LICENCE_STAFF_KINDS', ['deactivate', 'activate', 'role', 'permissions', 'create', 'invite', 'ai_setup', 'signout', 'remove']);
     define('RH_LICENCE_STAFF_FRESH_SECONDS', 600);
     define('RH_LICENCE_STAFF_REPORT_EVERY', 86400);
+    define('RH_LICENCE_STAFF_SIGNOUT_KEEP', 172800); // 2 days: a session is dead after 8 h idle (RH_ADMIN_IDLE_SECONDS)
 
     // ------------------------------------------------------------------ pure
 
@@ -88,12 +99,87 @@ if (!function_exists('rh_licence_staff_run')) {
         return array_slice(array_values($by), -50);
     }
 
+    /**
+     * A stored {user id: unix time} row (licence_staff_signout / licence_staff_removed). '' or an empty JSON object / list =
+     * nobody; null = the row is there but cannot be read (a writer must then refuse, never overwrite it). Bad entries dropped.
+     */
+    function rh_licence_staff_marks_parse(string $raw): ?array
+    {
+        if (trim($raw) === '') {
+            return [];
+        }
+        $d = json_decode($raw, true);
+        if (!is_array($d)) {
+            return null;
+        }
+        $out = [];
+        foreach ($d as $id => $t) {
+            if (is_int($id) && $id > 0 && is_int($t) && $t > 0) {
+                $out[$id] = $t;
+            }
+        }
+        return $out;
+    }
+
+    /** The sign-out row with $uid stamped at $now and stamps older than 2 days pruned; null when $raw cannot be read. */
+    function rh_licence_staff_signout_add(string $raw, int $uid, int $now): ?string
+    {
+        $m = rh_licence_staff_marks_parse($raw);
+        if ($m === null || $uid <= 0) {
+            return null;
+        }
+        $m = array_filter($m, static fn($t) => $now - $t <= RH_LICENCE_STAFF_SIGNOUT_KEEP);
+        $m[$uid] = $now;
+        return (string)json_encode($m, JSON_FORCE_OBJECT);
+    }
+
+    /** The removed row with $uid added (an earlier time kept; never pruned); null when $raw cannot be read. */
+    function rh_licence_staff_removed_add(string $raw, int $uid, int $now): ?string
+    {
+        $m = rh_licence_staff_marks_parse($raw);
+        if ($m === null || $uid <= 0) {
+            return null;
+        }
+        $m[$uid] = $m[$uid] ?? $now;
+        return (string)json_encode($m, JSON_FORCE_OBJECT);
+    }
+
+    /**
+     * Is a session signed out by a "Sign out now" stamp? Signed in at or before the stamp = yes (same second fails closed:
+     * they sign in once more). A session from before sign-in times were kept counts as 0. No stamp = no.
+     */
+    function rh_licence_staff_signed_out(int $signedInAt, ?int $stamp): bool
+    {
+        return $stamp !== null && $stamp > 0 && $signedInAt <= $stamp;
+    }
+
     // ------------------------------------------------------------------ storage (site_settings rows)
+
+    /** Both rows read fresh. Unreadable = [] (readers only hide / refuse; the writers in rh_licence_staff_apply refuse instead). */
+    function rh_licence_staff_marks(PDO $pdo): array
+    {
+        $s = rh_licence_settings_fresh($pdo, ['licence_staff_signout', 'licence_staff_removed']);
+        return ['signout' => rh_licence_staff_marks_parse($s['licence_staff_signout']) ?? [],
+            'removed' => rh_licence_staff_marks_parse($s['licence_staff_removed']) ?? []];
+    }
+
+    /** Ids of people deleted from the panel (keep history), or [] on any fault. @return int[] */
+    function rh_licence_staff_removed_ids(?PDO $pdo): array
+    {
+        if (!($pdo instanceof PDO)) {
+            return [];
+        }
+        try {
+            return array_keys(rh_licence_staff_marks($pdo)['removed']);
+        } catch (Throwable $e) {
+            return [];
+        }
+    }
 
     function rh_licence_staff_setting_keys(): array
     {
         return ['licence_staff_done_id', 'licence_staff_results', 'licence_staff_sent_hash', 'licence_staff_sent_at', 'licence_staff_list_seen',
-            'licence_staff_error'];
+            'licence_staff_error', 'licence_staff_signout', 'licence_staff_removed'];
     }
 
     function rh_licence_staff_set(PDO $pdo, string $key, string $value): void
@@ -157,7 +243,58 @@ if (!function_exists('rh_licence_staff_run')) {
         if ($isSuper) { // no change of any kind (deactivate, activate, role, permissions, invite) from the panel
             return $fail('This is a super admin; only another super admin can change them, on the Users page.');
         }
+        $marks = rh_licence_settings_fresh($pdo, ['licence_staff_signout', 'licence_staff_removed']);
+        $removedMap = rh_licence_staff_marks_parse($marks['licence_staff_removed']);
+        if ($removedMap === null) { // never guess: a person deleted earlier must not be changed, nor the row overwritten
+            return $fail('This system\'s list of deleted people cannot be read; nothing was changed.');
+        }
+        $isRemoved = isset($removedMap[$uid]);
+        if ($c['kind'] === 'remove' && $isRemoved) {
+            rh_licence_staff_void_links($pdo, $uid); // again, in case one was made since
+            return ['ok' => true, 'message' => 'Was already deleted.'];
+        }
+        if ($isRemoved) {
+            return $fail('This person was deleted; their history is kept.');
+        }
         switch ($c['kind']) {
+            case 'signout':
+                if ((int)$u['is_active'] !== 1) {
+                    return ['ok' => true, 'message' => 'Is deactivated, so already signed out.'];
+                }
+                if ($isLastAdmin) {
+                    return $fail('This is the last active administrator.');
+                }
+                $so = rh_licence_staff_signout_add($marks['licence_staff_signout'], $uid, time());
+                if ($so === null) {
+                    return $fail('This system\'s sign-out list cannot be read; nothing was changed.');
+                }
+                rh_licence_staff_set($pdo, 'licence_staff_signout', $so);
+                rh_licence_staff_log("signed out {$u['username']}");
+                return ['ok' => true, 'message' => ''];
+            case 'remove':
+                if ((int)$u['is_active'] === 1) {
+                    return $fail('This person is active here; deactivate them first.');
+                }
+                if ($isLastAdmin) {
+                    return $fail('This is the last active administrator.');
+                }
+                $so = rh_licence_staff_signout_add($marks['licence_staff_signout'], $uid, time());
+                $rmRow = rh_licence_staff_removed_add($marks['licence_staff_removed'], $uid, time());
+                if ($so === null || $rmRow === null) { // never write '' over either row
+                    return $fail('This system\'s sign-out or deleted-people list cannot be read; nothing was changed.');
+                }
+                // The effects first, the deleted mark last: a fault before it leaves the person as they were (deactivated).
+                rh_licence_staff_void_links($pdo, $uid);
+                rh_licence_staff_set($pdo, 'licence_staff_signout', $so);
+                if (!function_exists('rh_presence_clear') && is_file(dirname(__DIR__) . '/admin/includes/presence-lib.php')) {
+                    require_once dirname(__DIR__) . '/admin/includes/presence-lib.php';
+                }
+                if (function_exists('rh_presence_clear')) {
+                    rh_presence_clear($pdo, $uid);
+                }
+                rh_licence_staff_set($pdo, 'licence_staff_removed', $rmRow);
+                rh_licence_staff_log("deleted {$u['username']} (history kept)");
+                return ['ok' => true, 'message' => ''];
             case 'deactivate':
                 if ((int)$u['is_active'] !== 1) {
                     return ['ok' => true, 'message' => 'Was already deactivated.'];
@@ -242,6 +379,14 @@ if (!function_exists('rh_licence_staff_run')) {
                 return ['ok' => true, 'message' => 'Invitation emailed.'];
         }
         return $fail('Unknown change.');
+    }
+
+    /** Unused invitation / reset links of a person stop working (as admin/includes/staff-invite-lib.php does). */
+    function rh_licence_staff_void_links(PDO $pdo, int $uid): void
+    {
+        try {
+            $pdo->prepare('UPDATE password_resets SET used_at = NOW() WHERE user_id = ? AND used_at IS NULL')->execute([$uid]);
+        } catch (PDOException $e) { /* no such table: no links */ }
     }
 
     /**
@@ -351,8 +496,12 @@ if (!function_exists('rh_licence_staff_run')) {
             }
         } catch (Throwable $e) { /* no table: nobody has their own changes */ }
         $staff = [];
+        $removed = rh_licence_staff_removed_ids($pdo); // deleted from the panel (keep history): no longer listed
         foreach ($pdo->query('SELECT id, username, email, full_name, role, is_active, last_login FROM admin_users ORDER BY id')->fetchAll(PDO::FETCH_ASSOC) as $u) {
             $id = (int)$u['id'];
+            if (in_array($id, $removed, true)) {
+                continue;
+            }
             $role = (string)$u['role'];
             $ch = ($role === 'admin' || empty($own[$id])) ? ['grants' => [], 'denies' => []]
                 : rh_licence_staff_own_changes($own[$id], array_values(getDefaultPermissionsForRole($role)));
@@ -395,7 +544,8 @@ if (!function_exists('rh_licence_staff_run')) {
             }
             $perms[] = ['key' => (string)$k, 'label' => (string)($p['label'] ?? $k), 'category' => (string)($p['category'] ?? 'Other'), 'tier' => $tier];
         }
-        return [$staff, ['roles' => $roles, 'permissions' => $perms]];
+        // kinds (owner 2026-12-04): the changes this copy can run; the panel offers only these. Extra key: older panels ignore it.
+        return [$staff, ['roles' => $roles, 'permissions' => $perms, 'kinds' => RH_LICENCE_STAFF_KINDS]];
     }
 
     /**

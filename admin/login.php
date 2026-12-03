@@ -127,6 +127,7 @@ if (isset($_SESSION['admin_user_id'])) {
 require_once '../config/database.php';
 require_once __DIR__ . '/../config/security.php';
 require_once __DIR__ . '/../includes/system-logger.php';
+require_once __DIR__ . '/../includes/licence-staff.php'; // people deleted from the licence panel never sign in (owner 2026-12-04)
 
 $error_message = '';
 
@@ -197,6 +198,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 }
                 if ($user) {
                     $username = (string)$user['username']; // logs and lockout messages name the account, not the email typed
+                    if (in_array((int)$user['id'], rh_licence_staff_removed_ids($pdo), true)) {
+                        $user['is_active'] = 0; // deleted from the licence panel (keep history): refused as deactivated
+                    }
                 }
                 // Unknown, deactivated or locked accounts never reach password_verify below; check the
                 // password against a fixed dummy hash so every refusal takes about as long as a wrong
@@ -243,6 +247,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         // Successful login
                         $_SESSION['admin_user_id'] = $user['id'];
                         $_SESSION['admin_last_activity'] = time();
+                        $_SESSION['admin_signed_in_at'] = time(); // "Sign out now" ends sessions signed in at or before its stamp
                         unset($_SESSION['admin_logout_reason']);
                         $_SESSION['admin_username'] = $user['username'];
                         $_SESSION['admin_role'] = $user['role'];
@@ -377,6 +382,12 @@ $site_name = getSetting('site_name');
             <?php if (!empty($_SESSION['admin_logout_reason']) || ($_GET['reason'] ?? '') === 'idle'): unset($_SESSION['admin_logout_reason']); ?>
                 <div class="alert-success">
                     You were signed out after 8 hours without activity. Please sign in again.
+                </div>
+            <?php endif; ?>
+
+            <?php if (($_GET['error'] ?? '') === 'signed_out'): ?>
+                <div class="alert-success">
+                    You were signed out by your administrator. Sign in again to continue.
                 </div>
             <?php endif; ?>
 

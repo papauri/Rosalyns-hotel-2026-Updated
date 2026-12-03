@@ -2674,12 +2674,15 @@ function getUserCountByRole()
     global $pdo;
 
     try {
-        $stmt = $pdo->query("
+        // People deleted from the licence panel (includes/licence-staff.php, owner 2026-12-04) are never counted.
+        $removed = function_exists('rh_licence_staff_removed_ids') ? rh_licence_staff_removed_ids($pdo) : [];
+        $stmt = $pdo->prepare("
             SELECT role, COUNT(*) as count
             FROM admin_users
-            WHERE is_active = 1
+            WHERE is_active = 1" . ($removed ? ' AND id NOT IN (' . implode(',', array_fill(0, count($removed), '?')) . ')' : '') . "
             GROUP BY role
         ");
+        $stmt->execute(array_values($removed));
         return $stmt->fetchAll(PDO::FETCH_KEY_PAIR);
     } catch (PDOException $e) {
         return [];

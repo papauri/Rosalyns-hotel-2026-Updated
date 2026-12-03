@@ -104,5 +104,167 @@ check(strpos($src('includes/licence.php'), "'staff_done_id'") !== false, 'the ch
 check(strpos($staffSrc, "'super_admin' => (function_exists('rh_is_super_admin_account') && rh_is_super_admin_account(\$id)) ? 1 : 0]") !== false,
     'the staff report flags each super admin (0 before migration 080), so the panel shows them and refuses changes to them');
 
+// ---- 4. Sign out now and Delete (keep history) (owner 2026-12-04). Pure: a fake PDO in memory, never a database.
+eq(true, in_array('signout', RH_LICENCE_STAFF_KINDS, true) && in_array('remove', RH_LICENCE_STAFF_KINDS, true), 'signout and remove are known kinds');
+eq([1, 2], array_column(rh_licence_staff_commands(['staff_commands' => [['id' => 1, 'kind' => 'signout', 'username' => 'a'], ['id' => 2, 'kind' => 'remove', 'username' => 'b']]]), 'id'),
+    'signout and remove changes are read from the answer');
+eq(true, in_array('licence_staff_signout', rh_licence_staff_setting_keys(), true) && in_array('licence_staff_removed', rh_licence_staff_setting_keys(), true),
+    'both new rows are writable (rh_licence_staff_set ignores keys not listed)');
+eq([], rh_licence_staff_marks_parse(''), 'no row: nobody');
+eq([], rh_licence_staff_marks_parse('{}'), 'empty object: nobody');
+eq([], rh_licence_staff_marks_parse('[]'), 'empty list: nobody');
+eq(null, rh_licence_staff_marks_parse('{"5":1'), 'broken JSON: unreadable');
+eq(null, rh_licence_staff_marks_parse('null'), 'JSON null: unreadable');
+eq(null, rh_licence_staff_marks_parse('"x"'), 'a string: unreadable');
+eq([5 => 100], rh_licence_staff_marks_parse('{"5":100,"x":1,"6":"t","0":3,"-2":4}'), 'bad entries dropped, good ones kept');
+$now = 1_800_000_000;
+eq('{"4":' . ($now - 172800) . ',"7":' . $now . '}', rh_licence_staff_signout_add('{"3":' . ($now - 172801) . ',"4":' . ($now - 172800) . '}', 7, $now),
+    'sign-out stamp added, stamps older than 2 days pruned (exactly 2 days kept)');
+eq('{"7":' . $now . '}', rh_licence_staff_signout_add('', 7, $now), 'first sign-out stamp written as an object');
+eq(null, rh_licence_staff_signout_add('garbage', 7, $now), 'unreadable sign-out row: never overwritten');
+eq(null, rh_licence_staff_signout_add('', 0, $now), 'no user id: nothing written');
+eq('{"1":' . ($now - 9999999) . ',"2":' . $now . '}', rh_licence_staff_removed_add('{"1":' . ($now - 9999999) . '}', 2, $now), 'removed row keeps everyone deleted earlier (never pruned)');
+eq('{"2":5}', rh_licence_staff_removed_add('{"2":5}', 2, $now), 'removed again: the first time is kept');
+eq(null, rh_licence_staff_removed_add('{"1":', 2, $now), 'unreadable removed row: never overwritten');
+eq(true, rh_licence_staff_signed_out(0, $now), 'a session with no sign-in time (from before this release) is signed out by a stamp');
+eq(true, rh_licence_staff_signed_out($now - 60, $now), 'signed in before the stamp: signed out');
+eq(true, rh_licence_staff_signed_out($now, $now), 'signed in in the very second of the stamp: signed out (fails closed)');
+eq(false, rh_licence_staff_signed_out($now + 1, $now), 'signed in after the stamp: stays signed in');
+eq(false, rh_licence_staff_signed_out(0, null), 'no stamp: stays signed in');
+
+/** A fake database in memory: answers the few queries rh_licence_staff_apply / _snapshot make and records every write. */
+class LsFakeStmt extends PDOStatement
+{
+    public $db; public $sql; public $rows = [];
+    public function execute(?array $p = null): bool { $this->rows = $this->db->run($this->sql, $p ?? []); return true; }
+    public function fetch(int $m = PDO::FETCH_DEFAULT, int $o = PDO::FETCH_ORI_NEXT, int $off = 0): mixed { return array_shift($this->rows) ?? false; }
+    public function fetchAll(int $m = PDO::FETCH_DEFAULT, mixed ...$a): array { return $this->rows; }
+    public function fetchColumn(int $c = 0): mixed { $r = array_shift($this->rows); return $r === null ? false : array_values($r)[$c]; }
+}
+class LsFakePdo extends PDO
+{
+    public $users = []; public $settings = []; public $writes = [];
+    public function __construct() {}
+    public function prepare(string $q, array $o = []): PDOStatement|false { $s = new LsFakeStmt(); $s->db = $this; $s->sql = $q; return $s; }
+    public function query(string $q, ?int $m = null, mixed ...$a): PDOStatement|false { $s = $this->prepare($q); $s->execute(); return $s; }
+    public function run(string $q, array $p): array
+    {
+        if (strpos($q, 'FROM admin_users WHERE username = ?') !== false) {
+            return array_values(array_filter($this->users, static fn($u) => $u['username'] === $p[0]));
+        }
+        if (strpos($q, "SELECT COUNT(*) FROM admin_users WHERE role = 'admin' AND is_active = 1") !== false) {
+            return [[count(array_filter($this->users, static fn($u) => $u['role'] === 'admin' && (int)$u['is_active'] === 1))]];
+        }
+        if (strpos($q, 'FROM admin_users ORDER BY id') !== false) {
+            return array_values($this->users);
+        }
+        if (strpos($q, 'SELECT setting_key, setting_value FROM site_settings') !== false) {
+            $out = [];
+            foreach ($p as $k) { if (isset($this->settings[$k])) { $out[] = ['setting_key' => $k, 'setting_value' => $this->settings[$k]]; } }
+            return $out;
+        }
+        if (strpos($q, 'INSERT INTO site_settings') !== false) {
+            $this->settings[$p[0]] = $p[1];
+            $this->writes[] = 'set ' . $p[0];
+            return [];
+        }
+        if (preg_match('/^\s*(UPDATE|DELETE|INSERT)\s+(?:FROM\s+|INTO\s+)?(\w+)/i', $q, $mm)) {
+            $this->writes[] = strtolower($mm[1]) . ' ' . $mm[2];
+            return [];
+        }
+        return [];
+    }
+}
+if (!function_exists('getAllRoles')) { function getAllRoles(): array { return ['admin' => ['label' => 'Administrator'], 'receptionist' => ['label' => 'Receptionist']]; } }
+if (!function_exists('getAllPermissions')) { function getAllPermissions(): array { return []; } }
+if (!function_exists('getDefaultPermissionsForRole')) { function getDefaultPermissionsForRole(string $r): array { return []; } }
+$mk = static function (array $settings = []): LsFakePdo {
+    $f = new LsFakePdo();
+    $f->users = [1 => ['id' => 1, 'username' => 'boss', 'email' => 'b@x.invalid', 'full_name' => 'Boss', 'role' => 'admin', 'is_active' => 1, 'last_login' => null],
+        2 => ['id' => 2, 'username' => 'ann', 'email' => 'a@x.invalid', 'full_name' => 'Ann', 'role' => 'receptionist', 'is_active' => 1, 'last_login' => null],
+        3 => ['id' => 3, 'username' => 'old', 'email' => 'o@x.invalid', 'full_name' => 'Old', 'role' => 'receptionist', 'is_active' => 0, 'last_login' => null]];
+    $f->settings = $settings;
+    return $f;
+};
+$cmd = static fn(string $kind, string $who, int $id): array => ['id' => 1, 'kind' => $kind, 'username' => $who, 'user_id' => $id, 'data' => []];
+
+$f = $mk(['licence_staff_removed' => '{"9":']);
+$r = rh_licence_staff_apply($f, $cmd('remove', 'old', 3));
+check(!$r['ok'] && strpos($r['message'], 'cannot be read') !== false, 'remove: an unreadable removed row FAILS', $r['message']);
+eq('{"9":', $f->settings['licence_staff_removed'], 'remove: the unreadable row is left as it was (nobody deleted earlier comes back)');
+eq([], $f->writes, 'remove: nothing at all written when the removed row is unreadable');
+$r = rh_licence_staff_apply($f, $cmd('activate', 'old', 3));
+check(!$r['ok'] && $f->writes === [], 'any change refused while the removed row is unreadable (a deleted person is never reactivated by a guess)');
+
+$f = $mk(['licence_staff_removed' => '{"9":100}']);
+$r = rh_licence_staff_apply($f, $cmd('remove', 'ann', 2));
+check(!$r['ok'] && strpos($r['message'], 'deactivate them first') !== false && $f->writes === [], 'remove refused while the person is active', $r['message']);
+$r = rh_licence_staff_apply($f, $cmd('remove', 'old', 3));
+eq(['ok' => true, 'message' => ''], $r, 'remove of a deactivated person runs');
+$rm = rh_licence_staff_marks_parse($f->settings['licence_staff_removed']);
+check(isset($rm[9], $rm[3]) && $rm[9] === 100, 'removed row: the new person added, the earlier one kept');
+check(isset(rh_licence_staff_marks_parse($f->settings['licence_staff_signout'])[3]), 'remove also stamps a sign-out');
+$iVoid = array_search('update password_resets', $f->writes, true);
+$iRm = array_search('set licence_staff_removed', $f->writes, true);
+check($iVoid !== false && $iRm !== false && $iVoid < $iRm && in_array('delete admin_presence', $f->writes, true), 'remove: links voided and presence cleared BEFORE the deleted mark', implode(', ', $f->writes));
+check(!in_array('delete admin_users', $f->writes, true) && !in_array('update admin_users', $f->writes, true) && !in_array('delete user_permissions', $f->writes, true),
+    'remove never deletes or changes the account row or its permissions (history kept)');
+$f->writes = [];
+$r = rh_licence_staff_apply($f, $cmd('remove', 'old', 3));
+check($r['ok'] && $r['message'] === 'Was already deleted.' && $f->writes === ['update password_resets'], 'remove again: ok, links voided again, nothing else', implode(', ', $f->writes));
+foreach (['activate', 'deactivate', 'signout', 'invite', 'role', 'permissions'] as $k) {
+    $f->writes = [];
+    $r = rh_licence_staff_apply($f, $cmd($k, 'old', 3));
+    check(!$r['ok'] && $r['message'] === 'This person was deleted; their history is kept.' && $f->writes === [], "$k refused for a deleted person", $r['message']);
+}
+[$listed, $cat] = rh_licence_staff_snapshot($f);
+eq([1, 2], array_column($listed, 'id'), 'the staff report leaves out deleted people');
+eq(RH_LICENCE_STAFF_KINDS, $cat['kinds'] ?? null, 'the catalog carries kinds (the panel offers only those)');
+
+$f = $mk(['licence_staff_signout' => '{"5":' . (time() - 172801) . '}']);
+$r = rh_licence_staff_apply($f, $cmd('signout', 'ann', 2));
+$so = rh_licence_staff_marks_parse($f->settings['licence_staff_signout']);
+check($r['ok'] && isset($so[2]) && abs($so[2] - time()) <= 2 && !isset($so[5]), 'signout stamps now and prunes old stamps');
+check(!in_array('update admin_users', $f->writes, true), 'signout leaves the account active (they may sign straight back in)');
+$f->writes = [];
+$r = rh_licence_staff_apply($f, $cmd('signout', 'boss', 1));
+check(!$r['ok'] && $r['message'] === 'This is the last active administrator.' && $f->writes === [], 'signout refused for the last active administrator');
+$r = rh_licence_staff_apply($f, $cmd('signout', 'old', 3));
+check($r['ok'] && $f->writes === [], 'signout of a deactivated person: nothing to do (already signed out)');
+$f = $mk(['licence_staff_signout' => 'garbage']);
+$r = rh_licence_staff_apply($f, $cmd('signout', 'ann', 2));
+check(!$r['ok'] && $f->settings['licence_staff_signout'] === 'garbage' && $f->writes === [], 'signout: an unreadable sign-out row fails and is never overwritten');
+$r = rh_licence_staff_apply($f, $cmd('remove', 'old', 3));
+check(!$r['ok'] && $f->writes === [], 'remove: an unreadable sign-out row fails before anything is written');
+
+// the guard, sign-in and the Users page (source checks)
+$guard = $src('includes/licence-guard.php');
+check(strpos($guard, "rh_licence_staff_signed_out((int)(\$_SESSION['admin_signed_in_at'] ?? 0), \$marks['signout'][\$uid] ?? null)") !== false,
+    'the guard compares the session sign-in time with the sign-out stamp');
+check(strpos($guard, "isset(\$marks['removed'][\$uid])") !== false, 'the guard treats a deleted person as deactivated');
+check(strpos($guard, "'signed_out' : 'account_disabled'") !== false && strpos($guard, 'You were signed out by your administrator. Sign in again to continue.') !== false,
+    'signed-out pages land on login.php?error=signed_out, APIs get a 401 with the same words');
+check(strpos($guard, "require_once __DIR__ . '/licence-staff.php';") !== false, 'the guard loads the sign-out helpers');
+$login = str_replace("\r\n", "\n", $src('admin/login.php')); // this file has CRLF line ends
+check(strpos($login, "\$_SESSION['admin_signed_in_at'] = time();") !== false && strpos($login, "\$_SESSION['admin_signed_in_at']") > strpos($login, 'session_regenerate_id(true);'),
+    'sign-in records when the session was made');
+check(strpos($login, "rh_licence_staff_removed_ids(\$pdo), true)) {\n                        \$user['is_active'] = 0;") !== false
+    && strpos($login, "\$user['is_active'] = 0;") < strpos($login, 'password_verify($password, $rh_dummy_hash)'),
+    'sign-in refuses a deleted person as deactivated, before the equal-time dummy check');
+check(strpos($login, "(\$_GET['error'] ?? '') === 'signed_out'") !== false && strpos($login, 'echo $_GET') === false, 'the sign-in page shows the signed-out words (fixed text)');
+$um = $src('admin/user-management.php');
+check(strpos($um, "\$rh_removed_ids = rh_licence_staff_removed_ids(\$pdo);") !== false
+    && strpos($um, "\$rh_removed_ids = rh_licence_staff_removed_ids(\$pdo);") < strpos($um, "if (\$_SERVER['REQUEST_METHOD'] === 'POST')"), 'Users page reads the deleted people first');
+check(strpos($um, "in_array(\$action, ['update_user', 'save_permissions', 'reset_permissions', 'resend_welcome', 'delete_user'], true)\n            && in_array((int)(\$_POST['user_id'] ?? 0), \$rh_removed_ids, true)") !== false
+    && strpos($um, "// ---- ADD NEW USER ----\n        elseif (\$action === 'add_user')") !== false,
+    'edit, permissions, reset permissions, resend invitation and delete refuse a deleted person');
+check(strpos($um, "\$user_ids = array_values(array_diff(\$user_ids, \$rh_removed_ids));") !== false, 'bulk role change skips deleted people');
+check(strpos($um, "\$all_users = array_values(array_filter(\$all_users, static fn(\$u) => !in_array((int)\$u['id'], \$rh_removed_ids, true)));") !== false
+    && strpos($um, '$all_users = array_values(array_filter(') < strpos($um, 'unset($rh_u[\'password_hash\']'), 'the Users list leaves out deleted people');
+check(strpos($src('admin/includes/permissions.php'), "AND id NOT IN (' . implode(',', array_fill(0, count(\$removed), '?'))") !== false, 'role counts leave out deleted people');
+$rp = $src('admin/reset-password.php');
+check(strpos($rp, "if (\$reset && in_array((int)\$reset['user_id'], rh_licence_staff_removed_ids(\$pdo), true)) {\n            \$reset = false;") !== false, 'a reset or invitation link of a deleted person never works');
+check(substr_count($staffSrc, 'DELETE FROM admin_users') === 0, 'the panel\'s Delete never hard-deletes the account row');
+
 echo "licence_staff: $pass passed, $fail failed\n";
 exit($fail > 0 ? 1 : 0);

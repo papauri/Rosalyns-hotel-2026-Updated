@@ -640,6 +640,12 @@ if (!function_exists('rh_licence_env')) {
                 }
             }
         } catch (Throwable $e) { /* it goes with the next check-in */ }
+        // Who made this check-in (owner 2026-12-04): the signed-in staff member of a web request (a page visit or Check now);
+        // none on the command line or for the panel's nudge. Before deploy: the 4096-byte fit trims deploy first, then this.
+        $who = rh_licence_checkin_user(isset($_SESSION) && is_array($_SESSION) ? $_SESSION : [], PHP_SAPI);
+        if ($who !== null) {
+            $req['user'] = $who;
+        }
         // Update from Remote (scripts/deploy-check.php): the request picked up / finished here, its result and the commit
         // checked out now (read from .git, no command run).
         try {
@@ -928,8 +934,27 @@ if (!function_exists('rh_licence_env')) {
         return $b;
     }
 
+    /**
+     * Who made this check-in (owner 2026-12-04): {username, name} of the signed-in staff member of a web request, null on the
+     * command line or with nobody signed in. Each value valid UTF-8 (mb_scrub), control characters made spaces, at most 100
+     * characters (mb_substr: never a byte cut, so the body always json_encodes). Pure. @return array{username:string,name:string}|null
+     */
+    function rh_licence_checkin_user(array $session, string $sapi): ?array
+    {
+        if ($sapi === 'cli' || empty($session['admin_user_id'])) {
+            return null;
+        }
+        $clean = static function ($v): string {
+            $s = mb_scrub(is_scalar($v) ? (string)$v : '', 'UTF-8');
+            $s = (string)preg_replace('/[\x{0}-\x{1F}\x{7F}-\x{9F}]+/u', ' ', $s);
+            return trim(mb_substr(trim($s), 0, 100, 'UTF-8'));
+        };
+        $username = $clean($session['admin_username'] ?? '');
+        return $username === '' ? null : ['username' => $username, 'name' => $clean($session['admin_full_name'] ?? '')];
+    }
+
     /** The check-in body as JSON under the panel's 4096-byte limit: an over-long body loses deploy.msg first (cut, then
-     * emptied), then the deploy object. */
+     * emptied), then the deploy object, then (only if still too long) who made the check-in (user). */
     function rh_licence_request_json(array $req, int $max = RH_LICENCE_REQUEST_MAX): string
     {
         $body = (string)json_encode($req, JSON_UNESCAPED_SLASHES);
@@ -940,6 +965,10 @@ if (!function_exists('rh_licence_env')) {
         }
         if (strlen($body) > $max && isset($req['deploy'])) {
             unset($req['deploy']);
+            $body = (string)json_encode($req, JSON_UNESCAPED_SLASHES);
+        }
+        if (strlen($body) > $max && isset($req['user'])) {
+            unset($req['user']);
             $body = (string)json_encode($req, JSON_UNESCAPED_SLASHES);
         }
         return $body;
