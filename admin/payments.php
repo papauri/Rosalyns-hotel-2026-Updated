@@ -621,7 +621,7 @@ $quickActive = function ($s, $e) use ($startDate, $endDate) {
             <?php /* Still owed: what accounts still have to pay (rh_receivable_rows above), NOT payment rows marked pending.
                      A part-paid booking's payments are recorded as received ('completed'), so only its balance shows the debt. */ ?>
             <div class="ck-kpi ck-kpi--warn" data-href="<?php echo htmlspecialchars($payCardOwedHref); ?>" title="Open the accounts that still owe">
-                <span class="ck-kpi__label">Still owed<?php echo $payHelp('Still owed', 'Unpaid balances on bookings, conferences, events and open tabs, after every payment received (part-payments included). Same figure as the Dashboard and Reports; not affected by the list filters (dates, status, method, search or More filters). Companies on account: what companies that pay later (LPO) owe for their guests; part of the total, not added to it. Deposits not confirmed: accounts that paid a deposit but are not confirmed yet (an unconfirmed enquiry, a tentative hold); what they still have to pay joins Still owed once confirmed. Pending: payment records saved but not marked received.'); ?></span>
+                <span class="ck-kpi__label">Still owed<?php echo $payHelp('Still owed', 'Unpaid balances on bookings, conferences, events and open tabs, after every payment received (part-payments included). Same figure as the Dashboard and Reports; not affected by the list filters (dates, status, method, search or More filters). Companies on account: what companies that pay later (LPO) owe for their guests; part of the total, not added to it. Deposits not confirmed: accounts that paid a deposit but are not confirmed yet (an unconfirmed enquiry, a tentative hold); what they still have to pay joins Still owed once confirmed. To be confirmed: payment records saved but never marked received (pending or partial), so not counted.'); ?></span>
                 <span class="ck-kpi__value ck-kpi__value--money"><?php if (!empty($outstandingFailed)): ?>Unavailable<?php else: ?><span class="ck-cur"><?php echo htmlspecialchars($currency_symbol); ?></span><?php echo number_format($outstandingTotal, 0); ?><?php endif; ?></span>
                 <span class="ck-kpi__sub"><?php echo number_format(count($outstandingRows)); ?> account<?php echo count($outstandingRows) === 1 ? '' : 's'; ?> owing<?php echo $bookingType !== '' ? ' (' . htmlspecialchars(rh_receivable_type_label($bookingType)) . ' only)' : ''; ?> ·
                     <a href="<?php echo htmlspecialchars('payments.php?' . http_build_query(array_filter(['balance' => 'outstanding', 'booking_type' => $bookingType], static fn($v) => $v !== ''))); ?>" class="acct-link">see who owes</a>
@@ -639,7 +639,7 @@ $quickActive = function ($s, $e) use ($startDate, $endDate) {
                 </span>
                 <?php endif; ?>
                 <?php if ((int)($kpi['pending_count'] ?? 0) > 0): ?>
-                <span class="ck-kpi__sub"><?php echo number_format((int)($kpi['pending_count'] ?? 0)); ?> record<?php echo (int)($kpi['pending_count'] ?? 0) === 1 ? '' : 's'; ?> still pending ·
+                <span class="ck-kpi__sub"><?php echo number_format((int)($kpi['pending_count'] ?? 0)); ?> record<?php echo (int)($kpi['pending_count'] ?? 0) === 1 ? '' : 's'; ?> to be confirmed ·
                     <?php /* Same filters plus "pending or partial" (refunds excluded): opens exactly those payment records. */ ?>
                     <a href="<?php echo htmlspecialchars('payments.php?' . http_build_query(array_merge($_GET, ['status' => in_array($status, ['pending', 'partial'], true) ? $status : 'pending_partial', 'page' => 1, 'balance' => null, 'export' => null, 'direction' => null]))); ?>" class="acct-link">view these</a>
                 </span>
@@ -818,13 +818,13 @@ $quickActive = function ($s, $e) use ($startDate, $endDate) {
                 </div>
 
                 <div class="filter-group">
-                    <label>Status</label>
+                    <label>Status <i class="help" data-tip="Pending and Partial (to be confirmed): payment entries saved before 4 Dec 2026 that were never marked as received, so they are not counted as paid. We do not know yet if the money arrived. Open each one with Edit and choose Money received (it is in the bank or in hand) or Cancel this entry (it never came, or it was entered again as a new payment). New payments are always saved as received." aria-label="What to be confirmed means" tabindex="0" role="button">?</i></label>
                     <select name="status">
                         <option value="">All Statuses</option>
                         <option value="received" <?php echo $status === 'received' ? 'selected' : ''; ?>>Received (money in, refunds left out)</option>
-                        <option value="pending_partial" <?php echo $status === 'pending_partial' ? 'selected' : ''; ?>>Pending or partial</option>
-                        <option value="pending" <?php echo $status === 'pending' ? 'selected' : ''; ?>>Pending</option>
-                        <option value="partial" <?php echo $status === 'partial' ? 'selected' : ''; ?>>Partial</option>
+                        <option value="pending_partial" <?php echo $status === 'pending_partial' ? 'selected' : ''; ?>>Pending or partial (to be confirmed)</option>
+                        <option value="pending" <?php echo $status === 'pending' ? 'selected' : ''; ?>>Pending (to be confirmed)</option>
+                        <option value="partial" <?php echo $status === 'partial' ? 'selected' : ''; ?>>Partial (to be confirmed)</option>
                         <option value="paid" <?php echo $status === 'paid' ? 'selected' : ''; ?>>Paid (money received)</option>
                         <option value="completed" <?php echo $status === 'completed' ? 'selected' : ''; ?>>Completed (money received)</option>
                         <option value="failed" <?php echo $status === 'failed' ? 'selected' : ''; ?>>Failed</option>
@@ -970,7 +970,7 @@ $quickActive = function ($s, $e) use ($startDate, $endDate) {
             if ($bookingType !== '') { $payChips[] = ['Type: ' . ucfirst($bookingType), ['booking_type']]; }
             if ($bookingId > 0) { $payChips[] = ['Booking ID ' . $bookingId, ['booking_id']]; }
             if ($searchText !== '') { $payChips[] = ['Search: “' . $searchText . '”', ['search_text', 'q']]; }
-            if ($status !== '') { $payChips[] = ['Status: ' . (['received' => 'Received', 'pending_partial' => 'Pending or partial'][$status] ?? ucfirst(str_replace('_', ' ', $status))), ['status']]; }
+            if ($status !== '') { $payChips[] = ['Status: ' . (['received' => 'Received', 'pending_partial' => 'Pending or partial (to be confirmed)', 'pending' => 'Pending (to be confirmed)', 'partial' => 'Partial (to be confirmed)'][$status] ?? ucfirst(str_replace('_', ' ', $status))), ['status']]; }
             if ($paymentMethod !== '') { $payChips[] = ['Method: ' . ucfirst(str_replace('_', ' ', $paymentMethod)), ['payment_method']]; }
             if ($startDate !== '' || $endDate !== '') {
                 $payChips[] = ['Dates: ' . ($startDate !== '' ? date('j M Y', strtotime($startDate)) : 'any') . ' to ' . ($endDate !== '' ? date('j M Y', strtotime($endDate)) : 'any'), ['start_date', 'end_date']];

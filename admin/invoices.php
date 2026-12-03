@@ -674,11 +674,11 @@ $totalAging = (float)$aging['bucket_0_30'] + (float)$aging['bucket_31_60'] + (fl
                         </select>
                     </div>
                     <div class="filter-group">
-                        <label>Payment Status</label>
+                        <label>Payment Status <i class="help" data-tip="Pending and Partial (to be confirmed): payment entries saved before 4 Dec 2026 that were never marked as received, so they are not counted as paid. We do not know yet if the money arrived. Open each one with Edit and choose Money received (it is in the bank or in hand) or Cancel this entry (it never came, or it was entered again as a new payment). New payments are always saved as received." aria-label="What to be confirmed means" tabindex="0" role="button">?</i></label>
                         <select name="filter_status">
                             <option value="all" <?php echo $filter_status === 'all' ? 'selected' : ''; ?>>All Statuses</option>
-                            <option value="pending" <?php echo $filter_status === 'pending' ? 'selected' : ''; ?>>Pending</option>
-                            <option value="partial" <?php echo $filter_status === 'partial' ? 'selected' : ''; ?>>Partial</option>
+                            <option value="pending" <?php echo $filter_status === 'pending' ? 'selected' : ''; ?>>Pending (to be confirmed)</option>
+                            <option value="partial" <?php echo $filter_status === 'partial' ? 'selected' : ''; ?>>Partial (to be confirmed)</option>
                             <option value="paid" <?php echo $filter_status === 'paid' ? 'selected' : ''; ?>>Paid</option>
                             <option value="completed" <?php echo $filter_status === 'completed' ? 'selected' : ''; ?>>Completed</option>
                             <option value="refunded" <?php echo $filter_status === 'refunded' ? 'selected' : ''; ?>>Refunded</option>
