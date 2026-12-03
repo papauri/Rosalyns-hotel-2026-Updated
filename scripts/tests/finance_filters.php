@@ -189,7 +189,7 @@ check(strpos($pay, '$countSql = "SELECT COUNT(*) as total " . $payFromSql . \' \
 check(strpos($pay, '$payListArgs = array_values($payFilterParams);') !== false && strpos($pay, '$stmt->bindValue(count($payListArgs) + 1, (int)$limit, PDO::PARAM_INT);') !== false, 'payments: list uses the shared params, LIMIT / OFFSET bound as integers');
 check(strpos($pay, '$exportParams = $payFilterParams;') !== false && strpos($pay, '$where_conditions') === false, 'payments: CSV export uses the shared filter');
 check(substr_count($pay, '$analyticsWhereSql') === 5 && substr_count($pay, '->execute($analyticsParams)') === 4, 'payments: all four card queries read the shared filter');
-check(strpos($pay, 'All payments, not affected by filters') !== false, 'payments: Today card says it ignores the filters');
+check(strpos($pay, 'Not affected by the list filters.') !== false, 'payments: Today card says it ignores the filters');
 check(strpos($pay, 'rh_receivable_rows($pdo, rh_receivable_mods(), $outstandingFailed)') !== false && strpos($pay, 'FROM bookings WHERE deleted_at IS NULL AND amount_due > 0.01') === false, 'payments: outstanding view uses the shared receivables rule');
 check(preg_match('/\(int\)\$_GET|\(string\)\(\$_GET|\? \$_GET\[/', $pay) === 0, 'payments: no raw casts of query params');
 $inv = (string)file_get_contents($root . '/admin/invoices.php');

@@ -383,6 +383,7 @@ $analyticsParams = $payFilterParams;
 $kpiStmt = $pdo->prepare("
     SELECT
         COUNT(*) AS txn_count,
+        COALESCE(SUM(CASE WHEN payment_status IN ('completed','paid','refunded','partially_refunded') AND COALESCE(payment_type, '') <> 'refund' THEN 1 ELSE 0 END), 0) AS collected_count,
         COALESCE(SUM(CASE WHEN payment_status IN ('completed','paid','refunded','partially_refunded') AND COALESCE(payment_type, '') <> 'refund' THEN total_amount ELSE 0 END), 0) AS gross_collected,
         COALESCE(SUM(CASE WHEN payment_status IN ('completed','paid','refunded','partially_refunded') AND COALESCE(payment_type, '') <> 'refund' THEN vat_amount   ELSE 0 END), 0) AS vat_collected,
         COALESCE(SUM(CASE WHEN payment_status IN ('pending','partial') AND COALESCE(payment_type, '') <> 'refund' THEN total_amount ELSE 0 END), 0) AS pending_total,
@@ -595,7 +596,7 @@ $quickActive = function ($s, $e) use ($startDate, $endDate) {
         </div>
 
         <!-- KPI Strip -->
-        <div class="ck-kpis ck-kpis--4">
+        <div class="ck-kpis ck-kpis--4 pay-kpis">
             <?php /* Plain scope words for the filtered cards: the dates the list is showing. */
             $payScopeWords = ($startDate || $endDate) ? (($startDate ? date('j M Y', strtotime($startDate)) : 'the start') . ' to ' . ($endDate ? date('j M Y', strtotime($endDate)) : 'today')) : 'all dates (no date filter)';
             /* Each card opens the rows behind its figure (data-href, admin-main.js): Collected opens the breakdown below,
@@ -606,56 +607,58 @@ $quickActive = function ($s, $e) use ($startDate, $endDate) {
             $payCardTodayHref = 'payments.php?' . http_build_query(['start_date' => $today, 'end_date' => $today, 'status' => 'received', 'scope' => 'all']);
             // Refunds: the same filters as the figure (status included) and the same module scoping.
             $payCardRefundsHref = 'payments.php?' . http_build_query(array_merge($_GET, ['refund_status' => 'completed,processing', 'page' => 1, 'balance' => null, 'export' => null, 'direction' => null], $scopeActive ? ['scope' => 'modules'] : [])); ?>
+            <?php /* Plain cards (owner 2026-12-04): figure + one or two short lines; the explanations sit in each label's "?"
+                     (shared .help dot, admin/includes/help-tooltips.php; its capture-phase click never opens the card). */
+            $payHelp = static function (string $name, string $tip): string {
+                return '<i class="help" data-tip="' . htmlspecialchars($tip, ENT_QUOTES, 'UTF-8') . '" aria-label="What ' . htmlspecialchars($name, ENT_QUOTES, 'UTF-8') . ' shows" tabindex="0" role="button">?</i>';
+            };
+            $payCollectedCount = (int)($kpi['collected_count'] ?? 0); ?>
             <div class="ck-kpi ck-kpi--good" data-href="#payBreakdown" title="Open the breakdown by source, method and status">
-                <span class="ck-kpi__label">Collected (filtered)</span>
+                <span class="ck-kpi__label">Collected (filtered)<?php echo $payHelp('Collected', 'Money received (VAT included) for ' . $payScopeWords . ', before refunds are taken off. Counts payment records marked received; pending records and refunds are not in it. The card opens the breakdown by source, method and status.'); ?></span>
                 <span class="ck-kpi__value ck-kpi__value--money"><span class="ck-cur"><?php echo htmlspecialchars($currency_symbol); ?></span><?php echo number_format($gross_collected_total, 0); ?></span>
-                <span class="ck-kpi__sub"><?php echo number_format((int)($kpi['txn_count'] ?? 0)); ?> txns · VAT <?php echo $currency_symbol . number_format((float)($kpi['vat_collected'] ?? 0), 0); ?></span>
-                <span class="ck-kpi__sub" style="margin-top:0">Money received (VAT included) for <?php echo htmlspecialchars($payScopeWords); ?>, before refunds are taken off</span>
+                <span class="ck-kpi__sub"><?php echo number_format($payCollectedCount); ?> payment<?php echo $payCollectedCount === 1 ? '' : 's'; ?> · VAT <?php echo $currency_symbol . number_format((float)($kpi['vat_collected'] ?? 0), 0); ?></span>
             </div>
             <?php /* Still owed: what accounts still have to pay (rh_receivable_rows above), NOT payment rows marked pending.
                      A part-paid booking's payments are recorded as received ('completed'), so only its balance shows the debt. */ ?>
             <div class="ck-kpi ck-kpi--warn" data-href="<?php echo htmlspecialchars($payCardOwedHref); ?>" title="Open the accounts that still owe">
-                <span class="ck-kpi__label">Still owed</span>
+                <span class="ck-kpi__label">Still owed<?php echo $payHelp('Still owed', 'Unpaid balances on bookings, conferences, events and open tabs, after every payment received (part-payments included). Same figure as the Dashboard and Reports; not affected by the list filters (dates, status, method, search or More filters). Companies on account: what companies that pay later (LPO) owe for their guests; part of the total, not added to it. Deposits not confirmed: accounts that paid a deposit but are not confirmed yet (an unconfirmed enquiry, a tentative hold); what they still have to pay joins Still owed once confirmed. Pending: payment records saved but not marked received.'); ?></span>
                 <span class="ck-kpi__value ck-kpi__value--money"><?php if (!empty($outstandingFailed)): ?>Unavailable<?php else: ?><span class="ck-cur"><?php echo htmlspecialchars($currency_symbol); ?></span><?php echo number_format($outstandingTotal, 0); ?><?php endif; ?></span>
                 <span class="ck-kpi__sub"><?php echo number_format(count($outstandingRows)); ?> account<?php echo count($outstandingRows) === 1 ? '' : 's'; ?> owing<?php echo $bookingType !== '' ? ' (' . htmlspecialchars(rh_receivable_type_label($bookingType)) . ' only)' : ''; ?> ·
                     <a href="<?php echo htmlspecialchars('payments.php?' . http_build_query(array_filter(['balance' => 'outstanding', 'booking_type' => $bookingType], static fn($v) => $v !== ''))); ?>" class="acct-link">see who owes</a>
                 </span>
-                <?php if (empty($outstandingFailed) && $outstandingCompany > BALANCE_TOLERANCE): ?>
-                <span class="ck-kpi__sub" title="Part of Still owed, not added to it: what companies on account (LPO) owe for their guests' stays, and what guests and other clients owe themselves.">of which companies on account <?php echo htmlspecialchars($currency_symbol . ' ' . number_format($outstandingCompany, 2)); ?> · guests and clients <?php echo htmlspecialchars($currency_symbol . ' ' . number_format(max(0, $outstandingTotal - $outstandingCompany), 2)); ?></span>
+                <?php if (!empty($outstandingFailed)): ?>
+                <span class="ck-kpi__sub">Some accounts could not be read (System Logs), so no total is shown.</span>
                 <?php endif; ?>
-                <span class="ck-kpi__sub" style="margin-top:0">Unpaid balances on bookings, conferences, events and open tabs, after every payment received (part-payments included). Same figure as the Dashboard and Reports; not affected by the list filters (dates, status, method, search or More filters).<?php if (!empty($outstandingFailed)): ?> Some accounts could not be read (System Logs), so no total is shown.<?php endif; ?></span>
+                <?php if (empty($outstandingFailed) && $outstandingCompany > BALANCE_TOLERANCE): ?>
+                <span class="ck-kpi__sub">Companies on account <?php echo htmlspecialchars($currency_symbol . number_format($outstandingCompany, 0)); ?> · guests <?php echo htmlspecialchars($currency_symbol . number_format(max(0, $outstandingTotal - $outstandingCompany), 0)); ?></span>
+                <?php endif; ?>
                 <?php if (!empty($depositRows) || !empty($depositFailed)): ?>
                 <?php /* Deposits on accounts not confirmed yet: their own line, never added to Still owed (rh_unconfirmed_deposit_rows). */ ?>
-                <span class="ck-kpi__sub" style="margin-top:0" title="Accounts that paid a deposit but are not confirmed yet (an unconfirmed enquiry, a tentative hold). The amount is what they still have to pay. It joins Still owed once the account is confirmed.">Not yet confirmed, deposit paid · still to pay: <?php echo !empty($depositFailed) ? 'unavailable' : htmlspecialchars($currency_symbol) . ' ' . number_format($depositTotal, 0); ?> (<?php echo number_format(count($depositRows)); ?> account<?php echo count($depositRows) === 1 ? '' : 's'; ?>) ·
+                <span class="ck-kpi__sub">Not confirmed, deposit paid: <?php echo !empty($depositFailed) ? 'unavailable' : htmlspecialchars($currency_symbol) . number_format($depositTotal, 0); ?> to pay (<?php echo number_format(count($depositRows)); ?>) ·
                     <a href="<?php echo htmlspecialchars('payments.php?' . http_build_query(array_filter(['balance' => 'unconfirmed', 'booking_type' => $bookingType], static fn($v) => $v !== ''))); ?>" class="acct-link">see them</a>
                 </span>
-                <span class="ck-kpi__sub" style="margin-top:0">Still to pay on accounts that paid a deposit but are not confirmed yet; not in Still owed until confirmed.</span>
                 <?php endif; ?>
                 <?php if ((int)($kpi['pending_count'] ?? 0) > 0): ?>
-                <span class="ck-kpi__sub" style="margin-top:0"><?php echo number_format((int)($kpi['pending_count'] ?? 0)); ?> payment record<?php echo (int)($kpi['pending_count'] ?? 0) === 1 ? '' : 's'; ?> still marked pending (not received) ·
+                <span class="ck-kpi__sub"><?php echo number_format((int)($kpi['pending_count'] ?? 0)); ?> record<?php echo (int)($kpi['pending_count'] ?? 0) === 1 ? '' : 's'; ?> still pending ·
                     <?php /* Same filters plus "pending or partial" (refunds excluded): opens exactly those payment records. */ ?>
                     <a href="<?php echo htmlspecialchars('payments.php?' . http_build_query(array_merge($_GET, ['status' => in_array($status, ['pending', 'partial'], true) ? $status : 'pending_partial', 'page' => 1, 'balance' => null, 'export' => null, 'direction' => null]))); ?>" class="acct-link">view these</a>
                 </span>
                 <?php endif; ?>
             </div>
             <div class="ck-kpi" data-href="<?php echo htmlspecialchars($payCardTodayHref); ?>" title="Open today's payments">
-                <span class="ck-kpi__label">Today</span>
+                <span class="ck-kpi__label">Today<?php echo $payHelp('Today', 'Money received today from every source (VAT included), before refunds. Last 7 days = today and the 6 days before; This month = the calendar month so far. Not affected by the list filters.'); ?></span>
                 <span class="ck-kpi__value ck-kpi__value--money"><span class="ck-cur"><?php echo htmlspecialchars($currency_symbol); ?></span><?php echo number_format((float)($period['today_collected'] ?? 0), 0); ?></span>
-                <span class="ck-kpi__sub">                    <?php echo number_format((int)($period['today_count'] ?? 0)); ?> today ·
-                    <?php echo $currency_symbol . number_format((float)($period['week_collected'] ?? 0), 0); ?> last 7d ·
-                    <?php echo $currency_symbol . number_format((float)($period['month_collected'] ?? 0), 0); ?> this month
-                </span>
-                <span class="ck-kpi__sub" style="margin-top:0">All payments, not affected by filters</span>
+                <span class="ck-kpi__sub"><?php echo number_format((int)($period['today_count'] ?? 0)); ?> payment<?php echo (int)($period['today_count'] ?? 0) === 1 ? '' : 's'; ?> today</span>
+                <span class="ck-kpi__sub">Last 7 days <?php echo $currency_symbol . number_format((float)($period['week_collected'] ?? 0), 0); ?> · This month <?php echo $currency_symbol . number_format((float)($period['month_collected'] ?? 0), 0); ?></span>
             </div>
             <div class="ck-kpi ck-kpi--info" data-href="<?php echo htmlspecialchars($payCardRefundsHref); ?>" title="Open the refunds in this total">
-                <span class="ck-kpi__label">Refunds (filtered)</span>
+                <span class="ck-kpi__label">Refunds (filtered)<?php echo $payHelp('Refunds', 'Refunds for ' . $payScopeWords . ' (VAT included). ' . rh_ship_m_help('refunds') . ' Awaiting approval is not in the total. Moved to guest credit (credit notes) is not a refund and not in the total; the list this card opens also shows those rows (method Credit note). End of Day, Reports and Accounting use the same rule for their own dates.'); ?></span>
                 <span class="ck-kpi__value ck-kpi__value--money"><span class="ck-cur"><?php echo htmlspecialchars($currency_symbol); ?></span><?php echo number_format((float)($kpi['refunds_total'] ?? 0), 0); ?></span>
                 <span class="ck-kpi__sub"><?php echo number_format((int)($kpi['refunds_count'] ?? 0)); ?> refund<?php echo (int)($kpi['refunds_count'] ?? 0) === 1 ? '' : 's'; ?> paid out or being paid<?php if ((int)($kpi['refunds_pending_count'] ?? 0) > 0): ?> ·
                     <a href="<?php echo htmlspecialchars('payments.php?' . http_build_query(array_merge($_GET, ['refund_status' => 'pending', 'page' => 1, 'balance' => null, 'export' => null, 'direction' => null]))); ?>" class="acct-link"><?php echo htmlspecialchars($currency_symbol) . number_format((float)($kpi['refunds_pending_total'] ?? 0), 0); ?> awaiting approval</a><?php endif; ?></span>
                 <?php /* Ship M2 (owner 2026-11-19): Refunds = real payouts only (rh_refund_payout_sql). Money moved onto a credit note is guest credit: its own line, never in the total. */ ?>
                 <?php $payToCredit = round(max(0.0, (float)($kpi['refunds_to_credit_total'] ?? 0)), 2); ?>
-                <?php if ($payToCredit > BALANCE_TOLERANCE): ?><span class="ck-kpi__sub" style="margin-top:0">Moved to guest credit (credit notes; not a refund, not in this total): <?php echo htmlspecialchars($currency_symbol . number_format($payToCredit, 0)); ?></span><?php endif; ?>
-                <span class="ck-kpi__sub" style="margin-top:0">Refunds for <?php echo htmlspecialchars($payScopeWords); ?> (VAT included). <?php echo htmlspecialchars(rh_ship_m_help('refunds')); ?> Awaiting approval is not in the total. The list this card opens also shows money moved to guest credit (method Credit note). End of Day, Reports and Accounting use the same rule for their own dates.</span>
+                <?php if ($payToCredit > BALANCE_TOLERANCE): ?><span class="ck-kpi__sub">Moved to guest credit <?php echo htmlspecialchars($currency_symbol . number_format($payToCredit, 0)); ?> (not in total)</span><?php endif; ?>
             </div>
         </div>
 
@@ -1051,16 +1054,16 @@ $quickActive = function ($s, $e) use ($startDate, $endDate) {
         <?php if ($showOutstanding): ?>
         <!-- Outstanding Balances Table -->
         <div class="table-container" data-rh-results>
-            <table class="table fit-or-card">
+            <table class="table fit-or-card pay-owed">
                 <thead>
                     <tr>
-                        <th><span title="The account&#39;s reference. Click the row to open the account.">Reference</span></th>
-                        <th><span title="The guest, company or customer on the account.">Client</span></th>
-                        <th><span title="Room, conference, gym, event or open tab.">Type</span></th>
-                        <th><span title="The whole bill, VAT and levy included: paid plus outstanding.">Total</span></th>
-                        <th><span title="Money received on the account, less refunds paid out or being paid.">Paid</span></th>
-                        <th><span title="What the account still has to pay today.">Outstanding</span></th>
-                        <th><span title="The account&#39;s own status.">Status</span></th>
+                        <th>Reference<?php echo $payHelp('Reference', 'The account\'s reference. Click the row to open the account.'); ?></th>
+                        <th>Client<?php echo $payHelp('Client', 'The guest, company or customer on the account.'); ?></th>
+                        <th>Type<?php echo $payHelp('Type', 'Room, conference, gym, event or open tab.'); ?></th>
+                        <th>Total<?php echo $payHelp('Total', 'The whole bill, VAT and levy included: paid plus outstanding.'); ?></th>
+                        <th>Paid<?php echo $payHelp('Paid', 'Money received on the account, less refunds paid out or being paid.'); ?></th>
+                        <th>Outstanding<?php echo $payHelp('Outstanding', 'What the account still has to pay today.'); ?></th>
+                        <th>Status<?php echo $payHelp('Status', 'The account\'s own status.'); ?></th>
                         <th>Actions</th>
                     </tr>
                 </thead>
@@ -1127,19 +1130,15 @@ $quickActive = function ($s, $e) use ($startDate, $endDate) {
         <!-- Payments Table -->
         <?php /* Server-paged (?page= + ?size=), so the shared client pager stays off this table. */ ?>
         <div class="table-container" data-disable-auto-pagination>
-            <table class="table fit-or-card rh-phone-actions rh-fold-actions" data-server-sort="1">
+            <table class="table fit-or-card rh-phone-actions rh-fold-actions pay-ledger" data-server-sort="1">
                 <thead>
                     <tr>
-                        <?php rh_server_sort_th('<span title="The payment or refund record&#39;s own reference. Click the row to open it.">Reference</span>', 'reference', $paySortKey, $paySortDir); ?>
-                        <?php rh_server_sort_th('<span title="The booking, account or order this money belongs to, with its booked rate x nights.">Booking</span>', 'booking', $paySortKey, $paySortDir, 'col-optional'); ?>
-                        <?php rh_server_sort_th('<span title="Where the money came from: room, conference, restaurant, gym or event.">Type</span>', 'type', $paySortKey, $paySortDir, 'col-optional-lg'); ?>
-                        <?php rh_server_sort_th('<span title="The day the money was received; for a refund, the day it was paid out (as End of Day). Date filters, sorting and the cards use this same day; a refund still pending shows the day it was raised and counts in no period. The time under it is when the record was saved.">Payment Date</span>', 'date', $paySortKey, $paySortDir, 'col-optional-md'); ?>
-                        <?php rh_server_sort_th('<span title="The money this payment record moved, VAT included. Refunds show with a minus: money paid back.">Amount</span>', 'amount', $paySortKey, $paySortDir); ?>
-                        <?php rh_server_sort_th('<span title="What the booking or account behind this payment still has to pay today (its full bill less every payment received). A dash: till orders, settled at the till.">Outstanding</span>', 'outstanding', $paySortKey, $paySortDir, 'col-optional'); ?>
-                        <?php rh_server_sort_th('<span title="How the money moved: cash, card, bank transfer, mobile money, credit note ...">Method</span>', 'method', $paySortKey, $paySortDir, 'col-optional-lg'); ?>
-                        <?php rh_server_sort_th('<span title="Whether this payment&#39;s money came in (Received) or a refund&#39;s step. The line under it says whether the booking&#39;s bill is settled or still owes.">Status</span>', 'status', $paySortKey, $paySortDir); ?>
-                        <?php rh_server_sort_th('<span title="When the record was saved in the system.">Created</span>', 'created', $paySortKey, $paySortDir, 'col-optional-lg'); ?>
-                        <th class="col-optional-lg"><span title="The receipt number issued for this payment, and the bank or provider transaction reference if one was entered.">Receipt / Txn</span></th>
+                        <?php rh_server_sort_th('Reference' . $payHelp('Reference', 'The payment or refund record\'s own reference. Click the row to open it. Under it: the receipt number issued for the payment (Receipt missing, in red, when a received payment has none) and the bank or provider transaction reference if one was entered.'), 'reference', $paySortKey, $paySortDir); ?>
+                        <?php rh_server_sort_th('Booking' . $payHelp('Booking', 'Where the money came from (room, conference, restaurant, gym or event) and the booking, account or order it belongs to, with its booked rate x nights.'), 'booking', $paySortKey, $paySortDir, 'col-optional'); ?>
+                        <?php rh_server_sort_th('Payment Date' . $payHelp('Payment Date', 'The day the money was received; for a refund, the day it was paid out (as End of Day). Date filters, sorting and the cards use this same day; a refund still pending shows the day it was raised and counts in no period. The time under it is when the record was saved; a pencil line, when it was last changed.'), 'date', $paySortKey, $paySortDir, 'col-optional-md'); ?>
+                        <?php rh_server_sort_th('Amount' . $payHelp('Amount', 'The money this payment record moved, VAT included. Refunds show with a minus: money paid back. Under it: how the money moved (cash, card, bank transfer, mobile money, credit note ...) and the VAT in the amount.'), 'amount', $paySortKey, $paySortDir); ?>
+                        <?php rh_server_sort_th('Outstanding' . $payHelp('Outstanding', 'What the booking or account behind this payment still has to pay today (its full bill less every payment received). A dash: till orders, settled at the till.'), 'outstanding', $paySortKey, $paySortDir, 'col-optional'); ?>
+                        <?php rh_server_sort_th('Status' . $payHelp('Status', 'Whether this payment\'s money came in (Received) or a refund\'s step. The line under it says whether the booking\'s bill is settled or still owes.'), 'status', $paySortKey, $paySortDir); ?>
                         <th>Actions</th>
                     </tr>
                 </thead>
@@ -1150,37 +1149,47 @@ $quickActive = function ($s, $e) use ($startDate, $endDate) {
                             $payState = rh_pay_row_state($payment, (float)BALANCE_TOLERANCE, (string)$currency_symbol);
                             $payNoteColor = ['owe' => '#c0392b', 'ok' => '#1f7a45', 'warn' => '#8a5a00', 'muted' => '#666'][$payState['tone']] ?? '#666'; ?>
                             <tr id="payment-<?php echo (int)$payment['id']; ?>" data-focus="payment-<?php echo (int)$payment['id']; ?>" data-row-open>
-                                <td><strong><?php echo htmlspecialchars($payment['payment_reference']); ?></strong>
+                                <td><strong class="pay-ref"><?php echo htmlspecialchars($payment['payment_reference']); ?></strong>
+                                    <?php /* Receipt / Txn sit under the reference (owner 2026-12-04: the ledger fits beside the sidebar). */ ?>
+                                    <?php if (!empty($payment['receipt_number'])): ?>
+                                        <br><small class="pay-nowrap" style="color: #1f7a45;" title="Receipt number"><i class="fas fa-receipt"></i> <?php echo htmlspecialchars($payment['receipt_number']); ?></small>
+                                    <?php elseif (in_array($payment['payment_status'], ['completed', 'paid'], true) && $payment['payment_type'] !== 'refund'): ?>
+                                        <br><small style="color: #dc3545;"><i class="fas fa-triangle-exclamation"></i> Receipt missing</small>
+                                    <?php endif; ?>
+                                    <?php if (!empty($payment[$paymentTransactionColumn])): ?>
+                                        <br><small class="pay-cell-note">Txn: <?php echo htmlspecialchars($payment[$paymentTransactionColumn]); ?></small>
+                                    <?php endif; ?>
                                     <span class="rh-phone-sub rh-phone-sub--dark"><?php echo htmlspecialchars($payment['booking_description'] . ($payment['booked_rate_compact'] !== '' ? ' · booked at ' . $payment['booked_rate_compact'] : '')); ?></span>
                                     <span class="rh-phone-sub rh-phone-sub--md"><?php echo date('M j, Y', strtotime((string)($payment['pay_day'] ?? $payment['payment_date']))); ?></span></td>
                                 <td class="col-optional">
+                                    <span class="badge badge-<?php echo htmlspecialchars((string)$payment['booking_type']); ?>"><?php echo htmlspecialchars(ucfirst((string)$payment['booking_type'])); ?></span>
                                     <div><?php echo htmlspecialchars($payment['booking_description']); ?></div>
                                     <?php if ($payment['booked_rate_compact'] !== ''): ?>
                                         <small style="color: #666;" title="Booked at: the nightly price this booking was made at (VAT and levy included) × nights">Booked at <?php echo htmlspecialchars($payment['booked_rate_compact']); ?></small><br>
                                     <?php endif; ?>
                                     <?php if ($payment['contact_email']): ?>
-                                        <small style="color: #666;"><?php echo htmlspecialchars($payment['contact_email']); ?></small>
+                                        <small class="pay-cell-note pay-email"><?php echo htmlspecialchars($payment['contact_email']); ?></small>
                                     <?php endif; ?>
                                     <?php if (!empty($payment['contact_phone'])): ?>
                                         <br><small style="color: #666;"><?php echo htmlspecialchars($payment['contact_phone']); ?></small>
                                     <?php endif; ?>
                                 </td>
-                                <td class="col-optional-lg">
-                                    <span class="badge badge-<?php echo htmlspecialchars((string)$payment['booking_type']); ?>">
-                                        <?php echo htmlspecialchars(ucfirst((string)$payment['booking_type'])); ?>
-                                    </span>
-                                </td>
                                 <td class="col-optional-md">
-                                    <?php echo date('M j, Y', strtotime((string)($payment['pay_day'] ?? $payment['payment_date']))); ?>
-                                    <br><small style="color: #666; font-size: 11px;">
+                                    <span class="pay-nowrap"><?php echo date('M j, Y', strtotime((string)($payment['pay_day'] ?? $payment['payment_date']))); ?></span>
+                                    <br><small class="pay-cell-note" title="Saved in the system <?php echo htmlspecialchars(date('M j, Y H:i', strtotime($payment['created_at']))); ?>">
                                         <i class="fas fa-clock"></i> <?php echo date('H:i', strtotime($payment['created_at'])); ?>
                                     </small>
+                                    <?php /* The old Created column's "edited" time (owner 2026-12-04: one date column). */ ?>
+                                    <?php if ($payment['updated_at'] && date('M j, H:i', strtotime($payment['updated_at'])) !== date('M j, H:i', strtotime($payment['created_at']))): ?>
+                                        <br><small class="pay-cell-note pay-nowrap" title="Last changed <?php echo htmlspecialchars(date('M j, Y H:i', strtotime($payment['updated_at']))); ?>">
+                                            <i class="fas fa-edit"></i> <?php echo date('M j, H:i', strtotime($payment['updated_at'])); ?>
+                                        </small>
+                                    <?php endif; ?>
                                 </td>
                                 <td>
-                                    <strong><?php echo $payState['amount_sign'] === '-' ? '&minus;' : ''; ?><?php echo $currency_symbol; ?><?php echo number_format($payment['total_amount'], 0); ?></strong>
-                                    <?php if ($payment['vat_amount'] > 0): ?>
-                                        <span class="rh-hide-md"><br><small style="color: #666;">(incl. <?php echo $currency_symbol; ?><?php echo number_format($payment['vat_amount'], 0); ?> VAT)</small></span>
-                                    <?php endif; ?>
+                                    <strong class="pay-nowrap"><?php echo $payState['amount_sign'] === '-' ? '&minus;' : ''; ?><?php echo $currency_symbol; ?><?php echo number_format($payment['total_amount'], 0); ?></strong>
+                                    <?php /* Method sits under the amount (owner 2026-12-04: the ledger fits beside the sidebar). */ ?>
+                                    <br><small class="pay-cell-note"><?php echo htmlspecialchars(ucfirst(str_replace('_', ' ', (string)$payment['payment_method']))); ?><?php if ($payment['vat_amount'] > 0): ?><span class="rh-hide-md pay-vat"><span class="pay-vat__sep"> · </span><span class="pay-nowrap">VAT <?php echo $currency_symbol; ?><?php echo number_format($payment['vat_amount'], 0); ?></span></span><?php endif; ?></small>
                                 </td>
                                 <td class="col-optional">
                                     <?php
@@ -1196,7 +1205,6 @@ $quickActive = function ($s, $e) use ($startDate, $endDate) {
                                     }
                                     ?>
                                 </td>
-                                <td class="col-optional-lg"><?php echo ucfirst(str_replace('_', ' ', $payment['payment_method'])); ?></td>
                                 <td>
                                     <?php /* "Received" = this payment's money came in; the bill's own position is the note under it. */ ?>
                                     <span class="badge badge-<?php echo htmlspecialchars($payState['badge']); ?>">
@@ -1204,28 +1212,6 @@ $quickActive = function ($s, $e) use ($startDate, $endDate) {
                                     </span>
                                     <?php if ($payState['note'] !== ''): ?>
                                         <br><small style="color: <?php echo $payNoteColor; ?>; font-size: 11px;"><?php echo htmlspecialchars($payState['note']); ?></small>
-                                    <?php endif; ?>
-                                </td>
-                                <td class="col-optional-lg">
-                                    <small style="color: #666; font-size: 11px;">
-                                        <i class="fas fa-clock"></i> <?php echo date('M j, H:i', strtotime($payment['created_at'])); ?>
-                                    </small>
-                                    <?php if ($payment['updated_at'] && $payment['updated_at'] != $payment['created_at']): ?>
-                                        <br><small style="color: #999; font-size: 10px;">
-                                            <i class="fas fa-edit"></i> <?php echo date('M j, H:i', strtotime($payment['updated_at'])); ?>
-                                        </small>
-                                    <?php endif; ?>
-                                </td>
-                                <td class="col-optional-lg">
-                                    <?php if (!empty($payment['receipt_number'])): ?>
-                                        <span style="color: #28a745;"><i class="fas fa-receipt"></i> <?php echo htmlspecialchars($payment['receipt_number']); ?></span>
-                                    <?php elseif (in_array($payment['payment_status'], ['completed', 'paid'], true) && $payment['payment_type'] !== 'refund'): ?>
-                                        <span style="color: #dc3545;"><i class="fas fa-triangle-exclamation"></i> Missing</span>
-                                    <?php else: ?>
-                                        <span style="color: #999;">N/A</span>
-                                    <?php endif; ?>
-                                    <?php if (!empty($payment[$paymentTransactionColumn])): ?>
-                                        <br><small style="color: #666;">Txn: <?php echo htmlspecialchars($payment[$paymentTransactionColumn]); ?></small>
                                     <?php endif; ?>
                                 </td>
                                 <td>
@@ -1285,7 +1271,7 @@ $quickActive = function ($s, $e) use ($startDate, $endDate) {
                         <?php endforeach; ?>
                     <?php else: ?>
                         <tr>
-                            <td colspan="11" class="empty-state">
+                            <td colspan="7" class="empty-state">
                                 <i class="fas fa-inbox"></i>
                                 <p><?php echo $has_active_payment_filters ? 'No payments match your current search filters.' : 'No payments found'; ?></p>
                                 <?php if ($has_active_payment_filters): ?>
@@ -1406,6 +1392,32 @@ $quickActive = function ($s, $e) use ($startDate, $endDate) {
         .pay-more { grid-column: 1 / -1; min-width: 0; }
         .pay-more__toggle { display: none; }
         .pay-more__body { align-items: start; }
+        /* Payments cards + ledger (owner 2026-12-04): short lines stacked under the figure, no stretched gaps; cells that
+           must not break mid-word (references, amounts, dates) stay on one line. */
+        .pay-kpis .ck-kpi__sub { margin-top: 0; font-size: 12.5px; line-height: 1.4; }
+        .pay-kpis .ck-kpi__value + .ck-kpi__sub { margin-top: 2px; }
+        .pay-nowrap, .pay-ref { white-space: nowrap; }
+        .pay-cell-note { color: #666; font-size: 11px; }
+        .pay-email { overflow-wrap: anywhere; }
+        /* Still owed list: View and Collect side by side, so rows stay one line high. */
+        #rh-admin-page .finance-page .pay-owed:not(.mobile-enhanced) td .quick-actions { flex-wrap: nowrap; margin-bottom: 0; }
+        /* Desktop table: VAT on its own line under the method; phone cards keep one line (Cash · VAT ...). */
+        @media (min-width: 901px) {
+            .pay-ledger:not(.mobile-enhanced) .pay-vat { display: block; }
+            .pay-ledger:not(.mobile-enhanced) .pay-vat__sep { display: none; }
+        }
+        .pay-kpis .ck-kpi__label { padding-right: 0; }
+        .pay-ledger td .badge { white-space: normal; }
+        .pay-ledger td.col-optional .badge { margin-bottom: 4px; }
+        @media (min-width: 1025px) {
+            /* Desktop ledger: headers may wrap ("Payment / Date") so long titles do not widen their columns;
+               the row buttons stay on one line (finance rule), a little narrower. */
+            #rh-admin-page .finance-page .pay-ledger:not(.mobile-enhanced) thead th { white-space: normal; letter-spacing: .03em; }
+            #rh-admin-page .finance-page .pay-ledger:not(.mobile-enhanced) td,
+            #rh-admin-page .finance-page .pay-ledger:not(.mobile-enhanced) th { padding-left: 10px; padding-right: 10px; }
+            #rh-admin-page .finance-page .pay-ledger td .quick-actions.actions-row { gap: 4px; }
+            #rh-admin-page .finance-page .pay-ledger td .quick-actions.actions-row .btn { padding: 0 9px; }
+        }
         .pay-filter-help { display: block; margin-top: 4px; font-size: 11.5px; line-height: 1.35; color: #6b7280; }
         .pay-active-filters { background: #eef3ff; border: 1px solid #cfd8ff; border-radius: 10px; padding: 12px 14px; margin: 0 0 14px; color: #2f3a63; font-size: 13px; }
         .pay-active-filters__head { display: flex; align-items: center; justify-content: space-between; gap: 8px 12px; flex-wrap: wrap; }
