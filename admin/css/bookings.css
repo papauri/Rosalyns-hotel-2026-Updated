@@ -344,23 +344,7 @@
     flex: 1 1 clamp(7.6rem, 16vw, 9.4rem);
 }
 
-.bookings-toolbar__action--export {
-    background: color-mix(in srgb, var(--color-primary) 76%, var(--color-lux-ink));
-    border-color: color-mix(in srgb, var(--color-primary) 82%, var(--color-lux-ink));
-    color: var(--color-white, var(--color-background));
-}
-
-.bookings-toolbar__action--tentative {
-    background: color-mix(in srgb, var(--color-lux-gold) 88%, var(--color-white, var(--color-background)));
-    border-color: color-mix(in srgb, var(--color-lux-gold) 80%, var(--color-lux-ink));
-    color: var(--color-lux-ink);
-}
-
-.bookings-toolbar__action--new {
-    background: var(--gold, var(--color-lux-gold));
-    border-color: color-mix(in srgb, var(--gold, var(--color-lux-gold)) 82%, var(--color-lux-ink));
-    color: #fff;
-}
+/* Export CSV and New booking now sit in the page head (.bk-page-head, end of file); Tentative is a Status option. */
 
 .bookings-toolbar__badge {
     display: inline-flex;
@@ -3842,4 +3826,273 @@ table.bookings-table th[data-sort-key] .help {
    (Open booking, More), as on the Calendar page itself. They come back when the panel closes. */
 html.rh-bk-cal-panel :is(.rh-ai-launch, .rh-ai-notice-card, .rh-ai-notice-pill, .rh-help-toggle:not([data-inline="1"])) {
     display: none !important;
+}
+
+/* ==========================================================================
+   Bookings page tidy (owner 2026-12-04, UI lead): a page head like the Calendar's (title left, Export CSV and
+   New booking right), and the filter bar as one aligned block. Row 1: search, date type, From / To, quick dates.
+   Row 2: the drop-downs in an even grid, then More filters, Saved filters, Filter and Clear all at the end.
+   Solid surfaces, existing tokens, no hover lift or shadow. Phones: drop-downs and the extras stay behind Filters.
+   ========================================================================== */
+.bk-page-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 16px;
+    margin-bottom: 12px;
+}
+
+.bk-page-head .section-title {
+    margin: 0;
+}
+
+.bk-page-head__actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex: 0 0 auto;
+}
+
+.bk-page-head__actions .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-height: var(--rh-ctl-h, 40px);
+    white-space: nowrap;
+}
+
+@media (max-width: 1024px), (pointer: coarse) {
+    .bk-page-head__actions .btn {
+        min-height: 44px;
+    }
+}
+
+/* Phones: Export CSV shrinks to its icon (44px square); the title and New booking stay on one line. */
+@media (max-width: 480px) {
+    .bk-page-head__label {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip: rect(0 0 0 0);
+        white-space: nowrap;
+    }
+
+    .bk-page-head__actions a.bookings-toolbar__action--export {
+        width: 44px;
+        padding: 0;
+    }
+}
+
+/* No lift or shadow on the filter bar's buttons. */
+.bookings-toolbar__button:hover,
+.bookings-toolbar__action:hover {
+    transform: none;
+    box-shadow: none;
+}
+
+.bookings-toolbar__button,
+.bookings-toolbar__action {
+    transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+/* Row 1 (tablet and wider): the search takes what the date controls leave. */
+@media (min-width: 641px) {
+    .bookings-toolbar__form {
+        align-items: center;
+        gap: 0.5rem 0.6rem;
+    }
+
+    .bookings-toolbar__search {
+        flex: 1 1 16rem;
+        min-width: 9rem;
+    }
+
+    .bookings-toolbar__form > select[name="date_type"] {
+        flex: 0 0 10.5rem;
+        min-width: 10.5rem;
+    }
+
+    /* The quick dates close row 1, so the drop-downs always start a line of their own. */
+    .bookings-toolbar__form > .bk-presets {
+        flex: 1 1 100%;
+    }
+
+    /* Row 2: even grid of drop-downs (each cell a select plus its "?"); on wide screens the end group sits beside it
+       on the same line, so no drop-down is left alone on a line of its own. */
+    .bk-filter-drops {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr));
+        align-items: center;
+        gap: 0.5rem 0.6rem;
+        flex: 1 1 30rem;
+    }
+
+    .bk-drop {
+        display: flex;
+        min-width: 0;
+    }
+
+    .bk-drop > .bookings-toolbar__input--status {
+        flex: 1 1 auto;
+        width: auto;
+        min-width: 0;
+        max-width: none;
+        text-overflow: ellipsis;
+    }
+
+    /* The end group: More filters, Saved filters, Filter, Clear all. */
+    .bk-form-tail {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: flex-end;
+        gap: 0.5rem 0.6rem;
+        flex: 0 0 auto;
+        margin-inline-start: auto;
+    }
+
+    .bk-form-tail > .bookings-more-filters {
+        position: relative;
+        flex: 0 0 auto;
+    }
+
+    /* Open: the kind select drops under its button instead of pushing the bar around; it opens leftwards so it stays
+       inside the filter bar (the end group sits at the right). */
+    .bk-form-tail .bookings-more-filters__row {
+        position: absolute;
+        top: calc(100% + 4px);
+        left: auto;
+        right: 0;
+        z-index: 60;
+        width: min(24rem, calc(100vw - 2rem));
+        padding: 10px;
+        border: 1px solid var(--admin-surface-border, var(--color-lux-clay-50));
+        border-radius: 10px;
+        background: var(--color-white, #fff);
+    }
+
+    .bk-form-tail .bookings-more-filters__row > .bookings-toolbar__input--status {
+        flex: 1 1 100%;
+    }
+
+    .bk-form-tail .bk-saved__menu {
+        left: auto;
+        right: 0;
+    }
+
+    .bk-form-tail .bookings-toolbar__action {
+        flex: 0 0 auto;
+    }
+}
+
+/* Phones and small tablets: drop-downs, More filters and Saved filters fold under the Filters button; Filter stays visible. */
+@media (max-width: 640px) {
+    .bookings-toolbar__form {
+        gap: 0.5rem;
+    }
+
+    .bk-presets {
+        display: flex;
+        flex-wrap: nowrap;
+        overflow-x: auto;
+        gap: 0.4rem;
+        padding-bottom: 2px;
+    }
+
+    .bk-presets .bk-preset {
+        flex: 0 0 auto;
+    }
+
+    .bk-presets > .help {
+        flex: 0 0 auto;
+    }
+
+    .bk-form-tail {
+        display: flex;
+        flex-direction: column;
+        align-items: stretch;
+        gap: 0.5rem;
+        flex: 1 1 100%;
+    }
+
+    .bookings-toolbar:not(.bk-filters-open) .bk-form-tail > .bookings-more-filters,
+    .bookings-toolbar:not(.bk-filters-open) .bk-form-tail > .bk-saved {
+        display: none;
+    }
+
+    .bk-form-tail > .bk-saved {
+        display: flex;
+    }
+
+    .bk-form-tail .bk-saved__toggle {
+        width: 100%;
+        flex: 1 1 auto;
+    }
+
+    .bk-form-tail .bk-saved__menu {
+        left: 0;
+        right: 0;
+        width: auto;
+    }
+
+    .bk-form-tail > .bookings-more-filters > summary.bookings-more-filters__toggle {
+        display: flex;
+        width: 100%;
+    }
+
+    .bk-form-tail .bookings-toolbar__btns {
+        display: flex;
+        width: 100%;
+    }
+
+    .bk-form-tail .bookings-toolbar__btns > .bookings-toolbar__button {
+        flex: 1 1 0;
+    }
+}
+
+@media (max-width: 480px) {
+    .bookings-toolbar__form > .bk-form-tail {
+        grid-column: 1 / -1;
+    }
+}
+
+/* Wide: the quick dates stay on one line beside From / To. */
+@media (min-width: 1025px) {
+    .bk-presets {
+        flex-wrap: nowrap;
+        gap: 0.3rem;
+    }
+
+    .bk-presets .bk-preset {
+        padding: 0 0.55rem;
+    }
+}
+
+/* Tablets: the search has its own line, then date type, From, To and the quick dates. */
+@media (min-width: 641px) and (max-width: 1100px) {
+    .bookings-toolbar__search {
+        flex-basis: 100%;
+    }
+}
+
+/* Phone: the page head keeps the title and its buttons on one line (the shared header stacks them). */
+@media (max-width: 640px) {
+    #rh-admin-page .rh-admin-page-header:has(.bk-page-head__actions) {
+        flex-direction: row;
+        flex-wrap: nowrap;
+        align-items: center;
+    }
+
+    #rh-admin-page .rh-admin-page-header:has(.bk-page-head__actions) > .rh-admin-page-intro {
+        flex: 1 1 auto;
+        min-width: 0;
+    }
+
+    #rh-admin-page .rh-admin-page-header:has(.bk-page-head__actions) > div:not(.rh-admin-page-intro) {
+        flex: 0 0 auto;
+        flex-wrap: nowrap;
+        justify-content: flex-end;
+    }
 }

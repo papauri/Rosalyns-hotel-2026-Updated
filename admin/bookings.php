@@ -4008,6 +4008,21 @@ require_once __DIR__ . '/../includes/booking-group-ops.php'; // G4: rh_group_can
         $bk_can_calendar = rhCanLinkTo((int)($user['id'] ?? 0), 'calendar.php');
         $bk_view = ($bk_can_calendar && is_scalar($_GET['view'] ?? null) && (string)$_GET['view'] === 'calendar') ? 'calendar' : 'list';
         ?>
+        <?php $bk_can_create = rhCanLinkTo((int)($user['id'] ?? 0), 'create-booking.php'); ?>
+        <?php /* Page head, same pattern as the Calendar (tl-page-head): title left, the page actions right. Export CSV is re-pointed by the page script (.bookings-toolbar__action--export). */ ?>
+        <div class="bk-page-head">
+            <h2 class="section-title bk-page-head__title"><i class="fas fa-calendar-check" aria-hidden="true"></i> Bookings</h2>
+            <div class="bk-page-head__actions">
+                <a href="<?php echo htmlspecialchars('bookings.php?' . http_build_query(array_merge($_GET, ['export' => 'csv']))); ?>" class="btn btn-secondary bookings-toolbar__action--export" title="Download the bookings now listed as a CSV file" aria-label="Export CSV">
+                    <i class="fas fa-file-csv" aria-hidden="true"></i> <span class="bk-page-head__label">Export CSV</span>
+                </a>
+                <?php if ($bk_can_create): ?>
+                    <a href="create-booking.php" class="btn btn-primary bk-page-head__new" data-help="New Booking|Open the full reservation form to create a new room booking for a guest.">
+                        <i class="fas fa-plus" aria-hidden="true"></i> New booking
+                    </a>
+                <?php endif; ?>
+            </div>
+        </div>
         <?php if ($bk_can_calendar): $bk_view_q = $_GET; unset($bk_view_q['view'], $bk_view_q['action'], $bk_view_q['booking_id'], $bk_view_q['export']); ?>
             <div class="bk-view-switch" role="group" aria-label="Show bookings as" data-bk-view-switch>
                 <?php foreach (['list' => ['List', 'fa-list'], 'calendar' => ['Calendar', 'fa-calendar-days']] as $bk_vk => [$bk_vl, $bk_vi]):
@@ -4128,6 +4143,8 @@ require_once __DIR__ . '/../includes/booking-group-ops.php'; // G4: rh_group_can
                         </select>
                         <i class="help" data-tip="Made by: the staff member who made the booking, read from the booking's history.">?</i>
                     </span>
+                </div>
+                <div class="bk-form-tail">
                     <?php /* More filters: Booking kind only (plan T4). Closed until it is in use. */ ?>
                     <details class="bookings-more-filters"<?php echo $filter_kind !== '' ? ' open' : ''; ?>>
                         <summary class="bookings-toolbar__button bookings-toolbar__button--clear bookings-more-filters__toggle" data-vo-allow
@@ -4145,17 +4162,6 @@ require_once __DIR__ . '/../includes/booking-group-ops.php'; // G4: rh_group_can
                             <p class="bookings-more-filters__help">Group = rooms booked together under one lead booking. Joined room = two rooms sold as one.</p>
                         </div>
                     </details>
-                </div>
-                <span class="bookings-toolbar__btns"><?php /* Filter + Clear all stay together on one line */ ?>
-                <button type="submit" class="bookings-toolbar__button bookings-toolbar__button--filter btn btn-primary">
-                    <i class="fas fa-filter"></i> Filter
-                </button>
-                <a href="bookings.php" class="bookings-toolbar__button bookings-toolbar__button--clear btn btn-secondary" data-bk-clear data-bk-nav data-no-spa="1" data-vo-allow<?php echo $has_active_room_filters ? '' : ' hidden'; ?>>
-                    <i class="fas fa-times"></i> Clear all
-                </a>
-                </span>
-            </form>
-            <div class="bookings-toolbar__actions">
                 <?php /* Saved filter sets (plan T10, Decision 3): the person's own list, read here; save / delete go to
                          api/bookings-saved-filters.php (hidden for view-only people, refused there too). */ ?>
                 <div class="bk-saved" data-bk-saved>
@@ -4180,6 +4186,17 @@ require_once __DIR__ . '/../includes/booking-group-ops.php'; // G4: rh_group_can
                             <button type="button" class="btn btn-secondary btn-sm bk-saved__save" data-bk-saved-open>Save current filters</button>
                         <?php endif; ?>
                     </div>
+                </div>
+                <span class="bookings-toolbar__btns"><?php /* Filter + Clear all stay together on one line */ ?>
+                <button type="submit" class="bookings-toolbar__button bookings-toolbar__button--filter btn btn-primary">
+                    <i class="fas fa-filter"></i> Filter
+                </button>
+                <a href="bookings.php" class="bookings-toolbar__button bookings-toolbar__button--clear btn btn-secondary" data-bk-clear data-bk-nav data-no-spa="1" data-vo-allow<?php echo $has_active_room_filters ? '' : ' hidden'; ?>>
+                    <i class="fas fa-times"></i> Clear all
+                </a>
+                </span>
+                </div>
+            </form>
                     <?php if (!$bk_view_only): ?>
                     <dialog class="bk-saved-dialog" id="bkSavedDialog" aria-labelledby="bkSavedDialogTitle">
                         <form method="dialog" class="bk-saved-dialog__form" data-bk-saved-form data-no-autofilter>
@@ -4196,17 +4213,6 @@ require_once __DIR__ . '/../includes/booking-group-ops.php'; // G4: rh_group_can
                         </form>
                     </dialog>
                     <?php endif; ?>
-                </div>
-                <a href="<?php echo htmlspecialchars('bookings.php?' . http_build_query(array_merge($_GET, ['export' => 'csv']))); ?>" class="bookings-toolbar__action bookings-toolbar__action--export">
-                    <i class="fas fa-file-csv"></i> Export CSV
-                </a>
-                <a href="tentative-bookings.php" class="bookings-toolbar__action bookings-toolbar__action--tentative">
-                    <i class="fas fa-hourglass-half"></i> Tentative<?php if ($tentative > 0): ?> <span class="bookings-toolbar__badge"><?php echo $tentative; ?></span><?php endif; ?>
-                </a>
-                <a href="create-booking.php" class="bookings-toolbar__action bookings-toolbar__action--new" data-help="New Booking|Open the full reservation form to create a new room booking for a guest.">
-                    <i class="fas fa-plus"></i> New Booking
-                </a>
-            </div>
         </div>
 
         <?php
@@ -6050,7 +6056,7 @@ require_once __DIR__ . '/../includes/booking-group-ops.php'; // G4: rh_group_can
             });
 
             // Update count in section title
-            const countSpan = document.querySelector('.section-title span');
+            const countSpan = document.querySelector('.bookings-section .section-title span');
             if (countSpan) {
                 const totalRows = rows.length;
                 if (visibleCount === totalRows) {
@@ -6062,7 +6068,7 @@ require_once __DIR__ . '/../includes/booking-group-ops.php'; // G4: rh_group_can
         }
 
         function updateSectionTitle(tabName) {
-            const titleElement = document.querySelector('.section-title');
+            const titleElement = document.querySelector('.bookings-section .section-title');
             if (!titleElement) return;
 
             const tabTitles = {
