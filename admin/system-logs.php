@@ -551,6 +551,16 @@ $saCounters = rh_sa_counters();
 $saSummary = rh_sa_summary($pdo, $saF);
 // Day cards page in memory (key 'sad'); the timeline pages on a capped count (key 'sa', newest 1000 lines reachable).
 [$sadP, $sadRows] = rh_lp_slice($_GET, 'sad', $saSummary['rows']);
+// For the cards on this page only: each one's newest screen save (one query) and, on today's cards, Who's online (admin + manager).
+$saLastSaves = rh_sa_last_saves($pdo, $sadRows);
+$saToday = rh_sa_today();
+$saTodayUids = [];
+foreach ($sadRows as $saRowT) {
+    if ($saRowT['day'] === $saToday) {
+        $saTodayUids[] = (int)$saRowT['uid'];
+    }
+}
+$saPresence = rh_sa_presence_status($pdo, $saTodayUids, (string)($user['role'] ?? ''));
 $saTotal = rh_sa_count($pdo, $saF);
 $saP = rh_sa_pager($_GET, $saTotal);
 $saTimeline = rh_sa_timeline($pdo, $saF, $saP['offset'], $saP['size']);
@@ -675,24 +685,58 @@ $saLines = $saP['unknown'] ? 'count unavailable'
                     <p class="log-empty">No recorded activity for that person and those days.</p>
                 <?php else: ?>
                     <div class="sa__cards" data-disable-auto-pagination>
-                        <?php foreach ($sadRows as $saRow): ?>
+                        <?php foreach ($sadRows as $saRow):
+                            $saKey = $saRow['day'] . '|' . (int)$saRow['uid'];
+                            $saSpan = rh_sa_duration_text((string)$saRow['first_seen'], (string)$saRow['last_seen']);
+                            $saBusy = rh_sa_busiest_hour($saRow['hours']);
+                            $saMax = max(1, max($saRow['hours']));
+                            $saPres = $saRow['day'] === $saToday ? ($saPresence[(int)$saRow['uid']] ?? null) : null; // today's cards only ?>
                             <article class="sa-card">
                                 <header>
                                     <strong><?php echo htmlspecialchars($saRow['who']); ?></strong>
                                     <span><?php echo htmlspecialchars($saDayLabel($saRow['day'])); ?></span>
                                 </header>
+                                <?php if ($saPres): ?>
+                                    <p class="sa-card__presence sa-card__presence--<?php echo $saPres['status'] === 'active' ? 'on' : 'idle'; ?>">
+                                        <?php echo htmlspecialchars($saPres['text']); ?>
+                                        <i class="help" data-tip="From Who's online: online now means this person used the system in the last <?php echo (int)ceil(RH_PRESENCE_ACTIVE_SECONDS / 60); ?> minutes, on the screen named; idle means nothing for that many minutes (up to <?php echo (int)ceil(RH_PRESENCE_IDLE_SECONDS / 60); ?>). Shown on today's cards only; nothing shows once they sign out.">?</i>
+                                    </p>
+                                <?php endif; ?>
                                 <dl class="sa-card__times">
-                                    <div title="The first time this person signed in that day."><dt>First sign-in</dt><dd><?php echo $saRow['first_in'] ? htmlspecialchars(substr($saRow['first_in'], 11, 5)) : '&mdash;'; ?></dd></div>
-                                    <div title="From this person's first to their last recorded action that day, in any record (sign-ins, bookings, payments, orders, screen saves)."><dt>Active</dt><dd><?php echo htmlspecialchars(substr($saRow['first_seen'], 11, 5)); ?>&ndash;<?php echo htmlspecialchars(substr($saRow['last_seen'], 11, 5)); ?></dd></div>
-                                    <div title="The last time this person pressed Sign out that day. Blank when they never did (the session timed out or the browser was closed)."><dt>Signed out</dt><dd><?php echo $saRow['last_out'] ? htmlspecialchars(substr($saRow['last_out'], 11, 5)) : '&mdash;'; ?></dd></div>
+                                    <div class="sa-card__active">
+                                        <dt>Active <i class="help" data-tip="From this person's first to their last recorded action that day, in any record (sign-ins, bookings, payments, orders, screen saves). One time means everything happened in the same minute. The length under it is the time between those two actions, not hours worked.">?</i></dt>
+                                        <dd><?php echo htmlspecialchars(rh_sa_active_text((string)$saRow['first_seen'], (string)$saRow['last_seen'])); ?></dd>
+                                        <?php if ($saSpan !== ''): ?><dd class="sa-card__span"><?php echo htmlspecialchars($saSpan); ?> between first and last action</dd><?php endif; ?>
+                                    </div>
+                                    <div>
+                                        <dt>First sign-in <i class="help" data-tip="The first time this person signed in that day. A dash when they did not sign in that day (for example still signed in from the day before).">?</i></dt>
+                                        <dd><?php echo $saRow['first_in'] ? htmlspecialchars(substr($saRow['first_in'], 11, 5)) : '&mdash;'; ?></dd>
+                                    </div>
+                                    <div>
+                                        <dt>Signed out <i class="help" data-tip="The last time this person pressed Sign out that day. A dash when they never did (the session timed out or the browser was closed).">?</i></dt>
+                                        <dd><?php echo $saRow['last_out'] ? htmlspecialchars(substr($saRow['last_out'], 11, 5)) : '&mdash;'; ?></dd>
+                                    </div>
                                 </dl>
+                                <?php if ($saBusy): ?>
+                                    <div class="sa-hours">
+                                        <p class="sa-hours__title">By hour <i class="help" data-tip="One bar per hour of the day, 00:00 to 23:59. A taller bar means more of the actions counted in the figures below happened in that hour (a save that also wrote a booking record counts in both figures). Sign-outs are not counted.">?</i></p>
+                                        <ol class="sa-hours__bars">
+                                            <?php for ($saH = 0; $saH < 24; $saH++): $saN = (int)$saRow['hours'][$saH];
+                                                $saHl = sprintf('%02d:00-%02d:59: %d action%s', $saH, $saH, $saN, $saN === 1 ? '' : 's'); ?>
+                                                <li title="<?php echo htmlspecialchars($saHl); ?>"><span class="sa-hours__bar<?php echo $saN > 0 ? '' : ' sa-hours__bar--none'; ?>" style="height:<?php echo $saN > 0 ? max(8, (int)round($saN / $saMax * 100)) : 0; ?>%"></span><span class="rh-visually-hidden"><?php echo htmlspecialchars($saHl); ?></span></li>
+                                            <?php endfor; ?>
+                                        </ol>
+                                        <div class="sa-hours__ticks" aria-hidden="true"><span>00</span><span>06</span><span>12</span><span>18</span></div>
+                                        <p class="sa-hours__busy">Busiest hour <?php echo sprintf('%02d:00&ndash;%02d:00', $saBusy[0], ($saBusy[0] + 1) % 24); ?> (<?php echo number_format($saBusy[1]); ?>)</p>
+                                    </div>
+                                <?php endif; ?>
                                 <ul class="sa-card__counts">
                                     <?php $saAny = false; foreach ($saCounters as $saCk => [$saCl, $saCh]):
                                         if ((int)$saRow['counts'][$saCk] <= 0) { continue; }
                                         $saAny = true; ?>
                                         <li>
-                                            <a href="<?php echo htmlspecialchars($saDayUrl((int)$saRow['uid'], (string)$saRow['day'], rh_sa_counter_type($saCk))); ?>" title="<?php echo htmlspecialchars($saCh . ' Opens these lines in the list below.'); ?>">
-                                                <span><?php echo htmlspecialchars($saCl); ?></span>
+                                            <a href="<?php echo htmlspecialchars($saDayUrl((int)$saRow['uid'], (string)$saRow['day'], rh_sa_counter_type($saCk))); ?>" title="Opens these lines in the list below.">
+                                                <span><?php echo htmlspecialchars($saCl); ?> <i class="help" data-tip="<?php echo htmlspecialchars($saCh . ' Press the figure to open these lines in the list below.'); ?>">?</i></span>
                                                 <strong><?php echo number_format((int)$saRow['counts'][$saCk]); ?><?php
                                                     if ($saCk === 'payments' && $saRow['payments_total'] > 0) { echo ' &middot; ' . htmlspecialchars(rh_sa_money((float)$saRow['payments_total'])); }
                                                     if ($saCk === 'refunds' && $saRow['refunds_total'] > 0) { echo ' &middot; ' . htmlspecialchars(rh_sa_money((float)$saRow['refunds_total'])); }
@@ -702,6 +746,22 @@ $saLines = $saP['unknown'] ? 'count unavailable'
                                     <?php endforeach; ?>
                                     <?php if (!$saAny): ?><li class="sa-card__none">Nothing recorded besides activity times.</li><?php endif; ?>
                                 </ul>
+                                <?php if ($saRow['top_pages'] || isset($saLastSaves[$saKey])): ?>
+                                    <dl class="sa-card__more">
+                                        <?php if ($saRow['top_pages']): ?>
+                                            <div>
+                                                <dt>Mostly on <i class="help" data-tip="The screens where this person saved most that day (up to three), with the number of saves on each. From Screen saves.">?</i></dt>
+                                                <dd><?php echo implode(' &middot; ', array_map(function ($tp) { return htmlspecialchars($tp[0]) . ' (' . number_format((int)$tp[1]) . ')'; }, $saRow['top_pages'])); ?></dd>
+                                            </div>
+                                        <?php endif; ?>
+                                        <?php if (isset($saLastSaves[$saKey])): ?>
+                                            <div>
+                                                <dt>Last save <i class="help" data-tip="The newest save this person made on any screen that day, with its time. Screen and action name only, never what was typed.">?</i></dt>
+                                                <dd><time><?php echo htmlspecialchars($saLastSaves[$saKey]['time']); ?></time> <?php echo htmlspecialchars($saLastSaves[$saKey]['text']); ?></dd>
+                                            </div>
+                                        <?php endif; ?>
+                                    </dl>
+                                <?php endif; ?>
                                 <a class="sa-card__see" href="<?php echo htmlspecialchars($saDayUrl((int)$saRow['uid'], (string)$saRow['day'])); ?>" title="Shows everything this person did that day in the list below.">See what they did <i class="fas fa-arrow-down" aria-hidden="true"></i></a>
                             </article>
                         <?php endforeach; ?>
@@ -716,6 +776,11 @@ $saLines = $saP['unknown'] ? 'count unavailable'
                         <?php foreach ($saCounters as $saCl): ?>
                             <div><dt><?php echo htmlspecialchars($saCl[0]); ?></dt><dd><?php echo htmlspecialchars($saCl[1]); ?></dd></div>
                         <?php endforeach; ?>
+                        <div><dt>Active</dt><dd>First to last recorded action that day (one time when it was all in the same minute). The length under it is the time between those two actions, not hours worked.</dd></div>
+                        <div><dt>By hour</dt><dd>One bar per hour of the day; its height is how many of the actions counted in the figures happened in that hour. The busiest hour and its count are under the bars.</dd></div>
+                        <div><dt>Mostly on</dt><dd>The up to three screens where this person saved most that day, with the number of saves on each.</dd></div>
+                        <div><dt>Last save</dt><dd>The newest save on any screen that day and its time (screen and action name only).</dd></div>
+                        <div><dt>Online now / Idle</dt><dd>Today's cards only, seen by administrators and managers: from Who's online, whether the person is using the system now and on which screen, or how long they have been idle.</dd></div>
                     </dl>
                     <p>Amounts are the full amount paid or refunded, shown in full; refunds are never netted off payments.</p>
                 </details>

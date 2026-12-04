@@ -963,7 +963,9 @@ if (!function_exists('rh_sa_parse_filters')) {
             if (!isset($people[$k])) {
                 $people[$k] = ['day' => $day, 'uid' => $uid, 'who' => $uid > 0 && isset($staff[$uid]) ? $staff[$uid]['name'] : 'User #' . $uid,
                     'first_in' => null, 'first_seen' => $first, 'last_seen' => $last, 'last_out' => null,
-                    'counts' => array_fill_keys(array_keys(rh_sa_counters()), 0), 'payments_total' => 0.0, 'refunds_total' => 0.0];
+                    'counts' => array_fill_keys(array_keys(rh_sa_counters()), 0), 'payments_total' => 0.0, 'refunds_total' => 0.0,
+                    // 'hours': per hour of the day, the same records the figures count (their sum equals the sum of 'counts').
+                    'hours' => array_fill(0, 24, 0), 'top_pages' => []];
             }
             if ($first < $people[$k]['first_seen']) {
                 $people[$k]['first_seen'] = $first;
@@ -981,7 +983,7 @@ if (!function_exists('rh_sa_parse_filters')) {
                 continue;
             }
             $money = !empty($s['money']) ? $s['money'] : '0';
-            $q = "SELECT '{$key}' AS src, {$s['uid']} AS uid, DATE({$s['ts']}) AS d, COUNT(*) AS n, MIN({$s['ts']}) AS f, MAX({$s['ts']}) AS l, SUM({$money}) AS m"
+            $q = "SELECT '{$key}' AS src, {$s['uid']} AS uid, DATE({$s['ts']}) AS d, HOUR({$s['ts']}) AS h, COUNT(*) AS n, MIN({$s['ts']}) AS f, MAX({$s['ts']}) AS l, SUM({$money}) AS m"
                 . " FROM {$s['table']} WHERE {$s['ts']} >= ? AND {$s['ts']} < ? AND {$s['uid']} > 0";
             $qa = [$a, $b];
             if ($f['user'] > 0) {
@@ -991,7 +993,7 @@ if (!function_exists('rh_sa_parse_filters')) {
             if (!empty($s['where'])) {
                 $q .= ' AND ' . $s['where'];
             }
-            $q .= " GROUP BY {$s['uid']}, DATE({$s['ts']})";
+            $q .= " GROUP BY {$s['uid']}, DATE({$s['ts']}), HOUR({$s['ts']})";
             $selects[$key] = [$q, $qa];
         }
         $rows = [];
@@ -1022,6 +1024,7 @@ if (!function_exists('rh_sa_parse_filters')) {
             $k = $touch((string)$r['d'], (int)$r['uid'], (string)$r['f'], (string)$r['l']);
             if ($s['counter']) {
                 $people[$k]['counts'][$s['counter']] += (int)$r['n'];
+                $people[$k]['hours'][((int)$r['h']) % 24] += (int)$r['n'];
                 if ($s['counter'] === 'payments') {
                     $people[$k]['payments_total'] += (float)$r['m'];
                 } elseif ($s['counter'] === 'refunds') {
@@ -1031,21 +1034,23 @@ if (!function_exists('rh_sa_parse_filters')) {
         }
 
         try {
-            $sql = "SELECT user_id AS uid, DATE(created_at) AS d, action, IF(action = 'page_action', 1, 0) AS ps, COUNT(*) AS n, MIN(created_at) AS f, MAX(created_at) AS l"
+            $sql = "SELECT user_id AS uid, DATE(created_at) AS d, HOUR(created_at) AS h, action, COUNT(*) AS n, MIN(created_at) AS f, MAX(created_at) AS l"
                 . " FROM admin_activity_log WHERE created_at >= ? AND created_at < ? AND user_id > 0";
             $qa = [$a, $b];
             if ($f['user'] > 0) {
                 $sql .= ' AND user_id = ?';
                 $qa[] = $f['user'];
             }
-            $sql .= ' GROUP BY user_id, DATE(created_at), action';
+            $sql .= ' GROUP BY user_id, DATE(created_at), HOUR(created_at), action';
             $st = $pdo->prepare($sql);
             $st->execute($qa);
             foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
                 $k = $touch((string)$r['d'], (int)$r['uid'], (string)$r['f'], (string)$r['l']);
                 $act = (string)$r['action'];
+                $h = ((int)$r['h']) % 24;
                 if ($act === 'login_success') {
                     $people[$k]['counts']['signins'] += (int)$r['n'];
+                    $people[$k]['hours'][$h] += (int)$r['n'];
                     if ($people[$k]['first_in'] === null || $r['f'] < $people[$k]['first_in']) {
                         $people[$k]['first_in'] = (string)$r['f'];
                     }
@@ -1055,14 +1060,43 @@ if (!function_exists('rh_sa_parse_filters')) {
                     }
                 } elseif ($act === 'page_action') {
                     $people[$k]['counts']['saves'] += (int)$r['n'];
+                    $people[$k]['hours'][$h] += (int)$r['n'];
                 } elseif ($act === 'setting_change' || $act === 'value_change') {
                     // Not counted: the same save is already one "Screen saves" (its page_action row on that screen).
                 } else {
                     $type = rh_sa_action_type($act);
                     if (in_array($type, ['settings', 'stock', 'till'], true) && $act !== 'refund_created') {
                         $people[$k]['counts'][$type] += (int)$r['n'];
+                        $people[$k]['hours'][$h] += (int)$r['n'];
                     }
                 }
+            }
+        } catch (Throwable $e) {
+        }
+
+        // "Mostly on": screen saves per screen, one grouped query for every card (the page is the first part of the details).
+        try {
+            $sql = "SELECT user_id AS uid, DATE(created_at) AS d, SUBSTRING_INDEX(details, ';', 1) AS p0, COUNT(*) AS n"
+                . " FROM admin_activity_log WHERE action = 'page_action' AND created_at >= ? AND created_at < ? AND user_id > 0";
+            $qa = [$a, $b];
+            if ($f['user'] > 0) {
+                $sql .= ' AND user_id = ?';
+                $qa[] = $f['user'];
+            }
+            $sql .= " GROUP BY user_id, DATE(created_at), SUBSTRING_INDEX(details, ';', 1)";
+            $st = $pdo->prepare($sql);
+            $st->execute($qa);
+            $pages = [];
+            foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
+                $k = (string)$r['d'] . '|' . (int)$r['uid'];
+                [$page] = rh_sa_parse_details((string)$r['p0']); // only a well-formed "page=x.php" is kept
+                if ($page === '' || !isset($people[$k])) {
+                    continue;
+                }
+                $pages[$k][$page] = ($pages[$k][$page] ?? 0) + (int)$r['n'];
+            }
+            foreach ($pages as $k => $byPage) {
+                $people[$k]['top_pages'] = rh_sa_top_pages($byPage);
             }
         } catch (Throwable $e) {
         }
@@ -1073,6 +1107,142 @@ if (!function_exists('rh_sa_parse_filters')) {
         });
         $limited = count($out) > $maxRows;
         return ['rows' => array_slice($out, 0, $maxRows), 'limited' => $limited];
+    }
+
+    /** Up to three screens with the most saves: [[screen title, saves], ...], most first, then by title. */
+    function rh_sa_top_pages(array $byPage, int $max = 3): array
+    {
+        $list = [];
+        foreach ($byPage as $page => $n) {
+            $list[] = [rh_sa_page_title((string)$page), (int)$n];
+        }
+        usort($list, function ($x, $y) {
+            return [$y[1], strtolower($x[0])] <=> [$x[1], strtolower($y[0])];
+        });
+        return array_slice($list, 0, $max);
+    }
+
+    /** The "Active" time on a day card: "10:06-13:11", or one time ("10:06") when the first and last action share a minute. */
+    function rh_sa_active_text(string $first, string $last): string
+    {
+        $a = substr($first, 11, 5);
+        $b = substr($last, 11, 5);
+        return ($a === $b || $b === '') ? $a : $a . "\u{2013}" . $b;
+    }
+
+    /** Time between the first and the last action, "3 h 5 min" / "45 min"; '' under one minute. Not time worked. */
+    function rh_sa_duration_text(string $first, string $last): string
+    {
+        // Whole minutes, so the length always matches the two times shown on the card (10:06:50 -> 13:11:10 reads 3 h 5 min).
+        $fa = strtotime(substr($first, 0, 16));
+        $la = strtotime(substr($last, 0, 16));
+        if ($fa === false || $la === false || $la - $fa < 60) {
+            return '';
+        }
+        $mins = intdiv($la - $fa, 60);
+        $h = intdiv($mins, 60);
+        $m = $mins % 60;
+        if ($h === 0) {
+            return $m . ' min';
+        }
+        return $h . ' h' . ($m > 0 ? ' ' . $m . ' min' : '');
+    }
+
+    /** The hour with the most actions: [hour, count] (the earliest on a tie), or null when there are none. */
+    function rh_sa_busiest_hour(array $hours): ?array
+    {
+        $best = null;
+        for ($h = 0; $h < 24; $h++) {
+            $n = (int)($hours[$h] ?? 0);
+            if ($n > 0 && ($best === null || $n > $best[1])) {
+                $best = [$h, $n];
+            }
+        }
+        return $best;
+    }
+
+    /**
+     * "Last save" for the day cards on the current page only: the newest screen save per person per day, one query.
+     * @return array "day|uid" => ['time' => 'HH:MM', 'text' => sentence]
+     */
+    function rh_sa_last_saves(PDO $pdo, array $cards): array
+    {
+        $uids = [];
+        $want = [];
+        $minDay = null;
+        $maxDay = null;
+        foreach ($cards as $c) {
+            $uid = (int)($c['uid'] ?? 0);
+            $day = (string)($c['day'] ?? '');
+            if ($uid <= 0 || rh_sa_valid_date($day) === null) {
+                continue;
+            }
+            $uids[$uid] = $uid;
+            $want[$day . '|' . $uid] = true;
+            $minDay = $minDay === null || $day < $minDay ? $day : $minDay;
+            $maxDay = $maxDay === null || $day > $maxDay ? $day : $maxDay;
+        }
+        if (!$want) {
+            return [];
+        }
+        $in = implode(',', array_fill(0, count($uids), '?'));
+        $args = array_merge([$minDay . ' 00:00:00', date('Y-m-d', strtotime($maxDay . ' +1 day')) . ' 00:00:00'], array_values($uids));
+        $out = [];
+        try {
+            $st = $pdo->prepare("SELECT a.user_id, DATE(a.created_at) AS d, a.created_at, a.details FROM admin_activity_log a"
+                . " JOIN (SELECT MAX(id) AS mid FROM admin_activity_log WHERE action = 'page_action' AND created_at >= ? AND created_at < ?"
+                . " AND user_id IN ($in) GROUP BY user_id, DATE(created_at)) x ON a.id = x.mid");
+            $st->execute($args);
+            foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
+                $k = (string)$r['d'] . '|' . (int)$r['user_id'];
+                if (isset($want[$k])) {
+                    $out[$k] = ['time' => substr((string)$r['created_at'], 11, 5), 'text' => rh_sa_page_action_text((string)$r['details'])];
+                }
+            }
+        } catch (Throwable $e) {
+            return [];
+        }
+        return $out;
+    }
+
+    /** The status line for a Who's online row: "Online now · on Bookings" (active) or "Idle 12 min" (idle); '' otherwise. */
+    function rh_sa_presence_label(array $p): string
+    {
+        $status = (string)($p['status'] ?? '');
+        if ($status === 'active') {
+            return "Online now \u{00B7} on " . (string)($p['page_title'] ?? 'Admin');
+        }
+        if ($status === 'idle') {
+            return (string)($p['status_label'] ?? 'Idle');
+        }
+        return '';
+    }
+
+    /**
+     * Who's online status for today's day cards: uid => ['status' => active|idle, 'text' => label]. Admin and manager
+     * only (anyone else gets nothing); the Who's online read, never the IP; signed out or offline people are left out.
+     */
+    function rh_sa_presence_status(PDO $pdo, array $uids, ?string $role): array
+    {
+        if (!$uids) {
+            return [];
+        }
+        if (!function_exists('rh_presence_can_view')) {
+            require_once __DIR__ . '/presence-lib.php';
+        }
+        if (!rh_presence_can_view($role)) {
+            return [];
+        }
+        $want = array_flip(array_map('intval', $uids));
+        $out = [];
+        foreach (rh_presence_rows($pdo, false) as $p) {
+            $uid = (int)($p['user_id'] ?? 0);
+            $text = rh_sa_presence_label($p);
+            if (isset($want[$uid]) && $text !== '') {
+                $out[$uid] = ['status' => (string)$p['status'], 'text' => $text];
+            }
+        }
+        return $out;
     }
 
     // ------------------------------------------------------------------ retention note, CSV

@@ -80,6 +80,21 @@ $pc = rh_sa_panel_clause(rh_sa_parse_filters(['sa' => 1, 'user' => 5, 'from' => 
 check(strpos($pc[0], 'WHERE') !== false && count($pc[1]) === 3 && $pc[1][2] === 5, 'older panels: person and day condition when used');
 check(strpos(rh_sa_query(rh_sa_parse_filters(['user' => 5, 'from' => D1, 'to' => D1]), ['range' => 'today']), 'from=') === false, 'quick-date link carries range, not stale dates');
 
+// ---- Day card times and Who's online (pure / read-only) ----
+check(rh_sa_active_text('2026-12-04 10:06:00', '2026-12-04 10:06:59') === '10:06', 'active: a single-moment day shows one time');
+check(rh_sa_active_text('2026-12-04 10:06:00', '2026-12-04 13:11:00') === "10:06\u{2013}13:11", 'active: a range shows first and last');
+check(rh_sa_duration_text('2026-12-04 10:06:00', '2026-12-04 13:11:00') === '3 h 5 min' && rh_sa_duration_text('2026-12-04 10:06:00', '2026-12-04 10:51:00') === '45 min'
+    && rh_sa_duration_text('2026-12-04 10:00:00', '2026-12-04 12:00:00') === '2 h' && rh_sa_duration_text('2026-12-04 10:06:00', '2026-12-04 10:06:40') === '', 'duration: "3 h 5 min", "45 min", "2 h", nothing under a minute');
+check(rh_sa_duration_text('2026-12-04 10:06:50', '2026-12-04 13:11:10') === '3 h 5 min' && rh_sa_duration_text('2026-12-04 00:16:40', '2026-12-04 12:02:05') === '11 h 46 min', 'duration: worked out from the minutes shown, so it matches the times on the card');
+check(rh_sa_presence_label(['status' => 'active', 'page_title' => 'Bookings']) === "Online now \u{00B7} on Bookings" && rh_sa_presence_label(['status' => 'idle', 'status_label' => 'Idle 12 min']) === 'Idle 12 min'
+    && rh_sa_presence_label(['status' => 'offline']) === '', 'presence: "Online now · on <screen>", "Idle N min", nothing when offline');
+foreach (['receptionist', 'staff', 'chef', '', null] as $presRole) {
+    check(rh_sa_presence_status($pdo, [1, 2, 3], $presRole) === [], 'presence: hidden for role ' . var_export($presRole, true));
+}
+check(rh_sa_presence_status($pdo, [], 'admin') === [], 'presence: no cards today, nothing read');
+$presAdmin = rh_sa_presence_status($pdo, [A], 'admin');
+check($presAdmin === [] && strpos(json_encode(rh_sa_presence_status($pdo, array_keys(rh_sa_staff($pdo)), 'admin')), '"ip"') === false, 'presence: someone not online gets nothing; no IP ever returned');
+
 // ---- Fixtures (rolled back) ----
 $pdo->beginTransaction();
 try {
@@ -222,6 +237,33 @@ try {
     check(count($sB['rows']) === 1 && $sB['rows'][0]['counts']['kitchen'] === 1 && $sB['rows'][0]['counts']['bookings'] === 0, 'summary: kitchen move counted for the right person only');
     $sR = rh_sa_summary($pdo, rh_sa_parse_filters(['user' => A, 'from' => D1, 'to' => D2]));
     check(count($sR['rows']) === 2 && $sR['rows'][0]['day'] === D2, 'summary: one card per day, newest day first');
+
+    // ---- Day card extras: by hour, mostly on, last save (owner 2026-12-04) ----
+    if ($row) {
+        $wantH = array_fill(0, 24, 0);
+        $wantH[8] = 1; $wantH[9] = 5; $wantH[10] = 2; $wantH[12] = 1; $wantH[16] = 1;
+        check($row['hours'] === $wantH, 'by hour: each record in its hour (09:00 holds 3 saves, a named event and a booking change; the 17:00 sign-out is not counted)', json_encode($row['hours']));
+        check(array_sum($row['hours']) === array_sum($row['counts']), 'by hour: the hours add up to the figures', array_sum($row['hours']) . ' vs ' . array_sum($row['counts']));
+        check(rh_sa_busiest_hour($row['hours']) === [9, 5] && rh_sa_busiest_hour(array_fill(0, 24, 0)) === null, 'busiest hour: 09:00 with 5; none on an empty day');
+        $tpA = $row['top_pages'];
+        check(count($tpA) === 3 && in_array([rh_sa_page_title('bookings.php'), 1], $tpA, true) && in_array([rh_sa_page_title('gym-members.php'), 1], $tpA, true), 'mostly on: the three screens saved on, one save each', json_encode($tpA));
+    }
+    foreach ($sB['rows'] as $rb) {
+        check(array_sum($rb['hours']) === array_sum($rb['counts']) && $rb['hours'][10] === 1 && $rb['hours'][11] === 1 && $rb['top_pages'] === [], 'by hour (other person): sign-in at 10, kitchen move at 11, no screen saves', json_encode($rb['hours']));
+    }
+    $D3 = '2020-03-07';
+    $act->execute([B, 'zz_b', 'page_action', 'page=bookings.php; action=x', '10.0.0.2', $D3 . ' 09:00:00']);
+    $act->execute([B, 'zz_b', 'page_action', 'page=bookings.php; action=update_status', '10.0.0.2', $D3 . ' 09:20:00']);
+    $act->execute([B, 'zz_b', 'page_action', 'page=../evil.php; action=z', '10.0.0.2', $D3 . ' 09:40:00']);
+    $act->execute([B, 'zz_b', 'page_action', 'page=payments.php; action=y', '10.0.0.2', $D3 . ' 09:50:00']);
+    $sB3 = rh_sa_summary($pdo, rh_sa_parse_filters(['user' => B, 'from' => $D3, 'to' => $D3]));
+    $rb3 = $sB3['rows'][0] ?? null;
+    check($rb3 && $rb3['counts']['saves'] === 4 && $rb3['hours'][9] === 4 && $rb3['first_seen'] === $D3 . ' 09:00:00' && $rb3['last_seen'] === $D3 . ' 09:50:00', 'by hour: four saves in the 09:00 hour, first and last action unchanged', json_encode($rb3));
+    check($rb3 && $rb3['top_pages'] === [[rh_sa_page_title('bookings.php'), 2], [rh_sa_page_title('payments.php'), 1]], 'mostly on: page read from "page=bookings.php; action=x", most saves first, a bad page name left out', json_encode($rb3['top_pages'] ?? null));
+    $ls = rh_sa_last_saves($pdo, [['uid' => A, 'day' => D1], ['uid' => B, 'day' => $D3], ['uid' => B, 'day' => D1]]);
+    check(($ls[$D3 . '|' . B] ?? null) === ['time' => '09:50', 'text' => rh_sa_page_action_text('page=payments.php; action=y')], 'last save: the newest screen save and its time', json_encode($ls));
+    check(($ls[D1 . '|' . A]['time'] ?? '') === '09:06' && !isset($ls[D1 . '|' . B]) && count($ls) === 2, 'last save: one per card, none for a card with no saves', json_encode($ls));
+    check(rh_sa_last_saves($pdo, []) === [], 'last save: no cards, no query');
 } finally {
     $pdo->rollBack();
 }
@@ -306,8 +348,9 @@ $runPage = function (array $cfg) use ($h) {
     return ['error' => 'no result', 'raw' => substr((string)$out, -300), 'rolled_back' => false];
 };
 $clean = function (array $r): bool { return !empty($r['rolled_back']) && empty($r['leak']) && empty($r['marker_lost']); };
-$r = $runPage(['method' => 'GET', 'get' => [], 'grep' => ['id="staff-activity"', 'Each person, each day', 'What each figure counts', 'Download this list (CSV)', 'Fatal error', 'Warning:']]);
+$r = $runPage(['method' => 'GET', 'get' => [], 'grep' => ['id="staff-activity"', 'Each person, each day', 'What each figure counts', 'Download this list (CSV)', '<dt>Last save</dt>', '<dt>By hour</dt>', 'Fatal error', 'Warning:']]);
 check(!empty($r['found']['id="staff-activity"']) && !empty($r['found']['Each person, each day']) && !empty($r['found']['What each figure counts']) && !empty($r['found']['Download this list (CSV)']), 'page: Staff activity section renders with its filters, cards, helper list and CSV link', json_encode($r['found'] ?? $r));
+check(!empty($r['found']['<dt>Last save</dt>']) && !empty($r['found']['<dt>By hour</dt>']), 'page: the figure list explains the new day-card lines', json_encode($r['found'] ?? $r));
 check(empty($r['found']['Fatal error']) && empty($r['found']['Warning:']), 'page: no PHP errors on the default view');
 check($clean($r), 'page run rolled back', json_encode($r));
 $r = $runPage(['method' => 'GET', 'get' => ['sa' => '1', 'user' => '1', 'from' => '2020-03-05', 'to' => '2020-03-05', 'type' => 'payments', 'sa_page' => '2'], 'grep' => ['older panels further down follow', 'Fatal error', 'Warning:']]);
