@@ -4806,3 +4806,47 @@ details[open] .rh-help-panel__toggle::after {
     font-size: 12px;
     color: #6b625a;
 }
+
+/* Payment details: Group payment + Group position panels (owner 2026-12-04, display only). */
+.pd-group__table {
+    margin-top: 0.5rem;
+}
+
+.pd-group__table tbody td {
+    vertical-align: top;
+}
+
+.pd-group__table tr.pd-group__mine td {
+    background: #faf6ee;
+}
+
+.pd-group__table tr.is-not-counted td {
+    color: var(--finance-muted);
+    background: #f4f2ef;
+}
+
+.pd-group__nc,
+.pd-group__nc-text {
+    font-style: italic;
+    color: var(--finance-muted);
+}
+
+.pd-group__nc-text {
+    display: block;
+}
+
+.pd-group .rh-kv tr.pd-group__sum th,
+.pd-group .rh-kv tr.pd-group__sum td {
+    border-top: 2px solid var(--finance-border);
+}
+
+.pd-group .rh-kv tr.pd-group__gap td {
+    color: #9a3412;
+    font-weight: 600;
+}
+
+.pd-group__sub {
+    margin: 1.25rem 1rem 0.25rem;
+    font-size: 0.95rem;
+    font-weight: 600;
+}

@@ -394,11 +394,65 @@ if (!function_exists('rh_bk_status_info')) {
     }
 }
 
+if (!function_exists('rh_bk_pay_rows')) {
+    /**
+     * The Payment pill's dated lines (owner 2026-12-04): every room payments row of the listed bookings in ONE read-only
+     * query (never one per row: the list has an "All" page size). booking id => rows, newest first. The fields are the
+     * ones rh_booking_paid_breakdown() reads, plus notes (the whole-group marker, rh_gpl_marker) and count_day (a refund
+     * is dated by the day it was paid out, rh_pay_count_day_sql). [] on any error (then the popup shows no dated lines).
+     */
+    function rh_bk_pay_rows(PDO $pdo, array $rows): array
+    {
+        $ids = [];
+        foreach ($rows as $r) {
+            $id = (int)($r['id'] ?? 0);
+            if ($id > 0 && empty($r['deleted_at'])) {
+                $ids[$id] = true;
+            }
+        }
+        if (!$ids) {
+            return [];
+        }
+        $out = array_fill_keys(array_keys($ids), []);
+        try {
+            if (!function_exists('rh_pay_count_day_sql')) {
+                require_once __DIR__ . '/finance-refunds.php';
+            }
+            if (!function_exists('rh_gpl_marker')) {
+                require_once __DIR__ . '/../../includes/group-payments-list.php';
+            }
+            $list = array_keys($ids);
+            $st = $pdo->prepare("SELECT id, booking_id, payment_date, created_at, payment_method, payment_type, payment_status, refund_status,
+                    total_amount, payment_reference, receipt_number, notes, " . rh_pay_count_day_sql() . " AS count_day
+                FROM payments
+                WHERE booking_type = 'room' AND booking_id IN (" . implode(',', array_fill(0, count($list), '?')) . ") AND deleted_at IS NULL
+                ORDER BY booking_id, count_day DESC, created_at DESC, id DESC");
+            $st->execute($list);
+            foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $p) {
+                $out[(int)$p['booking_id']][] = $p;
+            }
+        } catch (Throwable $e) {
+            error_log('rh_bk_pay_rows: ' . $e->getMessage());
+            return [];
+        }
+        return $out;
+    }
+}
+
 if (!function_exists('rh_bk_pay_info')) {
     /**
      * @param array $b the bookings row (with payment_reference / last_payment_date from the list query)
      * @param array $o currency, total (rh_booking_full_total), left (Balance due shown), group_note, pay (rh_booking_pay_state),
-     *                 arrangement (company / pay-later words, '' = none)
+     *                 arrangement (company / pay-later words, '' = none). Owner 2026-12-04 (display only), all optional:
+     *                 own_left (this room's own Balance due when `left` is the group's, ?chase=arrivals; default = left),
+     *                 group_balance_rooms (rooms of the group balance in `left`), group_rooms (rh_group_pay_counts: rooms of
+     *                 the group that count for a group payment, 1 = single), payments (this booking's rh_bk_pay_rows()
+     *                 rows, newest first: adds the dated lines).
+     *
+     * The column closes to Balance due (non-closed rows): Booking total (room stay) + Extras and changes on the bill
+     * (folio extras, the difference to the bill) - Paid so far + Credit owed to guest = Balance due, where the bill is
+     * Paid + Balance due - Credit (rh_booking_pay_state's own billed rule). Cancelled / no-show / expired rows keep the
+     * plain lines (the bill is voided or reduced there). The dated lines close to Paid so far on their own total line.
      */
     function rh_bk_pay_info(array $b, array $o): array
     {
@@ -407,13 +461,19 @@ if (!function_exists('rh_bk_pay_info')) {
         $money = static function (float $v) use ($cur): string {
             return ($cur !== '' ? $cur . ' ' : '') . number_format($v, 2);
         };
+        $signed = static function (float $v) use ($money): string {
+            return ($v < 0 ? '-' : '') . $money(abs($v));
+        };
         $pay = is_array($o['pay'] ?? null) ? $o['pay'] : [];
         $key = (string)($pay['key'] ?? '');
         $st = strtolower(trim((string)($b['status'] ?? '')));
         $paid = round(max(0.0, (float)($b['amount_paid'] ?? 0)), 2);
         $left = round(max(0.0, (float)($o['left'] ?? 0)), 2);
+        $ownLeft = array_key_exists('own_left', $o) ? round(max(0.0, (float)$o['own_left']), 2) : $left;
         $credit = round(max(0.0, (float)($b['credit_balance'] ?? 0)), 2);
+        $total = round((float)($o['total'] ?? 0), 2);
         $closed = in_array($st, ['cancelled', 'no-show', 'expired'], true);
+        $groupNote = (string)($o['group_note'] ?? '');
         $lines = [];
         $line = static function (string $label, string $value, string $hint = '', string $kind = 'add') use (&$lines): void {
             if ($value !== '') {
@@ -421,15 +481,122 @@ if (!function_exists('rh_bk_pay_info')) {
             }
         };
 
-        $line('Booking total', $money((float)($o['total'] ?? 0)), $closed && $left <= $tol ? 'not charged now' : '');
-        $line('Paid so far', $money($paid));
-        $line('Balance due', $money($left), (string)($o['group_note'] ?? ''), 'total');
-        if ($credit > $tol) {
-            $line('Credit owed to guest', $money($credit), 'paid more than the bill');
+        if ($closed) {
+            // The bill is voided (or cut to a charge) on these rows: the plain lines, no sum across them.
+            $line('Booking total', $money($total), $ownLeft <= $tol ? 'not charged now' : '');
+            $line('Paid so far', $money($paid));
+            $line('Balance due', $money($ownLeft), '', 'total');
+            if ($credit > $tol) {
+                $line('Credit owed to guest', $money($credit), 'paid more than the bill');
+            }
+        } else {
+            $line('Booking total', $money($total), 'the stay: room, VAT and levy');
+            $extras = round(($paid + $ownLeft - $credit) - $total, 2);
+            if (abs($extras) > $tol) {
+                $line('Extras and changes on the bill', $signed($extras), $extras > 0
+                    ? 'charges added to the bill (restaurant, services, fees) or other changes to it'
+                    : 'taken off the bill (a change or a discount)', $extras > 0 ? 'add' : 'minus');
+            }
+            $line('Paid so far', $signed(-$paid), 'money received less refunds', 'minus');
+            if ($credit > $tol) {
+                $line('Credit owed to guest', $money($credit), 'paid more than the bill, held for the guest');
+            }
+            $line('Balance due', $money($ownLeft), '', 'total');
         }
-        $ref = trim((string)($b['payment_reference'] ?? ''));
-        if ($ref !== '') {
-            $line('Latest payment', $ref, rh_bk_info_when((string)($b['last_payment_date'] ?? ''), false), 'text');
+        if ($groupNote !== '') {
+            // ?chase=arrivals: the row prints the whole group's balance; it is its own line, never summed with this room's.
+            $gbn = (int)($o['group_balance_rooms'] ?? 0);
+            $line('Group balance' . ($gbn > 1 ? ' (' . $gbn . ' rooms)' : ''), $money($left), 'what the whole group still owes; the row shows this figure', 'text');
+        }
+        $groupRooms = (int)($o['group_rooms'] ?? 1);
+        if ($groupRooms > 1) {
+            $line('Group', 'This is one room of a group of ' . $groupRooms . ' rooms; figures here are this room only. Whole-group payments are split across the rooms; see Booking details for the group. Cancelled or expired rooms that owe nothing are not counted in the ' . $groupRooms . '.', '', 'text');
+        }
+
+        $dated = is_array($o['payments'] ?? null);
+        if ($dated) {
+            // Dated lines (the rows getBookingFolioSummary adds up for Paid, rh_booking_paid_breakdown's rules):
+            // money received on its payment date, a refund on the day it was paid out; pending entries are notes.
+            $entries = [];
+            $sum = 0.0;
+            $methodWord = static function (string $m): string {
+                if (function_exists('rh_gpl_method_word')) {
+                    return strtolower(rh_gpl_method_word($m));
+                }
+                return $m === '' ? '' : str_replace(['_', '-'], ' ', strtolower($m));
+            };
+            $day = static function (string $d): string {
+                $t = strtotime($d);
+                return $t ? date('D j M Y', $t) : $d;
+            };
+            foreach ($o['payments'] as $r) {
+                $amount = round((float)($r['total_amount'] ?? 0), 2);
+                $method = (string)($r['payment_method'] ?? '');
+                $ref = trim((string)($r['receipt_number'] ?? '')) !== '' ? trim((string)$r['receipt_number']) : trim((string)($r['payment_reference'] ?? ''));
+                $hint = [];
+                if ((string)($r['payment_type'] ?? '') === 'refund') {
+                    $rs = (string)($r['refund_status'] ?? '');
+                    $hint[] = $method === 'credit_note' ? 'moved to guest credit' : 'refund' . ($method !== '' ? ', ' . $methodWord($method) : '');
+                    if ($ref !== '') { $hint[] = $ref; }
+                    if (in_array($rs, ['completed', 'processing'], true)) {
+                        if ($rs === 'processing') { $hint[] = 'being paid out'; }
+                        $entries[] = ['label' => $day((string)($r['count_day'] ?? $r['payment_date'] ?? '')), 'value' => $signed(-$amount), 'hint' => implode(' · ', $hint), 'kind' => 'minus', 'net' => -$amount];
+                    } elseif ($rs === 'pending') {
+                        $entries[] = ['label' => $day((string)($r['payment_date'] ?? '')), 'value' => $signed(-$amount), 'hint' => 'refund waiting for approval, not taken off yet', 'kind' => 'note', 'net' => 0.0];
+                    }
+                    continue;
+                }
+                $status = (string)($r['payment_status'] ?? '');
+                $hint[] = $method === 'credit_note' ? 'paid with guest credit' : $methodWord($method);
+                if ($ref !== '') { $hint[] = $ref; }
+                $created = (string)($r['created_at'] ?? '');
+                if ($created !== '' && strtotime($created) && substr($created, 0, 10) !== substr((string)($r['payment_date'] ?? ''), 0, 10)) {
+                    $hint[] = 'recorded ' . date('j M', strtotime($created));
+                }
+                $mk = function_exists('rh_gpl_marker') ? rh_gpl_marker($r['notes'] ?? null) : null;
+                if ($mk !== null) {
+                    $hint[] = "this room's share of a whole-group payment of " . $money((float)$mk['amount']) . ' split across ' . (int)$mk['n'] . ' rooms';
+                }
+                $hint = array_values(array_filter($hint, 'strlen'));
+                if (in_array($status, ['paid', 'completed', 'refunded', 'partially_refunded'], true)) {
+                    $entries[] = ['label' => $day((string)($r['payment_date'] ?? '')), 'value' => $money($amount), 'hint' => implode(' · ', $hint), 'kind' => 'add', 'net' => $amount];
+                } elseif (in_array($status, ['pending', 'partial'], true)) {
+                    $entries[] = ['label' => $day((string)($r['payment_date'] ?? '')), 'value' => $money($amount), 'hint' => implode(' · ', $hint) . ' · not received, not counted', 'kind' => 'note', 'net' => 0.0];
+                }
+                // failed / cancelled rows never counted and are not listed
+            }
+            $line('Payments by date', $entries ? 'newest first' : 'none yet', '', 'text');
+            $cap = 8;
+            $hiddenNet = 0.0;
+            $hiddenN = 0;
+            foreach ($entries as $i => $e) {
+                $sum += $e['net'];
+                if ($i < $cap) {
+                    $lines[] = ['label' => $e['label'], 'value' => $e['value'], 'hint' => $e['hint'], 'kind' => $e['kind']];
+                } else {
+                    $hiddenNet += $e['net'];
+                    $hiddenN++;
+                }
+            }
+            if ($hiddenN > 0) {
+                $line('+' . $hiddenN . ' earlier ' . ($hiddenN === 1 ? 'entry' : 'entries'), $signed(round($hiddenNet, 2)), 'not listed here; Booking details lists every payment', $hiddenNet < 0 ? 'minus' : 'add');
+            }
+            $sum = round($sum, 2);
+            if ($sum < -$tol) {
+                $line('More refunded than received', $money(-$sum), 'the Paid figure stops at 0', 'note');
+            }
+            $diff = round($paid - max(0.0, $sum), 2);
+            if (abs($diff) > $tol) {
+                $line('Not matched to a payment', $signed($diff), 'difference between Paid so far and the dated entries');
+            }
+            if ($entries) {
+                $line('Paid so far', $money($paid), 'the dated entries added up', 'total');
+            }
+        } else {
+            $ref = trim((string)($b['payment_reference'] ?? ''));
+            if ($ref !== '') {
+                $line('Latest payment', $ref, rh_bk_info_when((string)($b['last_payment_date'] ?? ''), false), 'text');
+            }
         }
         if (!empty($b['deposit_required']) && (float)($b['deposit_amount'] ?? 0) > $tol) {
             $line('Deposit', $money((float)$b['deposit_amount']), !empty($b['deposit_paid']) ? 'paid' . (($dp = rh_bk_info_when((string)($b['deposit_paid_at'] ?? ''), false)) !== '' ? ' ' . $dp : '') : 'not paid yet');
@@ -451,7 +618,7 @@ if (!function_exists('rh_bk_pay_info')) {
                 $title = 'Paid in full';
                 break;
             case 'partial':
-                $note = 'Part of the bill is paid; ' . $money($left) . ' is still owed.';
+                $note = 'Part of the bill is paid; ' . $money($ownLeft) . ' is still owed.';
                 $title = 'Part paid';
                 break;
             case 'refunded':
@@ -460,8 +627,8 @@ if (!function_exists('rh_bk_pay_info')) {
                 break;
             default:
                 $title = 'Unpaid';
-                if ($left > $tol) {
-                    $note = 'Nothing paid yet; ' . $money($left) . ' is owed.';
+                if ($ownLeft > $tol) {
+                    $note = 'Nothing paid yet; ' . $money($ownLeft) . ' is owed.';
                 } elseif ($st === 'expired') {
                     $note = 'Nothing paid and nothing owed: the booking expired, so the bill was dropped.';
                 } elseif ($st === 'cancelled') {
@@ -469,6 +636,9 @@ if (!function_exists('rh_bk_pay_info')) {
                 } else {
                     $note = 'Nothing paid and nothing owed.';
                 }
+        }
+        if ($dated) {
+            $note .= ' Money received is dated by its payment date; a refund by the day it was paid out.';
         }
         return ['title' => 'Payment: ' . $title, 'lines' => $lines, 'note' => $note];
     }

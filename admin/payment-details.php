@@ -480,6 +480,80 @@ if ($pdCanEditPayment && $pdEditRefusal === null && !empty($booking)) {
         'today'        => date('Y-m-d'),
     ];
 }
+
+// Group payment view (owner 2026-12-04, display only: nothing is written). A room payment of a group booking shows the
+// whole real-world payment it belongs to (rh_group_payments_list: one row per payment as staff took it, split per room),
+// when it was paid and when it was entered, and the group's position from the rooms table (rh_group_room_table, the
+// same figures as Booking details), so a room's share is never read as the whole. Refund rows are left as they were.
+$pdGv = null;
+if ($pdGroup !== null && ($payment['payment_type'] ?? '') !== 'refund') {
+    try {
+        require_once __DIR__ . '/../includes/group-room-table.php';
+        require_once __DIR__ . '/../includes/group-payments-list.php';
+        $pdGvCur = trim((string)$currency_symbol);
+        $pdGvTable = rh_group_room_table($pdo, (int)$payment['booking_id'], $pdGvCur);
+        $pdGvList = rh_group_payments_list($pdo, (int)$payment['booking_id'], $pdGvCur, $pdGvTable['rows']);
+        $pdGvRow = null;
+        foreach ($pdGvList['rows'] as $gvR) {
+            foreach ($gvR['legs'] as $gvL) {
+                if ((int)$gvL['payment_id'] === (int)$paymentId) {
+                    $pdGvRow = $gvR;
+                    break 2;
+                }
+            }
+        }
+        // Money taken back off the group, dated by the day it was paid out (rh_pay_count_day_sql): the same rows as the
+        // rooms table's Refunds (paid out) and credit-note columns, plus refunds still waiting (listed, never taken off).
+        $pdGvIds = array_map(static fn ($r) => (int)$r['id'], $pdGvTable['rows']);
+        $pdGvDeductions = [];
+        if ($pdGvIds) {
+            if (!function_exists('rh_pay_count_day_sql')) {
+                require_once __DIR__ . '/includes/finance-refunds.php';
+            }
+            $gvPh = implode(',', array_fill(0, count($pdGvIds), '?'));
+            $gvSt = $pdo->prepare("SELECT id, booking_id, payment_reference, payment_method, total_amount, refund_status, payment_date,
+                    " . rh_pay_count_day_sql() . " AS count_day
+                FROM payments
+                WHERE booking_type = 'room' AND booking_id IN ($gvPh) AND deleted_at IS NULL
+                  AND payment_type = 'refund' AND refund_status IN ('pending', 'processing', 'completed')
+                ORDER BY count_day ASC, id ASC");
+            $gvSt->execute($pdGvIds);
+            $pdGvDeductions = $gvSt->fetchAll(PDO::FETCH_ASSOC);
+        }
+        $gvRooms = [];
+        foreach ($pdGvTable['rows'] as $r) {
+            $gvRooms[(int)$r['id']] = $r;
+        }
+        $gvT = $pdGvTable['totals'];
+        $gvCn = 0.0;
+        foreach ($pdGvTable['rows'] as $r) {
+            $gvCn = round($gvCn + (float)$r['credit_note_refunds'], 2);
+        }
+        $gvReceived = round((float)$pdGvList['total_received'], 2);
+        $gvPaidCalc = round($gvReceived - (float)$gvT['refunds'] - $gvCn, 2);
+        $gvLeftCalc = round((float)$gvT['billed'] - (float)$gvT['paid'], 2);
+        $gvEnteredDays = 0;
+        if ($pdGvRow !== null && $pdGvRow['date'] !== '' && $pdGvRow['entered'] !== '') {
+            // Whole days between the payment date and the day it was entered (calendar days, never the hours).
+            $gvPayDay = strtotime(substr((string)$pdGvRow['date'], 0, 10));
+            $gvEntDay = strtotime(substr((string)$pdGvRow['entered'], 0, 10));
+            if ($gvPayDay && $gvEntDay) {
+                $gvEnteredDays = (int)round(($gvEntDay - $gvPayDay) / 86400);
+            }
+        }
+        $pdGv = [
+            'cur' => $pdGvCur, 'row' => $pdGvRow, 'list' => $pdGvList, 'table' => $pdGvTable, 'rooms' => $gvRooms,
+            'deductions' => $pdGvDeductions, 'cn_total' => $gvCn, 'received' => $gvReceived,
+            'paid_gap' => round((float)$gvT['paid'] - $gvPaidCalc, 2),
+            'left_calc' => $gvLeftCalc,
+            'left_gap' => round($gvLeftCalc - ((float)$gvT['owed'] - (float)$gvT['credit']), 2),
+            'entered_days' => $gvEnteredDays,
+        ];
+    } catch (Throwable $gvEx) {
+        error_log('payment-details group view: ' . $gvEx->getMessage());
+        $pdGv = null;
+    }
+}
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -585,9 +659,24 @@ if ($pdCanEditPayment && $pdEditRefusal === null && !empty($booking)) {
         $paymentStatusText = $dueAmount <= 0 ? 'Fully Paid' : ($paymentSummary['total_paid'] > 0 ? 'Partially Paid' : 'Unpaid');
         ?>
         <div class="rh-strip" role="group" aria-label="Payment summary">
+            <?php
+            // Group room (owner 2026-12-04): the labels say these are this room's figures, so a share is never read as
+            // the whole payment or the group's bill. The figures themselves are unchanged.
+            $pdGvRowS = $pdGv['row'] ?? null;
+            $pdGvIsLeg = $pdGvRowS !== null && $pdGvRowS['kind'] === 'group';
+            ?>
             <div class="rh-strip__cell">
-                <span class="rh-strip__label">This payment</span>
+                <?php if ($pdGv !== null): ?>
+                    <span class="rh-strip__label"><?php echo $pdGvIsLeg ? 'This room&#39;s share' : 'This room&#39;s payment'; ?> <button type="button" class="wm-help" data-tooltip="<?php echo $pdGvIsLeg
+                        ? 'This payment line is one room&#39;s share of a payment taken for the whole group. The whole payment and how it was split are in Group payment below.'
+                        : 'This payment line belongs to this room of the group only.'; ?>" aria-label="Help">?</button></span>
+                <?php else: ?>
+                    <span class="rh-strip__label">This payment</span>
+                <?php endif; ?>
                 <strong class="rh-strip__value"><?php echo $currency_symbol . number_format((float)$payment['total_amount'], 2); ?></strong>
+                <?php if ($pdGvIsLeg): ?>
+                    <span class="rh-strip__sub" style="display:block;">of <?php echo htmlspecialchars((string)$currency_symbol) . number_format((float)$pdGvRowS['amount'], 2); ?> whole-group payment</span>
+                <?php endif; ?>
                 <?php $pdStripSplit = rh_payment_vat_lines($pdo, $payment); $pdStripLevy = (float)$pdStripSplit['levy'] > BALANCE_TOLERANCE; $pdStripCur = htmlspecialchars((string)$currency_symbol, ENT_QUOTES, 'UTF-8'); ?>
                 <span class="rh-strip__sub">
                     <?php if ($pdStripLevy): ?>
@@ -602,7 +691,11 @@ if ($pdCanEditPayment && $pdEditRefusal === null && !empty($booking)) {
                 </span>
             </div>
             <div class="rh-strip__cell">
-                <span class="rh-strip__label">Booking total</span>
+                <?php if ($pdGv !== null): ?>
+                    <span class="rh-strip__label">This room&#39;s total <button type="button" class="wm-help" data-tooltip="The bill of this one room (its Booking details total), not the whole group. The group's bill is in Group position below." aria-label="Help">?</button></span>
+                <?php else: ?>
+                    <span class="rh-strip__label">Booking total</span>
+                <?php endif; ?>
                 <strong class="rh-strip__value"><?php echo $currency_symbol . number_format((float)$bookingTotalAmount, 2); ?></strong><?php echo $pd_total_info; ?>
                 <span class="rh-strip__sub">Paid <?php echo $currency_symbol . number_format((float)$paymentSummary['total_paid'], 2); ?> of total</span>
                 <?php if (!empty($bookingDetails['booked_rate']['ok'])): ?>
@@ -610,7 +703,11 @@ if ($pdCanEditPayment && $pdEditRefusal === null && !empty($booking)) {
                 <?php endif; ?>
             </div>
             <div class="rh-strip__cell">
-                <span class="rh-strip__label">Outstanding</span>
+                <?php if ($pdGv !== null): ?>
+                    <span class="rh-strip__label">This room owes <button type="button" class="wm-help" data-tooltip="What this one room still owes: its total less what has been paid on it. What the whole group owes is in Group position below." aria-label="Help">?</button></span>
+                <?php else: ?>
+                    <span class="rh-strip__label">Outstanding</span>
+                <?php endif; ?>
                 <strong class="rh-strip__value <?php echo $dueAmount > 0 ? 'rh-strip__value--alert' : 'rh-strip__value--ok'; ?>"><?php echo $currency_symbol . number_format(max(0, (float)$dueAmount), 2); ?></strong>
                 <span class="rh-strip__sub"><?php echo htmlspecialchars($paymentStatusText); ?> &middot; <?php echo number_format($paymentPercentage, 0); ?>% complete</span>
             </div>
@@ -733,6 +830,240 @@ if ($pdCanEditPayment && $pdEditRefusal === null && !empty($booking)) {
                         </tbody>
                     </table>
                 </section>
+
+                <?php if ($pdGv !== null):
+                    // Group payment + Group position (owner 2026-12-04, display only; built above from
+                    // rh_group_payments_list + rh_group_room_table). Every figure is labelled with where it comes from.
+                    $gvE = static fn ($v): string => htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8');
+                    $gvM = static fn (float $v): string => htmlspecialchars($pdGv['cur'] . ' ' . number_format($v, 2), ENT_QUOTES, 'UTF-8');
+                    $gvMinus = static fn (float $v): string => $v > BALANCE_TOLERANCE ? '&minus; ' . $gvM($v) : $gvM(0.0);
+                    $gvD = static function (string $d): string {
+                        $t = strtotime($d);
+                        return $t ? date('D j M Y', $t) : htmlspecialchars($d, ENT_QUOTES, 'UTF-8');
+                    };
+                    $gvDT = static function (string $d): string {
+                        $t = strtotime($d);
+                        return $t ? date('D j M Y, H:i', $t) : htmlspecialchars($d, ENT_QUOTES, 'UTF-8');
+                    };
+                    $gvH = static fn (string $tip): string => ' <button type="button" class="wm-help" data-tooltip="' . htmlspecialchars($tip, ENT_QUOTES, 'UTF-8') . '" aria-label="Help">?</button>';
+                    $gvRoomName = static function (array $leg) use ($gvE): string {
+                        $room = trim((string)($leg['room'] ?? ''));
+                        $ref = trim((string)($leg['ref'] ?? ''));
+                        return $gvE($room !== '' ? $room : 'Room') . ($ref !== '' ? ' <span class="rh-page-head__meta">(' . $gvE($ref) . ')</span>' : '');
+                    };
+                    $gvRow = $pdGv['row'];
+                    $gvT = $pdGv['table']['totals'];
+                    $gvN = (int)$gvT['rooms'];
+                ?>
+                    <!-- Group payment -->
+                    <section class="rh-panel pd-group">
+                        <div class="rh-panel__head">
+                            <h2 class="rh-panel__title">Group payment</h2>
+                            <span class="rh-page-head__meta">Group <?php echo $gvE($pdGroup['ref']); ?> &middot; <?php echo $gvN; ?> rooms</span>
+                        </div>
+                        <?php if ($gvRow === null): ?>
+                            <p class="rh-empty">This payment line was not found among the group&#39;s payments.</p>
+                        <?php else: ?>
+                            <table class="rh-kv no-auto-pagination">
+                                <tbody>
+                                    <?php if (!$gvRow['counted']): ?>
+                                        <tr><th scope="row">Not counted<?php echo $gvH('This entry is not part of what has been paid (for example it is still pending), so it is in no total on this page or on Booking details.'); ?></th>
+                                            <td class="pd-group__nc"><?php echo $gvE($gvRow['not_counted_text']); ?></td></tr>
+                                    <?php elseif ($gvRow['kind'] === 'credit_note'): ?>
+                                        <tr><th scope="row">Paid from credit<?php echo $gvH('Paid with a credit note: credit the guest already held was used. No new money came in.'); ?></th>
+                                            <td><?php echo $gvM((float)$gvRow['amount']); ?><div class="rh-page-head__meta">Credit already held was used<?php echo $gvRow['credit_note_number'] !== '' ? ' (' . $gvE($gvRow['credit_note_number']) . ')' : ''; ?>; no new money came in.</div></td></tr>
+                                    <?php else: ?>
+                                        <tr><th scope="row"><?php echo $gvRow['kind'] === 'group' ? 'Whole amount received' : 'Amount received'; ?><?php echo $gvH($gvRow['kind'] === 'group'
+                                            ? 'The whole payment as it was taken: every room\'s share below added together (VAT and levy included).'
+                                            : 'The money received on this payment line.'); ?></th>
+                                            <td><strong><?php echo $gvM((float)$gvRow['amount']); ?></strong> &middot; <?php echo $gvE($gvRow['method']); ?></td></tr>
+                                    <?php endif; ?>
+                                    <tr><th scope="row">Paid on<?php echo $gvH('The payment date entered on the payment: the day the money was paid. Totals by date count it on this day.'); ?></th>
+                                        <td><?php echo $gvD((string)$gvRow['date']); ?></td></tr>
+                                    <tr><th scope="row">Entered on<?php echo $gvH('When the payment was typed into the system, and by whom. It can be later than the day the money was paid.'); ?></th>
+                                        <td><?php echo $gvDT((string)$gvRow['entered']); ?> by <?php echo $gvE($pdReceivedBy !== '' ? $pdReceivedBy : 'System'); ?>
+                                            <?php if ($pdGv['entered_days'] > 0): ?>
+                                                <div class="rh-page-head__meta"><strong>Entered <?php echo (int)$pdGv['entered_days']; ?> day<?php echo $pdGv['entered_days'] === 1 ? '' : 's'; ?> after the payment date.</strong></div>
+                                            <?php elseif ($pdGv['entered_days'] < 0): ?>
+                                                <div class="rh-page-head__meta"><strong>Entered <?php echo -(int)$pdGv['entered_days']; ?> day<?php echo $pdGv['entered_days'] === -1 ? '' : 's'; ?> before the payment date.</strong></div>
+                                            <?php endif; ?></td></tr>
+                                    <tr><th scope="row">Split<?php echo $gvH('Whether this payment was shared across the rooms of the group or taken for one room.'); ?></th>
+                                        <td>
+                                            <?php if (!$gvRow['counted']): ?>
+                                                Not counted, so it is not split and is in no total.
+                                            <?php elseif ($gvRow['kind'] === 'group'): ?>
+                                                Split across <?php echo count($gvRow['legs']); ?> rooms; each room&#39;s share is its own payment line with its own receipt.
+                                            <?php elseif ($gvRow['kind'] === 'credit_note'): ?>
+                                                Used for this room only.
+                                            <?php else: ?>
+                                                Taken for this room only; not split across the group.
+                                            <?php endif; ?>
+                                            <?php if ($gvRow['kind'] === 'group' && $gvRow['note_amount'] !== null && abs((float)$gvRow['note_amount'] - (float)$gvRow['amount']) > BALANCE_TOLERANCE): ?>
+                                                <div class="rh-page-head__meta">Recorded as <?php echo $gvM((float)$gvRow['note_amount']); ?> for the whole group; the shares below are what is on this group&#39;s rooms now.</div>
+                                            <?php endif; ?>
+                                        </td></tr>
+                                </tbody>
+                            </table>
+                            <?php if ($gvRow['kind'] === 'group'): ?>
+                                <div class="acct-table-wrap">
+                                    <table class="acct-table pd-group__table no-auto-pagination">
+                                        <thead>
+                                            <tr>
+                                                <th>Room<?php echo $gvH('The room of the group this share went to, with its booking reference.'); ?></th>
+                                                <th class="num">Share<?php echo $gvH('The part of the whole payment put on this room (its own payment line).'); ?></th>
+                                                <th>Receipt<?php echo $gvH('The receipt number of this room\'s share.'); ?></th>
+                                                <th aria-label="Payment line"></th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            <?php foreach ($gvRow['legs'] as $gvL): $gvMine = (int)$gvL['payment_id'] === (int)$paymentId; ?>
+                                                <tr<?php echo $gvMine ? ' class="pd-group__mine"' : ''; ?>>
+                                                    <td data-label="Room"><?php echo $gvRoomName($gvL); ?></td>
+                                                    <td data-label="Share" class="num"><strong><?php echo $gvM((float)$gvL['amount']); ?></strong></td>
+                                                    <td data-label="Receipt"><?php echo $gvL['receipt'] !== '' ? $gvE($gvL['receipt']) : '&mdash;'; ?></td>
+                                                    <td data-label="Open"><?php if ($gvMine): ?><span class="rh-pill rh-pill--muted">this payment</span><?php else: ?><a class="rh-mini-link" href="payment-details.php?id=<?php echo (int)$gvL['payment_id']; ?>"><?php echo $gvE($gvL['payment_reference']); ?></a><?php endif; ?></td>
+                                                </tr>
+                                            <?php endforeach; ?>
+                                        </tbody>
+                                        <tfoot>
+                                            <tr><th>Whole payment</th><th class="num"><?php echo $gvM((float)$gvRow['amount']); ?></th><th colspan="2"></th></tr>
+                                        </tfoot>
+                                    </table>
+                                </div>
+                            <?php endif; ?>
+                        <?php endif; ?>
+                    </section>
+
+                    <!-- Group position -->
+                    <?php
+                    $gvRoomsWords = [];
+                    foreach ($pdGv['table']['rows'] as $gvRr) {
+                        $gvRoomsWords[] = trim($gvRr['room'] . ' ' . $gvRr['room_number']) . ' (' . $gvRr['ref'] . ', ' . str_replace('-', ' ', $gvRr['status']) . ')';
+                    }
+                    ?>
+                    <section class="rh-panel pd-group">
+                        <div class="rh-panel__head">
+                            <h2 class="rh-panel__title">Group position</h2>
+                            <span class="rh-page-head__meta">All <?php echo $gvN; ?> rooms, any status</span>
+                        </div>
+                        <table class="rh-kv no-auto-pagination">
+                            <tbody>
+                                <tr><th scope="row">Rooms counted<?php echo $gvH('Every room of the group that is not deleted, whatever its status (checked out, cancelled and no-show rooms included). The same rooms as the table on Booking details.'); ?></th>
+                                    <td><?php echo $gvE(implode('; ', $gvRoomsWords)); ?></td></tr>
+                                <tr><th scope="row">Money received<?php echo $gvH('All counted payments of every room of the group added together (listed by date below). Entries that are not counted are left out.'); ?></th>
+                                    <td><?php echo $gvM($pdGv['received']); ?></td></tr>
+                                <tr><th scope="row">Refunds paid out<?php echo $gvH('Money given back to the guest from any room of the group (refunds completed or being paid out), listed by the day paid out below.'); ?></th>
+                                    <td><?php echo $gvMinus((float)$gvT['refunds']); ?></td></tr>
+                                <tr><th scope="row">Moved to a credit note<?php echo $gvH('Money taken off a room and kept for the guest on a credit note, listed below with its date.'); ?></th>
+                                    <td><?php echo $gvMinus((float)$pdGv['cn_total']); ?></td></tr>
+                                <?php if (abs((float)$pdGv['paid_gap']) > BALANCE_TOLERANCE): ?>
+                                    <tr class="pd-group__gap"><th scope="row">Not matched<?php echo $gvH('The difference between the lines above and the Paid figure of the rooms. Shown so it gets checked, never hidden.'); ?></th>
+                                        <td><?php echo $gvM((float)$pdGv['paid_gap']); ?></td></tr>
+                                <?php endif; ?>
+                                <tr class="pd-group__sum"><th scope="row">Paid (after refunds)<?php echo $gvH('Money received less money paid back or moved to a credit note: the Paid of all rooms on Booking details.'); ?></th>
+                                    <td><strong><?php echo $gvM((float)$gvT['paid']); ?></strong></td></tr>
+                                <tr><th scope="row">Billed, all <?php echo $gvN; ?> rooms<?php echo $gvH('Every room\'s bill added together (each room\'s Booking details total, extras included).'); ?></th>
+                                    <td><?php echo $gvM((float)$gvT['billed']); ?></td></tr>
+                                <tr><th scope="row">Less paid (after refunds)<?php echo $gvH('The Paid figure above.'); ?></th>
+                                    <td><?php echo $gvMinus((float)$gvT['paid']); ?></td></tr>
+                                <tr class="pd-group__sum"><th scope="row">Left to pay, whole group<?php echo $gvH('Billed less paid for the whole group. Below zero means more was paid than billed.'); ?></th>
+                                    <td><strong><?php echo $gvM((float)$pdGv['left_calc']); ?></strong>
+                                        <?php if ((float)$gvT['credit'] > BALANCE_TOLERANCE): ?>
+                                            <div class="rh-page-head__meta">Made of <?php echo $gvM((float)$gvT['owed']); ?> owed by rooms less <?php echo $gvM((float)$gvT['credit']); ?> credit held on rooms (paid above a room&#39;s bill).</div>
+                                        <?php endif; ?></td></tr>
+                                <?php if (abs((float)$pdGv['left_gap']) > BALANCE_TOLERANCE): ?>
+                                    <tr class="pd-group__gap"><th scope="row">Not matched<?php echo $gvH('The difference between billed less paid and what the rooms show as owed less credit. Shown so it gets checked, never hidden.'); ?></th>
+                                        <td><?php echo $gvM((float)$pdGv['left_gap']); ?></td></tr>
+                                <?php endif; ?>
+                                <?php if ((float)$gvT['credit'] > BALANCE_TOLERANCE): ?>
+                                    <tr><th scope="row">Credit held<?php echo $gvH('Money paid above a room\'s bill, held for the guest (Credit on Booking details).'); ?></th>
+                                        <td><?php echo $gvM((float)$gvT['credit']); ?></td></tr>
+                                <?php endif; ?>
+                            </tbody>
+                        </table>
+
+                        <h3 class="pd-group__sub">Payments of this group, by date<?php echo $gvH('Every payment for the rooms of this group, one row per payment as it was taken, oldest first. Greyed rows are not counted and are in no total.'); ?></h3>
+                        <?php
+                        $gvListRows = array_values(array_filter($pdGv['list']['rows'], static fn ($r) => $r['counted'] || $r['needs_action']));
+                        ?>
+                        <?php if (!$gvListRows): ?>
+                            <p class="rh-empty">No payments recorded for this group yet.</p>
+                        <?php else: ?>
+                            <div class="acct-table-wrap">
+                                <table class="acct-table pd-group__table no-auto-pagination">
+                                    <thead>
+                                        <tr>
+                                            <th>Paid on<?php echo $gvH('The payment date entered on the payment.'); ?></th>
+                                            <th>Entered<?php echo $gvH('The day the payment was typed into the system.'); ?></th>
+                                            <th>Method<?php echo $gvH('How the money was paid. Credit note: credit already held was used, no new money came in.'); ?></th>
+                                            <th class="num">Amount<?php echo $gvH('The whole payment: for a whole-group payment, all the rooms\' shares added together.'); ?></th>
+                                            <th>Split per room<?php echo $gvH('Which rooms the payment went to and how much each got, with each share\'s receipt.'); ?></th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        <?php foreach ($gvListRows as $gvP):
+                                            $gvHere = false;
+                                            foreach ($gvP['legs'] as $gvL) { if ((int)$gvL['payment_id'] === (int)$paymentId) { $gvHere = true; } }
+                                            $gvCls = trim(($gvP['counted'] ? '' : 'is-not-counted') . ($gvHere ? ' pd-group__mine' : ''));
+                                        ?>
+                                            <tr<?php echo $gvCls !== '' ? ' class="' . $gvCls . '"' : ''; ?>>
+                                                <td data-label="Paid on"><?php echo $gvD((string)$gvP['date']); ?></td>
+                                                <td data-label="Entered"><?php echo $gvD(substr((string)$gvP['entered'], 0, 10)); ?></td>
+                                                <td data-label="Method"><?php echo $gvE($gvP['method']); ?></td>
+                                                <td data-label="Amount" class="num"><?php echo $gvP['counted'] ? '<strong>' . $gvM((float)$gvP['amount']) . '</strong>' : $gvM((float)$gvP['amount']); ?></td>
+                                                <td data-label="Split per room">
+                                                    <?php if (!$gvP['counted']): ?>
+                                                        <span class="pd-group__nc-text">Not counted: <?php echo $gvE($gvP['status']); ?>, entered <?php echo $gvD(substr((string)$gvP['entered'], 0, 10)); ?>. Not in any total.</span>
+                                                        <div><?php echo $gvRoomName($gvP['legs'][0]); ?></div>
+                                                    <?php else: ?>
+                                                        <?php foreach ($gvP['legs'] as $gvL): ?>
+                                                            <div><?php echo $gvRoomName($gvL); ?>: <?php echo $gvM((float)$gvL['amount']); ?><?php echo $gvL['receipt'] !== '' ? ' &middot; ' . $gvE($gvL['receipt']) : ''; ?></div>
+                                                        <?php endforeach; ?>
+                                                    <?php endif; ?>
+                                                    <?php if ($gvHere): ?><span class="rh-pill rh-pill--muted">includes this payment</span><?php endif; ?>
+                                                </td>
+                                            </tr>
+                                        <?php endforeach; ?>
+                                    </tbody>
+                                    <tfoot>
+                                        <tr><th colspan="3">Money received (counted rows only)</th><th class="num"><?php echo $gvM($pdGv['received']); ?></th><th></th></tr>
+                                    </tfoot>
+                                </table>
+                            </div>
+                        <?php endif; ?>
+
+                        <?php if ($pdGv['deductions']): ?>
+                            <h3 class="pd-group__sub">Money taken back off the group<?php echo $gvH('Refunds and moves to a credit note on any room of the group, dated by the day the money was paid out. A refund still waiting is listed greyed and is not taken off yet.'); ?></h3>
+                            <div class="acct-table-wrap">
+                                <table class="acct-table pd-group__table no-auto-pagination">
+                                    <thead>
+                                        <tr>
+                                            <th>Date<?php echo $gvH('The day the money was paid out (a refund waiting shows the day it was asked for).'); ?></th>
+                                            <th>Room<?php echo $gvH('The room of the group the money was taken off.'); ?></th>
+                                            <th>What<?php echo $gvH('Refund paid out to the guest, or moved to a credit note (kept as guest credit).'); ?></th>
+                                            <th class="num">Amount<?php echo $gvH('The amount taken off that room\'s Paid.'); ?></th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        <?php foreach ($pdGv['deductions'] as $gvR):
+                                            $gvRs = (string)$gvR['refund_status'];
+                                            $gvRm = $pdGv['rooms'][(int)$gvR['booking_id']] ?? ['room' => '', 'room_number' => '', 'ref' => ''];
+                                            $gvWaiting = $gvRs === 'pending';
+                                        ?>
+                                            <tr<?php echo $gvWaiting ? ' class="is-not-counted"' : ''; ?>>
+                                                <td data-label="Date"><?php echo $gvD((string)($gvWaiting ? $gvR['payment_date'] : $gvR['count_day'])); ?></td>
+                                                <td data-label="Room"><?php echo $gvRoomName(['room' => trim($gvRm['room'] . ' ' . $gvRm['room_number']), 'ref' => $gvRm['ref']]); ?></td>
+                                                <td data-label="What"><?php echo (string)$gvR['payment_method'] === 'credit_note' ? 'Moved to a credit note' : 'Refund paid out'; ?><?php echo $gvRs === 'processing' ? ' (being paid out)' : ''; ?><?php echo $gvWaiting ? ' (waiting, not taken off yet)' : ''; ?>
+                                                    &middot; <a class="rh-mini-link" href="payment-details.php?id=<?php echo (int)$gvR['id']; ?>"><?php echo $gvE($gvR['payment_reference']); ?></a></td>
+                                                <td data-label="Amount" class="num"><?php echo $gvWaiting ? $gvM((float)$gvR['total_amount']) : '&minus; ' . $gvM((float)$gvR['total_amount']); ?></td>
+                                            </tr>
+                                        <?php endforeach; ?>
+                                    </tbody>
+                                </table>
+                            </div>
+                        <?php endif; ?>
+                    </section>
+                <?php endif; ?>
 
                 <!-- Amount breakdown -->
                 <section class="rh-panel">

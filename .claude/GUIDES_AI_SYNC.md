@@ -45,6 +45,17 @@ when prompted."
   Assistant button. Guides: steps naming "Apply Filters", "Show", "Search" buttons on those pages. Manager Guides: Money guide
   screenshots of Payments/Invoices filters. Assistant: no overlap.
 
+- 2026-12-04 Group payments made clear (owner FEATURE after the Fanny Majeka case; commit "Group payments clarity" in both
+  repos, display only). Staff SEE: Payment details of a group room's payment now says "This room's share / This room's total /
+  This room owes", and has a "Group payment" panel (whole amount, Paid on vs Entered on with "Entered N days after", who entered
+  it, the split per room with each receipt) and a "Group position" panel (rooms counted, money received, refunds paid out,
+  moved to a credit note, paid after refunds, billed for all rooms, left to pay; every payment of the group by date; not-counted
+  entries greyed and in no total). Bookings list: the Payment pill popup lists every payment by date (recorded date when later,
+  a group room's share of the whole-group amount), refunds by payout day, pending entries as not counted, and an "Extras and
+  changes on the bill" line so total - paid = balance due. Guides: group payment / payment details pages. Manager Guides:
+  Money guide (how to read a group payment). Assistant: "how much did the group pay / when" answers should use the same split
+  and dates.
+
 ## Done 2026-12-03 (2) (owner: "Write them now and fix the small gaps"; commits "POS barcode scanning" + "Barcode scanning gaps + Selling by barcode guides" in both repos)
 
 - 2026-12-03 Till barcode scanning quick and exact (Liwonde 9c368d5 / Rosalyn's a5803ab) + gap fixes (same day): staff

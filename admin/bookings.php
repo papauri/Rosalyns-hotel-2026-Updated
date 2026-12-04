@@ -4400,6 +4400,8 @@ require_once __DIR__ . '/../includes/booking-group-ops.php'; // G4: rh_group_can
                                 // query per log table for the page's closed / in-house rows (admin/includes/booking-status-info.php).
                                 require_once __DIR__ . '/includes/booking-status-info.php';
                                 $bk_status_ev = rh_bk_status_events($pdo, $bookings);
+                                // Payment pill dated lines (owner 2026-12-04): every listed booking's room payments in ONE read-only query.
+                                $bk_pay_rows = rh_bk_pay_rows($pdo, $bookings);
                                 try { $bk_pending_hours = rh_pending_expiry_hours($pdo); } catch (Throwable $e) { $bk_pending_hours = max(0, min(720, (int)getSetting('pending_expiry_hours', 48))); } // the same rule as _expireStalePendingBookings
                                 ?>
                                 <?php foreach ($bookings as $booking): ?>
@@ -4536,6 +4538,9 @@ require_once __DIR__ . '/../includes/booking-group-ops.php'; // G4: rh_group_can
                                             $bk_pay_pill = $is_deleted_row ? '' : rh_bk_pill_info_attrs(rh_bk_pay_info($booking, [
                                                 'currency' => $currency_symbol, 'total' => rh_booking_full_total($booking), 'left' => $bk_left_shown,
                                                 'group_note' => $bk_grp_note, 'pay' => $bk_pay_state,
+                                                // This room's own balance (the column closes to it), the group's rooms and the dated payment lines.
+                                                'own_left' => $bk_left_to_pay, 'group_balance_rooms' => $bk_grp !== null ? (int)$bk_grp['rooms'] : 0,
+                                                'group_rooms' => (int)($bk_group_rooms[(int)$booking['id']] ?? 1), 'payments' => $bk_pay_rows[(int)$booking['id']] ?? [],
                                                 'arrangement' => $bkBillLabel !== '' ? $bkBillLabel . ' (company pays later)'
                                                     : ($bk_pay_later ? 'May check in before paying' . (trim((string)($booking['checkin_arrangement_note'] ?? '')) !== '' ? ': ' . trim((string)$booking['checkin_arrangement_note']) : '') : ''),
                                             ]), 'Payment ' . ($status_labels[$status] ?? ucfirst($status)) . ': show the figures');
