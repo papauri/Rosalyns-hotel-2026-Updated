@@ -907,3 +907,61 @@ a.ck-daychip--warn:hover { text-decoration: underline; }
 .ck-row__main .ck-flag--return { background: var(--ck-gold-soft); color: var(--ck-gold); }
 .ck-row__main .ck-flag--request { background: var(--ck-info-soft); color: var(--ck-info); }
 .ck-row__main .ck-flag--deposit { background: var(--ck-bad-soft); color: var(--ck-bad); }
+
+/* ---------- Movements rows: fixed columns (owner 2026-12-04 "badge on top of the amount ... misaligned") ----------
+   Each part of a row has its own column of a fixed width, so the room, status, amount and button line up from one row
+   to the next. Parts are placed by name, so rows without a room (room service) keep the same columns. Status and
+   amount sit side by side; a "Pay-later arrangement" chip goes on a line under them. The room chip and the booking line
+   wrap instead of being cut off (room numbers always matter). Phones and small tablets (panel under 620px) keep the stacked layout above. */
+.ck-today { container-type: inline-size; container-name: ckmv; }
+@container ckmv (min-width: 620px) {
+    .ck-today .ck-row {
+        grid-template-columns: 44px minmax(0, 1fr) 236px 92px;
+        grid-template-areas: "lead main meta act" "lead room room act";
+        column-gap: 14px;
+        row-gap: 6px;
+    }
+    .ck-today .ck-row > .ck-avatar,
+    .ck-today .ck-row > .ck-date { grid-area: lead; justify-self: center; align-self: center; }
+    .ck-today .ck-row > .ck-row__main { grid-area: main; }
+    .ck-today .ck-row > .ck-row__main span { white-space: normal; }
+    .ck-today .ck-row > .ck-chip {
+        grid-area: room;
+        justify-self: start;
+        align-items: flex-start;
+        max-width: 100%;
+        margin: 0;
+        border-radius: 10px;
+        white-space: normal;
+        line-height: 1.35;
+    }
+    .ck-today .ck-row > .ck-chip i { margin-top: 2px; }
+    .ck-today .ck-row > .ck-row__meta {
+        grid-area: meta;
+        display: grid;
+        grid-template-columns: 96px minmax(0, 1fr);
+        align-items: center;
+        column-gap: 10px;
+        row-gap: 4px;
+        min-width: 0;
+        margin: 0;
+    }
+    .ck-today .ck-row__meta > .badge { grid-column: 1; justify-self: start; }
+    .ck-today .ck-row__meta > .ck-due,
+    .ck-today .ck-row__meta > .ck-paid {
+        grid-column: 2;
+        justify-self: end;
+        text-align: right;
+        font-variant-numeric: tabular-nums;
+    }
+    .ck-today .ck-row__meta > .ck-chip { grid-column: 1 / -1; justify-self: end; }
+    .ck-today .ck-row > .ck-row__act { grid-area: act; grid-column: auto; justify-content: flex-end; }
+    .ck-today .ck-row__act .ck-btn { width: auto; min-width: 92px; justify-content: center; }
+}
+@container ckmv (min-width: 860px) {
+    .ck-today .ck-row {
+        grid-template-columns: 44px minmax(0, 1fr) minmax(0, 240px) 236px 92px;
+        grid-template-areas: "lead main room meta act";
+        column-gap: 16px;
+    }
+}
