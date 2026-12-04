@@ -356,17 +356,10 @@ $editableTemplates = ['payment_reminder_1', 'payment_reminder_2', 'payment_remin
         .ae-sending, .ae-skipped { background: #e9ecef; color: #495057; }
         .ae-warn { background: #fff3cd; color: #856404; border: 1px solid #ffe08a; border-radius: 10px; padding: 10px 14px; margin-bottom: 12px; }
         .ae-scroll { overflow-x: auto; max-width: 100%; }
-        .ae-filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px 12px; align-items: end; margin: 0 0 10px; }
-        .ae-filters label { display: flex; flex-direction: column; gap: 4px; font-size: 0.8rem; font-weight: 600; min-width: 0; }
-        .ae-filters select, .ae-filters input { width: 100%; min-width: 0; min-height: 44px; box-sizing: border-box; font-weight: 400; }
-        .ae-filters__q { grid-column: span 2; }
-        .ae-filters__actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
-        .ae-filters__actions .btn-submit { min-height: 44px; }
-        .ae-filters__reset { display: inline-flex; align-items: center; min-height: 44px; }
+        /* Filter bar: the shared .rh-filters (admin-uniform.css) */
         .ae-count { margin: 0 0 8px; font-size: 0.85rem; }
         .ae-nowrap { white-space: nowrap; }
         .ae-break { overflow-wrap: anywhere; }
-        @media (max-width: 420px) { .ae-filters__q { grid-column: 1 / -1; } }
     </style>
 </head>
 
@@ -551,41 +544,41 @@ $editableTemplates = ['payment_reminder_1', 'payment_reminder_2', 'payment_remin
         <div class="settings-card" id="ae-activity">
             <h2>Recent activity</h2>
             <?php if ($tableReady): ?>
-                <form method="get" action="automated-emails.php#ae-activity" class="ae-filters" aria-label="Filter the activity list">
-                    <label>Job
-                        <select name="ae_job">
+                <form method="get" action="automated-emails.php#ae-activity" class="ae-filters rh-filters" aria-label="Filter the activity list">
+                    <label class="ae-filters__q rh-filters__search"><span class="rh-visually-hidden">Search</span>
+                        <input type="search" name="ae_q" value="<?php echo $esc($logF['q']); ?>" maxlength="<?php echo (int)RH_AEL_Q_MAX; ?>" placeholder="Search email address, subject, stage, booking ref or ID">
+                    </label>
+                    <label class="rh-inline-field"><span class="rh-inline-field__text">From</span><input type="date" name="ae_from" value="<?php echo $esc($logF['from']); ?>"></label>
+                    <label class="rh-inline-field"><span class="rh-inline-field__text">To</span><input type="date" name="ae_to" value="<?php echo $esc($logF['to']); ?>"></label>
+                    <div class="rh-filters__row">
+<div class="rh-filters__drops">
+                        <label class="rh-fdrop"><span class="rh-visually-hidden">Job</span>
+                            <select name="ae_job">
                             <option value="">Any job</option>
                             <?php foreach ($logJobOptions as $logJk => $logJl): ?>
                                 <option value="<?php echo $esc($logJk); ?>" <?php echo $logF['job'] === $logJk ? 'selected' : ''; ?>><?php echo $esc($logJl); ?></option>
                             <?php endforeach; ?>
                         </select>
-                    </label>
-                    <label>Result
-                        <select name="ae_status">
+                        </label>
+                        <label class="rh-fdrop"><span class="rh-visually-hidden">Result</span>
+                            <select name="ae_status">
                             <option value="">Any result</option>
                             <?php foreach (rh_ael_statuses() as $logSk => $logSl): ?>
                                 <option value="<?php echo $esc($logSk); ?>" <?php echo $logF['status'] === $logSk ? 'selected' : ''; ?>><?php echo $esc($logSl); ?></option>
                             <?php endforeach; ?>
                         </select>
-                    </label>
-                    <label>From
-                        <input type="date" name="ae_from" value="<?php echo $esc($logF['from']); ?>">
-                    </label>
-                    <label>To
-                        <input type="date" name="ae_to" value="<?php echo $esc($logF['to']); ?>">
-                    </label>
-                    <label class="ae-filters__q">Search
-                        <input type="search" name="ae_q" value="<?php echo $esc($logF['q']); ?>" maxlength="<?php echo (int)RH_AEL_Q_MAX; ?>" placeholder="Email address, subject, stage, booking ref or ID">
-                    </label>
+                        </label>
+                    </div>
                     <?php if ($logP['size'] !== 10 || !empty($logP['all'])): ?>
                         <input type="hidden" name="ae_size" value="<?php echo !empty($logP['all']) ? 'all' : (int)$logP['size']; ?>">
                     <?php endif; ?>
-                    <div class="ae-filters__actions">
-                        <button type="submit" class="btn-submit"><i class="fas fa-filter"></i> Show</button>
+                    <div class="ae-filters__actions rh-filters__end">
+                        <button type="submit" class="btn btn-primary rh-fbtn"><i class="fas fa-filter"></i> Filter</button>
                         <?php if ($logF['active']): ?>
-                            <a href="automated-emails.php#ae-activity" class="ae-filters__reset">Reset</a>
+                            <a href="automated-emails.php#ae-activity" class="ae-filters__reset btn btn-secondary rh-fbtn">Clear</a>
                         <?php endif; ?>
                     </div>
+</div>
                 </form>
                 <p class="ae-count"><strong><?php echo $esc(rh_ael_count_line($logP)); ?></strong><?php echo $logF['active'] ? ' for these filters' : ''; ?>.</p>
             <?php endif; ?>

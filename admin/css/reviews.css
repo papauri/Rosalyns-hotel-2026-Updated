@@ -479,11 +479,6 @@
 
 /* Filters bar: prevent search input from forcing overflow */
 @media (max-width: 900px) {
-    .filters-bar {
-        flex-direction: column;
-        align-items: flex-start;
-    }
-
     .filter-group {
         flex-wrap: wrap;
         width: 100%;
@@ -649,11 +644,6 @@
 
     .review-header {
         flex-direction: column;
-    }
-
-    .filters-bar {
-        flex-direction: column;
-        align-items: stretch;
     }
 
     .filter-group {

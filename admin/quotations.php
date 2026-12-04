@@ -545,45 +545,41 @@ try {
         </div>
 
         <!-- Filters -->
-        <form method="GET" class="qt-filters">
-            <div>
-                <label>Search</label>
-                <input type="text" name="search" placeholder="<?php echo $qt_mod_bookings ? 'Guest' : 'Client'; ?> name, email, reference…" value="<?php echo htmlspecialchars($search); ?>">
+        <form method="GET" class="qt-filters rh-filters">
+            <div class="rh-filters__search">
+                <label for="qtFilterSearch" class="rh-visually-hidden">Search</label>
+                <input type="text" id="qtFilterSearch" name="search" placeholder="<?php echo $qt_mod_bookings ? 'Guest' : 'Client'; ?> name, email, reference…" value="<?php echo htmlspecialchars($search); ?>">
             </div>
-            <div>
-                <label>Type</label>
-                <select name="type">
-                    <option value="">All types</option>
-                    <?php if ($qt_mod_bookings || $filter_type === 'room'): ?><option value="room" <?php echo $filter_type === 'room'       ? 'selected' : ''; ?>>Room</option><?php endif; ?>
-                    <?php if ($qt_mod_conf || $filter_type === 'conference'): ?><option value="conference" <?php echo $filter_type === 'conference' ? 'selected' : ''; ?>>Conference</option><?php endif; ?>
-                    <?php if ($qt_mod_events || $filter_type === 'event'): ?><option value="event" <?php echo $filter_type === 'event'      ? 'selected' : ''; ?>>Event</option><?php endif; ?>
-                    <?php $qt_mod_gym = function_exists('moduleEnabled') && moduleEnabled('gym'); ?>
-                    <?php if ($qt_mod_gym || $filter_type === 'gym'): ?><option value="gym" <?php echo $filter_type === 'gym'        ? 'selected' : ''; ?>>Gym</option><?php endif; ?>
-                </select>
+            <label class="rh-inline-field"><span class="rh-inline-field__text">From</span><input type="date" name="from" value="<?php echo htmlspecialchars($filter_from); ?>"></label>
+            <label class="rh-inline-field"><span class="rh-inline-field__text">To</span><input type="date" name="to" value="<?php echo htmlspecialchars($filter_to); ?>"></label>
+            <div class="rh-filters__row">
+<div class="rh-filters__drops">
+                <span class="rh-fdrop">
+                    <select name="type" aria-label="Type">
+                        <option value="">All types</option>
+                        <?php if ($qt_mod_bookings || $filter_type === 'room'): ?><option value="room" <?php echo $filter_type === 'room'       ? 'selected' : ''; ?>>Room</option><?php endif; ?>
+                        <?php if ($qt_mod_conf || $filter_type === 'conference'): ?><option value="conference" <?php echo $filter_type === 'conference' ? 'selected' : ''; ?>>Conference</option><?php endif; ?>
+                        <?php if ($qt_mod_events || $filter_type === 'event'): ?><option value="event" <?php echo $filter_type === 'event'      ? 'selected' : ''; ?>>Event</option><?php endif; ?>
+                        <?php $qt_mod_gym = function_exists('moduleEnabled') && moduleEnabled('gym'); ?>
+                        <?php if ($qt_mod_gym || $filter_type === 'gym'): ?><option value="gym" <?php echo $filter_type === 'gym'        ? 'selected' : ''; ?>>Gym</option><?php endif; ?>
+                    </select>
+                </span>
+                <span class="rh-fdrop">
+                    <select name="status" aria-label="Status">
+                        <option value="">All statuses</option>
+                        <option value="sent" <?php echo $filter_status === 'sent'     ? 'selected' : ''; ?>>Sent</option>
+                        <option value="accepted" <?php echo $filter_status === 'accepted' ? 'selected' : ''; ?>>Accepted</option>
+                        <option value="expired" <?php echo $filter_status === 'expired'  ? 'selected' : ''; ?>>Expired</option>
+                        <option value="declined" <?php echo $filter_status === 'declined' ? 'selected' : ''; ?>>Declined</option>
+                        <option value="converted" <?php echo $filter_status === 'converted' ? 'selected' : ''; ?>>Converted to invoice</option>
+                    </select>
+                </span>
             </div>
-            <div>
-                <label>Status</label>
-                <select name="status">
-                    <option value="">All statuses</option>
-                    <option value="sent" <?php echo $filter_status === 'sent'     ? 'selected' : ''; ?>>Sent</option>
-                    <option value="accepted" <?php echo $filter_status === 'accepted' ? 'selected' : ''; ?>>Accepted</option>
-                    <option value="expired" <?php echo $filter_status === 'expired'  ? 'selected' : ''; ?>>Expired</option>
-                    <option value="declined" <?php echo $filter_status === 'declined' ? 'selected' : ''; ?>>Declined</option>
-                    <option value="converted" <?php echo $filter_status === 'converted' ? 'selected' : ''; ?>>Converted to invoice</option>
-                </select>
+            <div class="filter-actions rh-filters__end">
+                <button type="submit" class="btn btn-primary rh-fbtn"><i class="fas fa-filter"></i> Filter</button>
+                <a href="quotations.php" class="btn btn-secondary rh-fbtn">Clear</a>
             </div>
-            <div>
-                <label>From</label>
-                <input type="date" name="from" value="<?php echo htmlspecialchars($filter_from); ?>">
-            </div>
-            <div>
-                <label>To</label>
-                <input type="date" name="to" value="<?php echo htmlspecialchars($filter_to); ?>">
-            </div>
-            <div class="filter-actions">
-                <button type="submit" class="btn btn-primary" style="font-size:13px;padding:8px 16px;"><i class="fas fa-filter"></i> Filter</button>
-                <a href="quotations.php" class="btn btn-secondary" style="font-size:13px;padding:8px 14px;">Clear</a>
-            </div>
+</div>
         </form>
 
         <?php

@@ -38,6 +38,13 @@ when prompted."
   block, Filter/Clear all at the end. Guides: any step saying "click Tentative" or naming the old button row on Bookings.
   Manager Guides: Bookings guide screenshots of the Bookings toolbar. Assistant: no overlap.
 
+- 2026-12-04 Filter bars standardised (owner PATCH; commit "Filter bars standardised" in both repos). Staff SEE: on Payments,
+  Credit Notes, Automated Emails, Reviews, Invoices and Quotations the filters are search + From/To on top, then the drop-downs
+  with Filter / Clear at the end; buttons say "Filter" and "Clear"; Payments' extra filters sit behind "More filters" (closed until
+  used) and its field help is in "?" tips. Also: the Assistant "N notices" pill now reads "Notices" with a count, beside the
+  Assistant button. Guides: steps naming "Apply Filters", "Show", "Search" buttons on those pages. Manager Guides: Money guide
+  screenshots of Payments/Invoices filters. Assistant: no overlap.
+
 ## Done 2026-12-03 (2) (owner: "Write them now and fix the small gaps"; commits "POS barcode scanning" + "Barcode scanning gaps + Selling by barcode guides" in both repos)
 
 - 2026-12-03 Till barcode scanning quick and exact (Liwonde 9c368d5 / Rosalyn's a5803ab) + gap fixes (same day): staff

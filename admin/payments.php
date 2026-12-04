@@ -787,17 +787,35 @@ $quickActive = function ($s, $e) use ($startDate, $endDate) {
         </details>
 
         <!-- Detailed Filters -->
-        <form method="GET" class="filter-section" data-live-search-form="payments">
+        <form method="GET" class="filter-section rh-filters pay-filters" data-live-search-form="payments">
             <?php echo rh_server_sort_hidden($paySortKey, $paySortDir); ?>
             <?php if ($limit !== 10): // keep the rows-per-page choice when the filters change ?><input type="hidden" name="size" value="<?php echo (int)$limit; ?>"><?php endif; ?>
             <?php if ($refundStatus !== ''): // keep the refund-status filter when the other filters change ?>
             <input type="hidden" name="refund_status" value="<?php echo htmlspecialchars($refundStatus); ?>">
             <?php if ($scopeKeep): ?><input type="hidden" name="scope" value="modules"><?php endif; ?>
             <?php endif; ?>
-            <div class="filter-form">
-                <div class="filter-group">
-                    <label><?php echo $mod_bookings ? 'Booking Type' : 'Payment Source'; ?></label>
-                    <select name="booking_type">
+            <?php
+            // More filters (step 8g): closed until one of them is in use; the button sits in the end group with Filter and
+            // Reset. Room-only filters show when room bookings are switched on (or one is already set).
+            $payShowRoomFilters = $mod_bookings || $payBookingStatus !== '' || $payGroup !== '' || $payRoomType > 0;
+            $payShowStatusFilter = $payShowRoomFilters || $mod_conference || $mod_gym || $mod_events;
+            ?>
+            <div class="rh-filters__search">
+                <label for="payFSearch" class="rh-visually-hidden">Quick search</label>
+                <input type="text" id="payFSearch" name="search_text" value="<?php echo htmlspecialchars($searchText); ?>" data-live-search-input="payments" placeholder="Search ref, guest, email, phone or amount">
+            </div>
+            <label class="rh-inline-field"><span class="rh-inline-field__text">From</span><input type="date" name="start_date" value="<?php echo htmlspecialchars($startDate); ?>" title="First payment date to show (that day included)"></label>
+            <label class="rh-inline-field"><span class="rh-inline-field__text">To</span><input type="date" name="end_date" value="<?php echo htmlspecialchars($endDate); ?>" title="Last payment date to show (that day included)"></label>
+            <div class="pay-more<?php echo $payMoreActive ? ' is-open' : ''; ?>">
+<div class="rh-filters__row">
+<div class="rh-filters__drops">
+                <span class="rh-fdrop">
+                    <label for="payFBookingId" class="rh-visually-hidden">Booking ID</label>
+                    <input type="number" name="booking_id" id="payFBookingId" value="<?php echo $bookingId ? (int)$bookingId : ''; ?>" placeholder="Booking ID">
+                </span>
+                <span class="rh-fdrop">
+                    <label for="payFType" class="rh-visually-hidden"><?php echo $mod_bookings ? 'Booking Type' : 'Payment Source'; ?></label>
+                    <select name="booking_type" id="payFType">
                         <option value="">All Types</option>
                         <?php if ($mod_bookings || $bookingType === 'room'): ?><option value="room" <?php echo $bookingType === 'room' ? 'selected' : ''; ?>>Room</option><?php endif; ?>
                         <?php if ($mod_conference || $bookingType === 'conference'): ?><option value="conference" <?php echo $bookingType === 'conference' ? 'selected' : ''; ?>>Conference</option><?php endif; ?>
@@ -805,21 +823,10 @@ $quickActive = function ($s, $e) use ($startDate, $endDate) {
                         <?php if ($mod_gym || $bookingType === 'gym'): ?><option value="gym" <?php echo $bookingType === 'gym' ? 'selected' : ''; ?>>Gym</option><?php endif; ?>
                         <?php if ($mod_events || $bookingType === 'event'): ?><option value="event" <?php echo $bookingType === 'event' ? 'selected' : ''; ?>>Event</option><?php endif; ?>
                     </select>
-                </div>
-
-                <div class="filter-group">
-                    <label>Booking ID</label>
-                    <input type="number" name="booking_id" value="<?php echo $bookingId ? (int)$bookingId : ''; ?>" placeholder="Enter ID">
-                </div>
-
-                <div class="filter-group">
-                    <label>Quick Search</label>
-                    <input type="text" name="search_text" value="<?php echo htmlspecialchars($searchText); ?>" data-live-search-input="payments" placeholder="Ref, guest, email, phone, amount">
-                </div>
-
-                <div class="filter-group">
-                    <label>Status <i class="help" data-tip="Pending and Partial (to be confirmed): payment entries saved before 4 Dec 2026 that were never marked as received, so they are not counted as paid. We do not know yet if the money arrived. Open each one with Edit and choose Money received (it is in the bank or in hand) or Cancel this entry (it never came, or it was entered again as a new payment). New payments are always saved as received." aria-label="What to be confirmed means" tabindex="0" role="button">?</i></label>
-                    <select name="status">
+                </span>
+                <span class="rh-fdrop">
+                    <label for="payFStatus" class="rh-visually-hidden">Status</label>
+                    <select name="status" id="payFStatus">
                         <option value="">All Statuses</option>
                         <option value="received" <?php echo $status === 'received' ? 'selected' : ''; ?>>Received (money in, refunds left out)</option>
                         <option value="pending_partial" <?php echo $status === 'pending_partial' ? 'selected' : ''; ?>>Pending or partial (to be confirmed)</option>
@@ -831,11 +838,11 @@ $quickActive = function ($s, $e) use ($startDate, $endDate) {
                         <option value="refunded" <?php echo $status === 'refunded' ? 'selected' : ''; ?>>Refunded</option>
                         <option value="cancelled" <?php echo $status === 'cancelled' ? 'selected' : ''; ?>>Cancelled</option>
                     </select>
-                </div>
-
-                <div class="filter-group">
-                    <label>Payment Method</label>
-                    <select name="payment_method">
+                    <i class="help" data-tip="Pending and Partial (to be confirmed): payment entries saved before 4 Dec 2026 that were never marked as received, so they are not counted as paid. We do not know yet if the money arrived. Open each one with Edit and choose Money received (it is in the bank or in hand) or Cancel this entry (it never came, or it was entered again as a new payment). New payments are always saved as received." aria-label="What to be confirmed means" tabindex="0" role="button">?</i>
+                </span>
+                <span class="rh-fdrop">
+                    <label for="payFMethod" class="rh-visually-hidden">Payment Method</label>
+                    <select name="payment_method" id="payFMethod">
                         <option value="">All Methods</option>
                         <?php foreach ($paymentMethods as $method): ?>
                             <option value="<?php echo htmlspecialchars($method); ?>" <?php echo $paymentMethod === $method ? 'selected' : ''; ?>>
@@ -843,114 +850,98 @@ $quickActive = function ($s, $e) use ($startDate, $endDate) {
                             </option>
                         <?php endforeach; ?>
                     </select>
-                </div>
+                </span>
+            </div>
 
-                <div class="filter-group">
-                    <label>Start Date</label>
-                    <input type="date" name="start_date" value="<?php echo htmlspecialchars($startDate); ?>">
-                </div>
-
-                <div class="filter-group">
-                    <label>End Date</label>
-                    <input type="date" name="end_date" value="<?php echo htmlspecialchars($endDate); ?>">
-                </div>
-
-                <?php
-                // More filters (step 8g): always shown from 641px up; on phones folded behind one button, open when
-                // one of them is on. Room-only filters show when room bookings are switched on (or one is already set).
-                $payShowRoomFilters = $mod_bookings || $payBookingStatus !== '' || $payGroup !== '' || $payRoomType > 0;
-                $payShowStatusFilter = $payShowRoomFilters || $mod_conference || $mod_gym || $mod_events;
-                ?>
-                <div class="pay-more<?php echo $payMoreActive ? ' is-open' : ''; ?>">
-                    <button type="button" class="btn-reset pay-more__toggle" aria-expanded="<?php echo $payMoreActive ? 'true' : 'false'; ?>" aria-controls="payMoreFilters">
+                            <div class="rh-filters__end">
+                    <button type="button" class="btn btn-secondary rh-fbtn rh-fbtn--toggle pay-more__toggle" aria-expanded="<?php echo $payMoreActive ? 'true' : 'false'; ?>" aria-controls="payMoreFilters">
                         <i class="fas fa-sliders" aria-hidden="true"></i> More filters<?php echo $payMoreCount > 0 ? ' (' . (int)$payMoreCount . ' on)' : ''; ?>
                     </button>
-                    <div class="filter-form pay-more__body" id="payMoreFilters">
-                        <div class="filter-group">
-                            <label for="payFDirection">Money in or out</label>
-                            <select name="direction" id="payFDirection">
-                                <option value="">Both</option>
-                                <?php foreach (rh_fin_pay_directions() as $k => $lbl): ?>
-                                    <option value="<?php echo htmlspecialchars($k); ?>" <?php echo $payDirection === $k ? 'selected' : ''; ?>><?php echo htmlspecialchars($lbl); ?></option>
-                                <?php endforeach; ?>
-                            </select>
-                            <small class="pay-filter-help">Money in: payments received. Refunds: money paid back, dated by the day it was paid out.</small>
-                        </div>
-
-                        <?php if ($payShowStatusFilter): ?>
-                        <div class="filter-group">
-                            <label for="payFBookingStatus">Booking status</label>
-                            <select name="booking_status" id="payFBookingStatus">
-                                <option value="">Any status</option>
-                                <?php foreach (rh_fin_pay_booking_statuses() as $k => $lbl):
-                                    if ($k !== 'cancelled' && !$payShowRoomFilters) { continue; } ?>
-                                    <option value="<?php echo htmlspecialchars($k); ?>" <?php echo $payBookingStatus === $k ? 'selected' : ''; ?>><?php echo htmlspecialchars($lbl); ?></option>
-                                <?php endforeach; ?>
-                            </select>
-                            <small class="pay-filter-help">The status of the booking the money is for, as it stands today. Cancelled also covers conference, gym and event bookings.</small>
-                        </div>
-                        <?php endif; ?>
-
-                        <?php if ($payShowRoomFilters && $payGroupKinds !== []): ?>
-                        <div class="filter-group">
-                            <label for="payFGroup">Group or company</label>
-                            <select name="group" id="payFGroup">
-                                <option value="">All bookings</option>
-                                <?php foreach ($payGroupKinds as $k => $lbl): ?>
-                                    <option value="<?php echo htmlspecialchars($k); ?>" <?php echo $payGroup === $k ? 'selected' : ''; ?>><?php echo htmlspecialchars($lbl); ?></option>
-                                <?php endforeach; ?>
-                            </select>
-                            <small class="pay-filter-help">Room bookings made as one group of 2 or more rooms, or billed to a company that pays later.</small>
-                        </div>
-                        <?php endif; ?>
-
-                        <?php if ($payStaff !== []): ?>
-                        <div class="filter-group">
-                            <label for="payFRecordedBy">Recorded by</label>
-                            <select name="recorded_by" id="payFRecordedBy">
-                                <option value="">Anyone</option>
-                                <?php foreach ($payStaff as $sid => $sInfo): ?>
-                                    <option value="<?php echo (int)$sid; ?>" <?php echo $payRecordedBy === (int)$sid ? 'selected' : ''; ?>><?php echo htmlspecialchars($sInfo['name']); ?></option>
-                                <?php endforeach; ?>
-                            </select>
-                            <small class="pay-filter-help">The staff member who took the payment or recorded the refund (shown as Received by on the payment).</small>
-                        </div>
-                        <?php endif; ?>
-
-                        <?php if ($payShowRoomFilters && $payRoomTypes !== []): ?>
-                        <div class="filter-group">
-                            <label for="payFRoomType">Room type</label>
-                            <select name="room_type" id="payFRoomType">
-                                <option value="">All room types</option>
-                                <?php foreach ($payRoomTypes as $rid => $rName): ?>
-                                    <option value="<?php echo (int)$rid; ?>" <?php echo $payRoomType === (int)$rid ? 'selected' : ''; ?>><?php echo htmlspecialchars($rName); ?></option>
-                                <?php endforeach; ?>
-                            </select>
-                            <small class="pay-filter-help">Room payments only: the room type on the booking.</small>
-                        </div>
-                        <?php endif; ?>
-
-                        <div class="filter-group">
-                            <label for="payFAmountFrom">Amount from</label>
-                            <input type="number" name="amount_from" id="payFAmountFrom" min="0" step="0.01" inputmode="decimal" value="<?php echo htmlspecialchars($payAmountFrom); ?>" placeholder="e.g. 50000">
-                            <small class="pay-filter-help">The Amount column, VAT included. A refund counts by the amount paid back.</small>
-                        </div>
-
-                        <div class="filter-group">
-                            <label for="payFAmountTo">Amount to</label>
-                            <input type="number" name="amount_to" id="payFAmountTo" min="0" step="0.01" inputmode="decimal" value="<?php echo htmlspecialchars($payAmountTo); ?>" placeholder="e.g. 500000">
-                            <small class="pay-filter-help">Both amounts are included. Leave a box empty for no limit.</small>
-                        </div>
-                    </div>
-                </div>
-
-                <div class="filter-actions">
-                    <button type="submit" class="btn-filter">
+                    <button type="submit" class="btn btn-primary rh-fbtn">
                         <i class="fas fa-filter"></i> Filter
                     </button>
-                    <a href="payments.php" class="btn-reset" style="padding: 10px 20px; border-radius: var(--radius); text-decoration: none; display: inline-block;">
+                    <a href="payments.php" class="btn btn-secondary rh-fbtn">
                         <i class="fas fa-times"></i> Reset
                     </a>
+                </div>
+</div>
+                <div class="pay-more__body" id="payMoreFilters">
+                    <span class="rh-fdrop">
+                        <label for="payFDirection" class="rh-visually-hidden">Money in or out</label>
+                        <select name="direction" id="payFDirection">
+                            <option value="">Money in and out</option>
+                            <?php foreach (rh_fin_pay_directions() as $k => $lbl): ?>
+                                <option value="<?php echo htmlspecialchars($k); ?>" <?php echo $payDirection === $k ? 'selected' : ''; ?>><?php echo htmlspecialchars($lbl); ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                        <i class="help" data-tip="Money in or out. Money in: payments received. Refunds: money paid back, dated by the day it was paid out." aria-label="About money in or out" tabindex="0" role="button">?</i>
+                    </span>
+
+                    <?php if ($payShowStatusFilter): ?>
+                    <span class="rh-fdrop">
+                        <label for="payFBookingStatus" class="rh-visually-hidden">Booking status</label>
+                        <select name="booking_status" id="payFBookingStatus">
+                            <option value="">Any booking status</option>
+                            <?php foreach (rh_fin_pay_booking_statuses() as $k => $lbl):
+                                if ($k !== 'cancelled' && !$payShowRoomFilters) { continue; } ?>
+                                <option value="<?php echo htmlspecialchars($k); ?>" <?php echo $payBookingStatus === $k ? 'selected' : ''; ?>><?php echo htmlspecialchars($lbl); ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                        <i class="help" data-tip="Booking status. The status of the booking the money is for, as it stands today. Cancelled also covers conference, gym and event bookings." aria-label="About booking status" tabindex="0" role="button">?</i>
+                    </span>
+                    <?php endif; ?>
+
+                    <?php if ($payShowRoomFilters && $payGroupKinds !== []): ?>
+                    <span class="rh-fdrop">
+                        <label for="payFGroup" class="rh-visually-hidden">Group or company</label>
+                        <select name="group" id="payFGroup">
+                            <option value="">Group or company: any</option>
+                            <?php foreach ($payGroupKinds as $k => $lbl): ?>
+                                <option value="<?php echo htmlspecialchars($k); ?>" <?php echo $payGroup === $k ? 'selected' : ''; ?>><?php echo htmlspecialchars($lbl); ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                        <i class="help" data-tip="Group or company. Room bookings made as one group of 2 or more rooms, or billed to a company that pays later." aria-label="About group or company" tabindex="0" role="button">?</i>
+                    </span>
+                    <?php endif; ?>
+
+                    <?php if ($payStaff !== []): ?>
+                    <span class="rh-fdrop">
+                        <label for="payFRecordedBy" class="rh-visually-hidden">Recorded by</label>
+                        <select name="recorded_by" id="payFRecordedBy">
+                            <option value="">Recorded by anyone</option>
+                            <?php foreach ($payStaff as $sid => $sInfo): ?>
+                                <option value="<?php echo (int)$sid; ?>" <?php echo $payRecordedBy === (int)$sid ? 'selected' : ''; ?>><?php echo htmlspecialchars($sInfo['name']); ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                        <i class="help" data-tip="Recorded by. The staff member who took the payment or recorded the refund (shown as Received by on the payment)." aria-label="About recorded by" tabindex="0" role="button">?</i>
+                    </span>
+                    <?php endif; ?>
+
+                    <?php if ($payShowRoomFilters && $payRoomTypes !== []): ?>
+                    <span class="rh-fdrop">
+                        <label for="payFRoomType" class="rh-visually-hidden">Room type</label>
+                        <select name="room_type" id="payFRoomType">
+                            <option value="">All room types</option>
+                            <?php foreach ($payRoomTypes as $rid => $rName): ?>
+                                <option value="<?php echo (int)$rid; ?>" <?php echo $payRoomType === (int)$rid ? 'selected' : ''; ?>><?php echo htmlspecialchars($rName); ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                        <i class="help" data-tip="Room type. Room payments only: the room type on the booking." aria-label="About room type" tabindex="0" role="button">?</i>
+                    </span>
+                    <?php endif; ?>
+
+                    <div class="pay-more__pair">
+                        <span class="rh-fdrop">
+                            <label for="payFAmountFrom" class="rh-visually-hidden">Amount from</label>
+                            <input type="number" name="amount_from" id="payFAmountFrom" min="0" step="0.01" inputmode="decimal" value="<?php echo htmlspecialchars($payAmountFrom); ?>" placeholder="Amount from">
+                            <i class="help" data-tip="Amount from. The Amount column, VAT included. A refund counts by the amount paid back." aria-label="About amount from" tabindex="0" role="button">?</i>
+                        </span>
+                        <span class="rh-fdrop">
+                            <label for="payFAmountTo" class="rh-visually-hidden">Amount to</label>
+                            <input type="number" name="amount_to" id="payFAmountTo" min="0" step="0.01" inputmode="decimal" value="<?php echo htmlspecialchars($payAmountTo); ?>" placeholder="Amount to">
+                            <i class="help" data-tip="Amount to. Both amounts are included. Leave a box empty for no limit." aria-label="About amount to" tabindex="0" role="button">?</i>
+                        </span>
+                    </div>
                 </div>
             </div>
         </form>
@@ -1388,10 +1379,12 @@ $quickActive = function ($s, $e) use ($startDate, $endDate) {
         @media (min-width: 641px) {
             tr[data-row-open] { cursor: pointer; }
         }
-        /* Step 8g More filters: same filter-group fields; a full-width row inside the filter form. */
-        .pay-more { grid-column: 1 / -1; min-width: 0; }
-        .pay-more__toggle { display: none; }
-        .pay-more__body { align-items: start; }
+        /* More filters: the wrapper adds no box (its toggle sits in the shared end group); the extras open as a full-width
+           grid of the same drop-down cells under the main row, closed until one is in use. */
+        .pay-filters .pay-more { display: contents; }
+        .pay-filters .pay-more:not(.is-open) .pay-more__body { display: none; }
+        .pay-filters .pay-more__body { display: grid; grid-template-columns: repeat(auto-fill, minmax(9.5rem, 1fr)); gap: .5rem .6rem; align-items: center; flex: 1 1 100%; order: 2; min-width: 0; }
+        .pay-filters .pay-more__pair { display: contents; }
         /* Payments cards + ledger (owner 2026-12-04): short lines stacked under the figure, no stretched gaps; cells that
            must not break mid-word (references, amounts, dates) stay on one line. */
         .pay-kpis .ck-kpi__sub { margin-top: 0; font-size: 12.5px; line-height: 1.4; }
@@ -1428,9 +1421,7 @@ $quickActive = function ($s, $e) use ($startDate, $endDate) {
         .pay-active-filters__list li > span { overflow-wrap: anywhere; }
         .pay-active-filters__list a { display: inline-flex; align-items: center; gap: 4px; min-height: 32px; padding: 0 8px; }
         @media (max-width: 640px) {
-            .pay-more__toggle { display: inline-flex; align-items: center; justify-content: center; gap: 8px; width: 100%; min-height: 44px; border-radius: var(--radius, 10px); }
-            .pay-more:not(.is-open) .pay-more__body { display: none; }
-            .pay-more.is-open .pay-more__body { margin-top: 8px; }
+            .pay-filters .pay-more__body { grid-template-columns: repeat(2, minmax(0, 1fr)); }
             .pay-active-filters__list a { min-height: 44px; }
         }
     </style>

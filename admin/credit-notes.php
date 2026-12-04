@@ -543,33 +543,43 @@ $modalsHtml = ob_get_clean();
 
         <!-- Filter bar -->
         <div class="filter-section">
-            <form method="get" action="credit-notes.php" class="filter-bar">
+            <form method="get" action="credit-notes.php" class="filter-bar rh-filters">
                 <?php echo rh_server_sort_hidden($cnSortKey, $cnSortDir); ?>
                 <?php if ($limit !== 10): // keep the rows-per-page choice when the filters change ?><input type="hidden" name="size" value="<?php echo (int)$limit; ?>"><?php endif; ?>
-                <input type="text" name="search" class="filter-input" placeholder="Search CN#, guest name, email, booking ref..." value="<?php echo htmlspecialchars($search); ?>">
-                <select name="status" class="filter-select">
-                    <option value="all" <?php if ($filterStatus === 'all') echo ' selected'; ?>>All Statuses</option>
-                    <option value="issued" <?php if ($filterStatus === 'issued') echo ' selected'; ?>>Issued (all but voided)</option>
-                    <option value="open" <?php if ($filterStatus === 'open') echo ' selected'; ?>>Still to use (active or part used)</option>
-                    <option value="redeemed" <?php if ($filterStatus === 'redeemed') echo ' selected'; ?>>Credit used (fully or partly)</option>
-                    <option value="active" <?php if ($filterStatus === 'active') echo ' selected'; ?>>Active</option>
-                    <option value="partially_applied" <?php if ($filterStatus === 'partially_applied') echo ' selected'; ?>>Partially Applied</option>
-                    <option value="fully_applied" <?php if ($filterStatus === 'fully_applied') echo ' selected'; ?>>Fully Applied</option>
-                    <option value="voided" <?php if ($filterStatus === 'voided') echo ' selected'; ?>>Voided</option>
-                    <option value="expired" <?php if ($filterStatus === 'expired') echo ' selected'; ?>>Expired</option>
-                </select>
-                <select name="type" class="filter-select">
-                    <option value="all" <?php if ($filterType === 'all') echo ' selected'; ?>>All Types</option>
-                    <?php if ($cn_mod_bookings || $filterType === 'room'): ?><option value="room" <?php if ($filterType === 'room') echo ' selected'; ?>>Room Booking</option><?php endif; ?>
-                    <?php if ($cn_mod_conf || $filterType === 'conference'): ?><option value="conference" <?php if ($filterType === 'conference') echo ' selected'; ?>>Conference</option><?php endif; ?>
-                    <option value="goodwill" <?php if ($filterType === 'goodwill') echo ' selected'; ?>>Goodwill</option>
-                </select>
+                <input type="text" name="search" class="filter-input rh-filters__search" aria-label="Search credit notes" placeholder="Search CN#, guest name, email, booking ref..." value="<?php echo htmlspecialchars($search); ?>">
                 <label class="rh-inline-field"><span class="rh-inline-field__text">From</span><input type="date" name="date_from" class="filter-input" value="<?php echo htmlspecialchars($filterDateFrom); ?>" title="First issue date to show (that day included)"></label>
                 <label class="rh-inline-field"><span class="rh-inline-field__text">To</span><input type="date" name="date_to" class="filter-input" value="<?php echo htmlspecialchars($filterDateTo); ?>" title="Last issue date to show (that day included)"></label>
-                <button type="submit" class="btn btn--primary btn--sm"><i class="fas fa-search"></i> Search</button>
-                <?php if ($filterStatus !== 'all' || $filterType !== 'all' || $search !== '' || $filterDateFrom !== '' || $filterDateTo !== ''): ?>
-                    <a href="credit-notes.php" class="btn btn--ghost btn--sm">Clear</a>
-                <?php endif; ?>
+                <div class="rh-filters__row">
+<div class="rh-filters__drops">
+                    <span class="rh-fdrop">
+                        <select name="status" class="filter-select" aria-label="Status">
+                            <option value="all" <?php if ($filterStatus === 'all') echo ' selected'; ?>>All Statuses</option>
+                            <option value="issued" <?php if ($filterStatus === 'issued') echo ' selected'; ?>>Issued (all but voided)</option>
+                            <option value="open" <?php if ($filterStatus === 'open') echo ' selected'; ?>>Still to use (active or part used)</option>
+                            <option value="redeemed" <?php if ($filterStatus === 'redeemed') echo ' selected'; ?>>Credit used (fully or partly)</option>
+                            <option value="active" <?php if ($filterStatus === 'active') echo ' selected'; ?>>Active</option>
+                            <option value="partially_applied" <?php if ($filterStatus === 'partially_applied') echo ' selected'; ?>>Partially Applied</option>
+                            <option value="fully_applied" <?php if ($filterStatus === 'fully_applied') echo ' selected'; ?>>Fully Applied</option>
+                            <option value="voided" <?php if ($filterStatus === 'voided') echo ' selected'; ?>>Voided</option>
+                            <option value="expired" <?php if ($filterStatus === 'expired') echo ' selected'; ?>>Expired</option>
+                        </select>
+                    </span>
+                    <span class="rh-fdrop">
+                        <select name="type" class="filter-select" aria-label="Type">
+                            <option value="all" <?php if ($filterType === 'all') echo ' selected'; ?>>All Types</option>
+                            <?php if ($cn_mod_bookings || $filterType === 'room'): ?><option value="room" <?php if ($filterType === 'room') echo ' selected'; ?>>Room Booking</option><?php endif; ?>
+                            <?php if ($cn_mod_conf || $filterType === 'conference'): ?><option value="conference" <?php if ($filterType === 'conference') echo ' selected'; ?>>Conference</option><?php endif; ?>
+                            <option value="goodwill" <?php if ($filterType === 'goodwill') echo ' selected'; ?>>Goodwill</option>
+                        </select>
+                    </span>
+                </div>
+                <div class="rh-filters__end">
+                    <button type="submit" class="btn btn--primary btn-primary rh-fbtn"><i class="fas fa-filter"></i> Filter</button>
+                    <?php if ($filterStatus !== 'all' || $filterType !== 'all' || $search !== '' || $filterDateFrom !== '' || $filterDateTo !== ''): ?>
+                    <a href="credit-notes.php" class="btn btn--ghost btn-secondary rh-fbtn">Clear</a>
+                    <?php endif; ?>
+                </div>
+</div>
             </form>
         </div>
 

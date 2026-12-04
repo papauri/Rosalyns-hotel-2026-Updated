@@ -1378,3 +1378,214 @@ body .content .sdash-section table tbody td {
     #roomsTableBody > tr > td > :is(.current-booking, .next-booking) small:last-of-type { display: none !important; }
     #roomsTableBody > tr > td > :is(.current-booking, .next-booking) :is(br) { display: none !important; }
 }
+
+/* ==========================================================================
+   .rh-filters: one tidy filter bar for list pages (owner 2026-12-04, UI lead; same tidy as Bookings and Receipts).
+   Opt in by adding the class to the filter <form> (or the element that wraps the controls). Parts:
+     .rh-filters__search   the search box (a wrapper or the input itself); takes the spare width
+     .rh-inline-field      From / To dates (shared, above)
+     .rh-filters__drops    the drop-downs (and short inputs) in an even grid; each cell is .rh-fdrop (control + optional "?")
+     .rh-filters__end      Filter (primary), Clear (secondary) and any More filters toggle, docked on the LAST row
+   Every control is one height (40px, 44px up to 1024px and on touch), solid surfaces, no lift, glow or gradient.
+   Drop-downs carry their meaning in the first option and an aria-label, not a caption above the box.
+   Phones: everything stacks full width, Filter and Clear side by side.
+   ========================================================================== */
+#rh-admin-page .rh-filters {
+    --rh-f-h: 40px;
+    display: flex;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 0.6rem;
+    min-width: 0;
+}
+
+@media (max-width: 1024px), (pointer: coarse) {
+    #rh-admin-page .rh-filters { --rh-f-h: 44px; }
+}
+
+#rh-admin-page .rh-filters :is(select, input:is([type="text"], [type="search"], [type="number"], [type="date"])) {
+    box-sizing: border-box;
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+    height: var(--rh-f-h);
+    min-height: var(--rh-f-h);
+    margin: 0;
+    padding: 0 var(--rh-ctl-pad-x, 12px);
+    border: 1px solid var(--au-border, #d8dde5);
+    border-radius: var(--rh-ctl-radius, 10px);
+    background-color: #fff;
+    color: var(--au-text, #1e2938);
+    font-family: inherit;
+    font-size: var(--rh-ctl-font, 13.5px);
+    line-height: 1.3;
+    box-shadow: none;
+}
+
+#rh-admin-page .rh-filters select:not([multiple]) {
+    -webkit-appearance: none;
+    -moz-appearance: none;
+    appearance: none;
+    background-image: var(--rh-ctl-arrow);
+    background-repeat: no-repeat;
+    background-position: right 11px center;
+    background-size: 12px 8px;
+    padding-right: 32px;
+    text-overflow: ellipsis;
+    cursor: pointer;
+}
+
+#rh-admin-page .rh-filters :is(select, input):focus-visible {
+    outline: 2px solid var(--au-accent, #8f6a35);
+    outline-offset: 1px;
+    border-color: var(--au-accent, #8f6a35);
+    box-shadow: none;
+}
+
+/* Search takes the spare width on row 1. */
+#rh-admin-page .rh-filters .rh-filters__search {
+    flex: 1 1 12rem;
+    min-width: min(100%, 11rem);
+}
+
+/* Row 2: drop-downs + end group never wrap apart, so the buttons always sit beside the last drop-down row (the grid loses columns instead). */
+#rh-admin-page .rh-filters .rh-filters__row {
+    display: flex;
+    flex: 1 1 100%;
+    flex-wrap: nowrap;
+    align-items: flex-end;
+    gap: 0.5rem 0.6rem;
+    min-width: 0;
+}
+
+/* From / To: the caption sits in front of the box; the box is a fixed, even width. */
+#rh-admin-page .rh-filters .rh-inline-field {
+    display: inline-flex;
+    flex: 0 0 auto;
+}
+
+#rh-admin-page .rh-filters .rh-inline-field > input {
+    width: 9rem;
+}
+
+/* Drop-downs: an even grid (each cell a control plus its "?"); the end group sits beside it on the last row. */
+#rh-admin-page .rh-filters .rh-filters__drops {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
+    align-items: center;
+    gap: 0.5rem 0.6rem;
+    flex: 1 1 0;
+    min-width: 0;
+}
+
+#rh-admin-page .rh-filters .rh-fdrop {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    margin: 0;
+}
+
+#rh-admin-page .rh-filters .rh-fdrop > :is(select, input) {
+    flex: 1 1 auto;
+}
+
+#rh-admin-page .rh-filters .rh-fdrop > .help {
+    margin: 0;
+}
+
+/* The end group: toggle, Filter, Clear. */
+#rh-admin-page .rh-filters .rh-filters__end {
+    display: flex;
+    flex-wrap: nowrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 0.5rem 0.6rem;
+    flex: 0 0 auto;
+    margin-inline-start: auto;
+}
+
+body:not(.pos-screen):not(.station-screen) #rh-admin-page .rh-filters .btn.rh-fbtn {
+    box-sizing: border-box;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    flex: 0 0 auto;
+    height: var(--rh-f-h);
+    min-height: var(--rh-f-h) !important;
+    margin: 0;
+    padding: 0 14px !important;
+    border-radius: var(--rh-ctl-radius, 10px);
+    font-family: inherit;
+    font-size: var(--rh-ctl-font, 13.5px);
+    font-weight: 600;
+    line-height: 1.2;
+    white-space: nowrap;
+    text-decoration: none;
+    transform: none;
+    box-shadow: none;
+    transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+body:not(.pos-screen):not(.station-screen) #rh-admin-page .rh-filters .btn.rh-fbtn:hover,
+body:not(.pos-screen):not(.station-screen) #rh-admin-page .rh-filters .btn.rh-fbtn:focus-visible {
+    transform: none;
+    box-shadow: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    body:not(.pos-screen):not(.station-screen) #rh-admin-page .rh-filters .btn.rh-fbtn { transition: none; }
+}
+
+/* Phones: one column of full-width controls, dates side by side, Filter and Clear side by side. */
+@media (max-width: 640px) {
+    #rh-admin-page .rh-filters .rh-filters__search {
+        flex: 1 1 100%;
+    }
+
+    #rh-admin-page .rh-filters .rh-inline-field {
+        flex: 1 1 calc(50% - 0.3rem);
+        flex-direction: row;
+        align-items: center;
+        width: auto;
+        min-width: 0;
+    }
+
+    #rh-admin-page .rh-filters .rh-inline-field > input {
+        flex: 1 1 auto;
+        width: 100%;
+        min-width: 0;
+    }
+
+    #rh-admin-page .rh-filters .rh-filters__row {
+        flex-direction: column;
+        align-items: stretch;
+    }
+
+    #rh-admin-page .rh-filters .rh-filters__drops {
+        flex: 0 0 auto;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    #rh-admin-page .rh-filters .rh-filters__end {
+        flex: 1 1 100%;
+        flex-wrap: wrap;
+        margin-inline-start: 0;
+    }
+
+    body:not(.pos-screen):not(.station-screen) #rh-admin-page .rh-filters .rh-filters__end > .btn.rh-fbtn {
+        flex: 1 1 0;
+    }
+
+    body:not(.pos-screen):not(.station-screen) #rh-admin-page .rh-filters .rh-filters__end > .rh-fbtn--toggle {
+        flex: 1 1 100%;
+    }
+}
+
+@media (max-width: 400px) {
+    #rh-admin-page .rh-filters .rh-filters__drops {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}

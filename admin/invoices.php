@@ -657,26 +657,29 @@ $totalAging = (float)$aging['bucket_0_30'] + (float)$aging['bucket_31_60'] + (fl
 
         <!-- Filters -->
         <div class="filters-card" style="margin-top: 18px;">
-            <form method="GET" action="">
-                <div class="filters-row">
-                    <div class="filter-group">
-                        <?php $inv_mod_bookings = function_exists('moduleEnabled') && moduleEnabled('bookings');
+            <form method="GET" action="" class="rh-filters">
+                <?php $inv_mod_bookings = function_exists('moduleEnabled') && moduleEnabled('bookings');
                               $inv_mod_conf     = function_exists('moduleEnabled') && moduleEnabled('conference');
                               $inv_mod_gym      = function_exists('moduleEnabled') && moduleEnabled('gym');
                               $inv_mod_events   = function_exists('isEventsEnabled') && isEventsEnabled(); ?>
-                        <label><?php echo $inv_mod_bookings ? 'Booking Type' : 'Invoice Type'; ?></label>
-                        <select name="filter_type">
+                <div class="rh-filters__search">
+                    <label for="invFilterSearch" class="rh-visually-hidden">Search</label>
+                    <input type="text" id="invFilterSearch" name="search" placeholder="Invoice #, Payment #, Booking Ref, guest name or email..." value="<?php echo htmlspecialchars($search); ?>">
+                </div>
+                <div class="rh-filters__row">
+<div class="rh-filters__drops">
+                    <span class="rh-fdrop">
+                        <select name="filter_type" aria-label="<?php echo $inv_mod_bookings ? 'Booking type' : 'Invoice type'; ?>">
                             <option value="all" <?php echo $filter_type === 'all' ? 'selected' : ''; ?>>All Types</option>
                             <?php if ($inv_mod_bookings || $filter_type === 'room'): ?><option value="room" <?php echo $filter_type === 'room' ? 'selected' : ''; ?>>Room Bookings</option><?php endif; ?>
                             <?php if ($inv_mod_conf || $filter_type === 'conference'): ?><option value="conference" <?php echo $filter_type === 'conference' ? 'selected' : ''; ?>>Conference Bookings</option><?php endif; ?>
                             <?php if ($inv_mod_gym || $filter_type === 'gym'): ?><option value="gym" <?php echo $filter_type === 'gym' ? 'selected' : ''; ?>>Gym Memberships</option><?php endif; ?>
                             <?php if ($inv_mod_events || $filter_type === 'event'): ?><option value="event" <?php echo $filter_type === 'event' ? 'selected' : ''; ?>>Event Bookings</option><?php endif; ?>
                         </select>
-                    </div>
-                    <div class="filter-group">
-                        <label>Payment Status <i class="help" data-tip="Pending and Partial (to be confirmed): payment entries saved before 4 Dec 2026 that were never marked as received, so they are not counted as paid. We do not know yet if the money arrived. Open each one with Edit and choose Money received (it is in the bank or in hand) or Cancel this entry (it never came, or it was entered again as a new payment). New payments are always saved as received." aria-label="What to be confirmed means" tabindex="0" role="button">?</i></label>
-                        <select name="filter_status">
-                            <option value="all" <?php echo $filter_status === 'all' ? 'selected' : ''; ?>>All Statuses</option>
+                    </span>
+                    <span class="rh-fdrop">
+                        <select name="filter_status" aria-label="Payment status">
+                            <option value="all" <?php echo $filter_status === 'all' ? 'selected' : ''; ?>>All payment statuses</option>
                             <option value="pending" <?php echo $filter_status === 'pending' ? 'selected' : ''; ?>>Pending (to be confirmed)</option>
                             <option value="partial" <?php echo $filter_status === 'partial' ? 'selected' : ''; ?>>Partial (to be confirmed)</option>
                             <option value="paid" <?php echo $filter_status === 'paid' ? 'selected' : ''; ?>>Paid</option>
@@ -685,18 +688,18 @@ $totalAging = (float)$aging['bucket_0_30'] + (float)$aging['bucket_31_60'] + (fl
                             <option value="refunds" <?php echo $filter_status === 'refunds' ? 'selected' : ''; ?>>Refund rows (paid out or being paid)</option>
                             <option value="cancelled" <?php echo $filter_status === 'cancelled' ? 'selected' : ''; ?>>Cancelled</option>
                         </select>
-                    </div>
-                    <div class="filter-group">
-                        <label>Search</label>
-                        <input type="text" name="search" placeholder="Invoice #, Payment #, Booking Ref, guest name or email..." value="<?php echo htmlspecialchars($search); ?>">
-                    </div>
-                    <button type="submit" class="btn-filter">
-                        <i class="fas fa-filter"></i> Apply Filters
+                        <i class="help" data-tip="Pending and Partial (to be confirmed): payment entries saved before 4 Dec 2026 that were never marked as received, so they are not counted as paid. We do not know yet if the money arrived. Open each one with Edit and choose Money received (it is in the bank or in hand) or Cancel this entry (it never came, or it was entered again as a new payment). New payments are always saved as received." aria-label="What to be confirmed means" tabindex="0" role="button">?</i>
+                    </span>
+                </div>
+                <div class="rh-filters__end">
+                    <button type="submit" class="btn btn-primary rh-fbtn">
+                        <i class="fas fa-filter"></i> Filter
                     </button>
-                    <a href="invoices.php" class="btn-action" style="background: #6c757d; color: white;">
+                    <a href="invoices.php" class="btn btn-secondary rh-fbtn">
                         <i class="fas fa-times"></i> Clear
                     </a>
                 </div>
+</div>
             </form>
         </div>
 

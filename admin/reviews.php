@@ -311,64 +311,61 @@ $brave_source_on  = strpos((string)getSetting('reviews_brave_search_key', ''), '
                 <?php endforeach; ?>
             </nav>
 
-            <form class="filters-bar" method="get" action="reviews.php" id="reviews-filter-form">
+            <form class="filters-bar rh-filters" method="get" action="reviews.php" id="reviews-filter-form">
                 <input type="hidden" name="status" value="<?php echo htmlspecialchars($status_filter); ?>">
                 <?php if ($per_page !== 10): ?><input type="hidden" name="size" value="<?php echo (int)$per_page; ?>"><?php endif; ?>
-                <div class="filter-group filter-group--grow">
-                    <label for="search-input"><i class="fas fa-search"></i> Search</label>
-                    <input type="search" id="search-input" name="search" maxlength="120"
-                           placeholder="Guest, email, title, text or room…"
-                           value="<?php echo htmlspecialchars($search_query); ?>">
+                <div class="rh-filters__search">
+                    <label for="search-input" class="rh-visually-hidden">Search</label>
+                    <input type="search" id="search-input" name="search" maxlength="120" placeholder="Guest, email, title, text or room…" value="<?php echo htmlspecialchars($search_query); ?>">
                 </div>
-                <div class="filter-group">
-                    <label for="rating-filter">Rating</label>
-                    <select id="rating-filter" name="rating" data-autosubmit>
-                        <option value="">Any rating</option>
-                        <?php foreach (['5' => '5★', '4' => '4★', '3' => '3★', '2' => '2★', '1' => '1★', 'low' => '1–2★ (unhappy)'] as $rv => $rl): ?>
-                            <option value="<?php echo $rv; ?>" <?php echo $rating_filter === (string)$rv ? 'selected' : ''; ?>><?php echo $rl; ?></option>
-                        <?php endforeach; ?>
-                    </select>
+                <div class="rh-filters__row">
+<div class="rh-filters__drops">
+                    <span class="rh-fdrop">
+                        <select id="rating-filter" aria-label="Rating" name="rating" data-autosubmit>
+                            <option value="">Any rating</option>
+                            <?php foreach (['5' => '5★', '4' => '4★', '3' => '3★', '2' => '2★', '1' => '1★', 'low' => '1–2★ (unhappy)'] as $rv => $rl): ?>
+                                <option value="<?php echo $rv; ?>" <?php echo $rating_filter === (string)$rv ? 'selected' : ''; ?>><?php echo $rl; ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                    </span>
+                    <span class="rh-fdrop">
+                        <select id="reply-filter" aria-label="Reply" name="reply" data-autosubmit>
+                            <option value="">Any reply</option>
+                            <option value="needs" <?php echo $reply_filter === 'needs' ? 'selected' : ''; ?>>Needs a reply</option>
+                            <option value="replied" <?php echo $reply_filter === 'replied' ? 'selected' : ''; ?>>Replied</option>
+                        </select>
+                    </span>
+                    <span class="rh-fdrop">
+                        <select id="type-filter" aria-label="About" name="type" data-autosubmit>
+                            <option value="">Any topic</option>
+                            <?php foreach ($review_types as $tv => $tl): ?>
+                                <option value="<?php echo $tv; ?>" <?php echo $type_filter === $tv ? 'selected' : ''; ?>><?php echo htmlspecialchars($tl); ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                    </span>
+                    <span class="rh-fdrop">
+                        <select id="source-filter" aria-label="Source" name="source" data-autosubmit>
+                            <option value="">All sources</option>
+                            <?php foreach ($source_options as $sv => $sl): ?>
+                                <option value="<?php echo htmlspecialchars($sv); ?>" <?php echo $source_filter === $sv ? 'selected' : ''; ?>><?php echo htmlspecialchars($sl); ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                    </span>
+                    <span class="rh-fdrop">
+                        <select id="sort-filter" aria-label="Sort" name="sort" data-autosubmit>
+                            <?php foreach ($sort_options as $sv => $so): ?>
+                                <option value="<?php echo $sv; ?>" <?php echo $sort === $sv ? 'selected' : ''; ?>><?php echo $so[0]; ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                    </span>
                 </div>
-                <div class="filter-group">
-                    <label for="reply-filter">Reply</label>
-                    <select id="reply-filter" name="reply" data-autosubmit>
-                        <option value="">Any</option>
-                        <option value="needs" <?php echo $reply_filter === 'needs' ? 'selected' : ''; ?>>Needs a reply</option>
-                        <option value="replied" <?php echo $reply_filter === 'replied' ? 'selected' : ''; ?>>Replied</option>
-                    </select>
-                </div>
-                <div class="filter-group">
-                    <label for="type-filter">About</label>
-                    <select id="type-filter" name="type" data-autosubmit>
-                        <option value="">Everything</option>
-                        <?php foreach ($review_types as $tv => $tl): ?>
-                            <option value="<?php echo $tv; ?>" <?php echo $type_filter === $tv ? 'selected' : ''; ?>><?php echo htmlspecialchars($tl); ?></option>
-                        <?php endforeach; ?>
-                    </select>
-                </div>
-                <div class="filter-group">
-                    <label for="source-filter">Source</label>
-                    <select id="source-filter" name="source" data-autosubmit>
-                        <option value="">All sources</option>
-                        <?php foreach ($source_options as $sv => $sl): ?>
-                            <option value="<?php echo htmlspecialchars($sv); ?>" <?php echo $source_filter === $sv ? 'selected' : ''; ?>><?php echo htmlspecialchars($sl); ?></option>
-                        <?php endforeach; ?>
-                    </select>
-                </div>
-                <div class="filter-group">
-                    <label for="sort-filter">Sort</label>
-                    <select id="sort-filter" name="sort" data-autosubmit>
-                        <?php foreach ($sort_options as $sv => $so): ?>
-                            <option value="<?php echo $sv; ?>" <?php echo $sort === $sv ? 'selected' : ''; ?>><?php echo $so[0]; ?></option>
-                        <?php endforeach; ?>
-                    </select>
-                </div>
-                <div class="filter-actions">
-                    <button type="submit" class="btn btn-primary"><i class="fas fa-search"></i> Search</button>
+                <div class="filter-actions rh-filters__end">
+                    <button type="submit" class="btn btn-primary rh-fbtn"><i class="fas fa-filter"></i> Filter</button>
                     <?php if ($filters_active): ?>
-                        <a href="<?php echo htmlspecialchars($filter_url(['rating' => '', 'reply' => '', 'type' => '', 'source' => '', 'sort' => 'newest', 'search' => ''])); ?>" class="btn btn-light"><i class="fas fa-times"></i> Clear</a>
+                        <a href="<?php echo htmlspecialchars($filter_url(['rating' => '', 'reply' => '', 'type' => '', 'source' => '', 'sort' => 'newest', 'search' => ''])); ?>" class="btn btn-light btn-secondary rh-fbtn"><i class="fas fa-times"></i> Clear</a>
                     <?php endif; ?>
                 </div>
+</div>
             </form>
         </div>
 
