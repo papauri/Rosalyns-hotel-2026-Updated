@@ -350,15 +350,15 @@
     pointer-events: none;
 }
 
-/* Above 1024px the card keeps one height: the list scrolls inside it and its pager sits pinned at the card's
-   bottom, outside the scrolling rows (owner 2026-11-26). Phones and tablets (up to 1024px) follow the rows, so
-   the pager sits right under the last row with no gap (owner 2026-11-26, the phone/tablet pager exception). */
+/* Above 1024px the card is at least 460px tall and grows with its rows: every row on the page shows, with no
+   scrolling inside the card (owner 2026-12-04, replaces the fixed height of 2026-11-26). The pager (10 per page)
+   sits straight under the last row and keeps the card from growing without end. Phones and tablets (up to 1024px)
+   work the same way, with a 240px minimum. */
 @media (min-width: 1025px) {
     .ck-today .ck-pane:not([hidden]) {
         display: flex;
         flex-direction: column;
-        height: 460px;
-        overflow-y: auto; /* fallback only: the list below takes the spare height and scrolls itself */
+        min-height: 460px;
     }
 
     .ck-today .ck-mv-block:not([hidden]) {
@@ -366,7 +366,6 @@
         flex: 1 1 auto;
         flex-direction: column;
         min-height: 0;
-        overflow-y: auto;
     }
 
     .ck-today .ck-pane > *,
@@ -379,14 +378,18 @@
     .ck-today .ck-mv-block > ol.ck-timeline {
         flex: 1 1 auto;
         min-height: 0;
-        overflow-x: hidden;
-        overflow-y: auto;
-        scrollbar-gutter: stable;
     }
 
     .ck-today ul.ck-rows > li,
     .ck-today ol.ck-timeline > li {
         flex-shrink: 0;
+    }
+
+    /* The shared pager pads itself down to the height of a full page of rows (admin-section-pagination.js). Here the
+       card already has a fixed minimum and grows with its rows, so that padding would only leave a gap: the pager
+       sits straight under the rows, at the card's bottom. */
+    .ck-today .ck-mv-block > nav.admin-auto-pagination {
+        margin-top: auto !important;
     }
 
     .ck-today .ck-mv-block > .ck-empty:only-child {
