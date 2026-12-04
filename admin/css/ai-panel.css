@@ -1214,18 +1214,34 @@ html.rh-ai-resizing .rh-ai-resize {
     z-index: 9997;
     display: inline-flex;
     align-items: center;
-    gap: 6px;
-    min-height: 44px;
-    padding: 0 14px;
+    gap: 8px;
+    box-sizing: border-box;
+    height: 44px; /* same height, font and radius as .rh-ai-launch so the two read as one pair */
+    padding: 0 16px;
     border: 1px solid var(--admin-warning-border, #9a7c53);
     border-radius: 999px;
     background: var(--admin-surface, #fff);
     color: var(--admin-text, #1f2a37);
     font: inherit;
-    font-size: 0.82rem;
+    font-size: 0.9rem;
     font-weight: 600;
+    line-height: 1;
     box-shadow: 0 3px 10px rgba(0, 0, 0, 0.10);
     cursor: pointer;
+}
+
+/* Count chip: same shape as .rh-ai-launch__count, in the warning colour. */
+.rh-ai-notice-pill__count {
+    min-width: 20px;
+    height: 20px;
+    padding: 0 6px;
+    border-radius: 10px;
+    background: var(--admin-warning-border, #9a7c53);
+    color: #fff;
+    font-size: 12px;
+    font-weight: 700;
+    line-height: 20px;
+    text-align: center;
 }
 
 .rh-ai-notice-pill[hidden] {

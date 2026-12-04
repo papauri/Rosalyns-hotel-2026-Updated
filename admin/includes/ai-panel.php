@@ -52,7 +52,7 @@ define('RH_AI_PANEL_RENDERED', true);
         <button type="button" class="btn btn-secondary btn-sm" data-ai-notice-hide>Hide</button>
     </div>
 </div>
-<button type="button" class="rh-ai-notice-pill" id="rhAiNoticePill" aria-controls="rhAiNotice" aria-expanded="false" hidden><i class="fas fa-circle-info" aria-hidden="true"></i> <?php echo count($unseen) === 1 ? '1 notice' : (int)count($unseen) . ' notices'; ?></button>
+<button type="button" class="rh-ai-notice-pill" id="rhAiNoticePill" aria-controls="rhAiNotice" aria-expanded="false" aria-label="<?php echo count($unseen) === 1 ? '1 notice' : (int)count($unseen) . ' notices'; ?>" hidden><i class="fas fa-circle-info" aria-hidden="true"></i><span>Notices</span><span class="rh-ai-notice-pill__count" aria-hidden="true"><?php echo (int)count($unseen); ?></span></button>
 <script>
 /* Owner fault 2026-11-17: the card covered page buttons (Preview on Fix crate prices). It now shows for a few seconds and then
    folds into a small pill beside the Assistant button; the pill opens it again. Hovering or focusing the card keeps it open. */
@@ -65,12 +65,21 @@ define('RH_AI_PANEL_RENDERED', true);
     var timer = null;
     try { hidden = sessionStorage.getItem(k); } catch (e) { hidden = null; }
     function place() {
-        if (!pill) { return; }
+        if (!pill || pill.hidden) { return; }
         var l = document.querySelector('.rh-ai-launch');
         if (l && l.getClientRects().length) { // a fixed element has no offsetParent: ask for its boxes instead
-            var r = l.getBoundingClientRect();
-            pill.style.right = Math.max(8, Math.round(window.innerWidth - r.left + 8)) + 'px';
-            pill.style.bottom = Math.max(8, Math.round(window.innerHeight - r.bottom)) + 'px';
+            // The pill sits in the button's own coordinates: its CSS right/bottom (an inline lift included) plus its width.
+            // That is already in page px, so Display size (page zoom) and the page scrollbar cannot shift it.
+            var cs = window.getComputedStyle(l);
+            var right = parseFloat(cs.right), bottom = parseFloat(cs.bottom);
+            if (isNaN(right) || isNaN(bottom)) { // fallback from the box: screen px divided by the page zoom (ai-panel.js pageZoom)
+                var r = l.getBoundingClientRect();
+                var z = parseFloat(window.getComputedStyle(document.documentElement).zoom) || 1;
+                right = (document.documentElement.clientWidth - r.right) / z;
+                bottom = (document.documentElement.clientHeight - r.bottom) / z;
+            }
+            pill.style.right = Math.max(8, Math.round(right + l.offsetWidth + 8)) + 'px';
+            pill.style.bottom = Math.max(8, Math.round(bottom)) + 'px';
         } else {
             pill.style.right = '';
             pill.style.bottom = '';
@@ -80,7 +89,7 @@ define('RH_AI_PANEL_RENDERED', true);
         timer = null;
         if (c.hidden || c.contains(document.activeElement) || c.matches(':hover')) { return; }
         c.hidden = true;
-        if (pill) { place(); pill.hidden = false; pill.setAttribute('aria-expanded', 'false'); }
+        if (pill) { pill.hidden = false; place(); pill.setAttribute('aria-expanded', 'false'); }
     }
     function later(ms) {
         if (timer) { clearTimeout(timer); }
@@ -105,6 +114,20 @@ define('RH_AI_PANEL_RENDERED', true);
         window.addEventListener('resize', function () { if (!pill.hidden) { place(); } });
         // A page side panel opened or closed and moved the Assistant button (room-timeline.js syncDock).
         window.addEventListener('rh-dock-change', function () { if (!pill.hidden) { place(); } });
+        // The Assistant button moves later (lifted above the install bar / bulk bar / help button) or changes width (alert count):
+        // follow it so the pill always sits level with it, just to its left.
+        // The button is printed after this script, so it is looked up once the page is parsed.
+        var watchLauncher = function () {
+            var launcher = document.querySelector('.rh-ai-launch');
+            if (!launcher) { return; }
+            if (window.MutationObserver) {
+                try { new MutationObserver(function () { place(); }).observe(launcher, { attributes: true, attributeFilter: ['style', 'class', 'hidden'] }); } catch (e) { /* old browser: resize/dock events still apply */ }
+            }
+            if (window.ResizeObserver) {
+                try { new ResizeObserver(function () { place(); }).observe(launcher); } catch (e) { /* old browser */ }
+            }
+        };
+        if (document.readyState === 'loading') { document.addEventListener('DOMContentLoaded', watchLauncher); } else { watchLauncher(); }
     }
     // Escape folds the open card into the pill; Escape on the pill puts the pill away for this page
     document.addEventListener('keydown', function (e) {
@@ -112,7 +135,7 @@ define('RH_AI_PANEL_RENDERED', true);
         if (!c.hidden) {
             if (timer) { clearTimeout(timer); timer = null; }
             c.hidden = true;
-            if (pill) { place(); pill.hidden = false; pill.setAttribute('aria-expanded', 'false'); pill.focus(); }
+            if (pill) { pill.hidden = false; place(); pill.setAttribute('aria-expanded', 'false'); pill.focus(); }
         } else if (pill && !pill.hidden && document.activeElement === pill) {
             pill.hidden = true;
         }
