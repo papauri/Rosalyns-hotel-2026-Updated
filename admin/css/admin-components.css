@@ -3330,7 +3330,7 @@ body:not(:has(> .admin-header)) .admin-page-loader {
     min-width: 0;
     display: flex;
     flex-direction: column;
-    justify-content: center;
+    justify-content: flex-start; /* every card's label on the same line, however many lines it carries (owner 2026-12-04) */
     gap: 0.2rem;
     padding: 0.7rem 1rem;
     margin: 0 -1px -1px 0;
@@ -3351,6 +3351,19 @@ body:not(:has(> .admin-header)) .admin-page-loader {
     font-weight: 700;
     color: var(--rh-ink);
     overflow-wrap: anywhere;
+}
+
+.rh-strip__valrow {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+    min-width: 0;
+}
+
+.rh-strip__label .help {
+    vertical-align: -2px;
+    text-transform: none;
+    letter-spacing: 0;
 }
 
 .rh-strip__value--alert { color: var(--rh-danger); }

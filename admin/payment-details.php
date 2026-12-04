@@ -667,9 +667,9 @@ if ($pdGroup !== null && ($payment['payment_type'] ?? '') !== 'refund') {
             ?>
             <div class="rh-strip__cell">
                 <?php if ($pdGv !== null): ?>
-                    <span class="rh-strip__label"><?php echo $pdGvIsLeg ? 'This room&#39;s share' : 'This room&#39;s payment'; ?> <button type="button" class="wm-help" data-tooltip="<?php echo $pdGvIsLeg
+                    <span class="rh-strip__label"><?php echo $pdGvIsLeg ? 'This room&#39;s share' : 'This room&#39;s payment'; ?> <i class="help" data-tip="<?php echo $pdGvIsLeg
                         ? 'This payment line is one room&#39;s share of a payment taken for the whole group. The whole payment and how it was split are in Group payment below.'
-                        : 'This payment line belongs to this room of the group only.'; ?>" aria-label="Help">?</button></span>
+                        : 'This payment line belongs to this room of the group only.'; ?>">?</i></span>
                 <?php else: ?>
                     <span class="rh-strip__label">This payment</span>
                 <?php endif; ?>
@@ -692,11 +692,11 @@ if ($pdGroup !== null && ($payment['payment_type'] ?? '') !== 'refund') {
             </div>
             <div class="rh-strip__cell">
                 <?php if ($pdGv !== null): ?>
-                    <span class="rh-strip__label">This room&#39;s total <button type="button" class="wm-help" data-tooltip="The bill of this one room (its Booking details total), not the whole group. The group's bill is in Group position below." aria-label="Help">?</button></span>
+                    <span class="rh-strip__label">This room&#39;s total <i class="help" data-tip="The bill of this one room (its Booking details total), not the whole group. The group's bill is in Group position below.">?</i></span>
                 <?php else: ?>
                     <span class="rh-strip__label">Booking total</span>
                 <?php endif; ?>
-                <strong class="rh-strip__value"><?php echo $currency_symbol . number_format((float)$bookingTotalAmount, 2); ?></strong><?php echo $pd_total_info; ?>
+                <span class="rh-strip__valrow"><strong class="rh-strip__value"><?php echo $currency_symbol . number_format((float)$bookingTotalAmount, 2); ?></strong><?php echo $pd_total_info; ?></span>
                 <span class="rh-strip__sub">Paid <?php echo $currency_symbol . number_format((float)$paymentSummary['total_paid'], 2); ?> of total</span>
                 <?php if (!empty($bookingDetails['booked_rate']['ok'])): ?>
                     <span class="rh-strip__sub" style="display:block;" title="The nightly price this guest booked at (VAT and levy included) times the nights. It never changes when the room price changes later.">Booked at <?php echo htmlspecialchars($bookingDetails['booked_rate']['compact']) . ((int)$bookingDetails['booked_rate']['nights'] === 1 ? ' night' : ' nights'); ?></span>
@@ -704,7 +704,7 @@ if ($pdGroup !== null && ($payment['payment_type'] ?? '') !== 'refund') {
             </div>
             <div class="rh-strip__cell">
                 <?php if ($pdGv !== null): ?>
-                    <span class="rh-strip__label">This room owes <button type="button" class="wm-help" data-tooltip="What this one room still owes: its total less what has been paid on it. What the whole group owes is in Group position below." aria-label="Help">?</button></span>
+                    <span class="rh-strip__label">This room owes <i class="help" data-tip="What this one room still owes: its total less what has been paid on it. What the whole group owes is in Group position below.">?</i></span>
                 <?php else: ?>
                     <span class="rh-strip__label">Outstanding</span>
                 <?php endif; ?>
@@ -712,7 +712,7 @@ if ($pdGroup !== null && ($payment['payment_type'] ?? '') !== 'refund') {
                 <span class="rh-strip__sub"><?php echo htmlspecialchars($paymentStatusText); ?> &middot; <?php echo number_format($paymentPercentage, 0); ?>% complete</span>
             </div>
             <div class="rh-strip__cell">
-                <span class="rh-strip__label" title="Refunds of this payment that are completed or being processed. A pending refund is not money out yet and is shown below, not counted.">Refunded</span>
+                <span class="rh-strip__label">Refunded <i class="help" data-tip="Refunds of this payment that are completed or being processed. A pending refund is not money out yet and is shown below, not counted.">?</i></span>
                 <strong class="rh-strip__value"><?php echo $currency_symbol . number_format($totalRefundedHere, 2); ?></strong>
                 <span class="rh-strip__sub"><?php echo count($refundsAgainst); ?> refund<?php echo count($refundsAgainst) === 1 ? '' : 's'; ?></span>
                 <?php if ($pendingRefundHere > BALANCE_TOLERANCE): ?>
@@ -845,7 +845,7 @@ if ($pdGroup !== null && ($payment['payment_type'] ?? '') !== 'refund') {
                         $t = strtotime($d);
                         return $t ? date('D j M Y, H:i', $t) : htmlspecialchars($d, ENT_QUOTES, 'UTF-8');
                     };
-                    $gvH = static fn (string $tip): string => ' <button type="button" class="wm-help" data-tooltip="' . htmlspecialchars($tip, ENT_QUOTES, 'UTF-8') . '" aria-label="Help">?</button>';
+                    $gvH = static fn (string $tip): string => ' <i class="help" data-tip="' . htmlspecialchars($tip, ENT_QUOTES, 'UTF-8') . '">?</i>';
                     $gvRoomName = static function (array $leg) use ($gvE): string {
                         $room = trim((string)($leg['room'] ?? ''));
                         $ref = trim((string)($leg['ref'] ?? ''));
@@ -1192,7 +1192,7 @@ if ($pdGroup !== null && ($payment['payment_type'] ?? '') !== 'refund') {
                                     <tr><th scope="row">Email</th><td><?php echo htmlspecialchars((string)$bookingDetails['guest']['email']); ?></td></tr>
                                     <tr><th scope="row">Dates</th><td><?php echo date('M j, Y', strtotime($bookingDetails['dates']['check_in'])); ?> &ndash; <?php echo date('M j, Y', strtotime($bookingDetails['dates']['check_out'])); ?> (<?php echo (int)$bookingDetails['dates']['nights']; ?> nights)</td></tr>
                                     <?php if (!empty($bookingDetails['booked_rate']['ok'])): $pd_br = $bookingDetails['booked_rate']; ?>
-                                        <tr><th scope="row">Booked at <button type="button" class="wm-help" data-tooltip="The nightly price this guest booked at (VAT and levy included) times the nights. It never changes when the room price changes later; charge from this, not today's price." aria-label="Help">?</button></th>
+                                        <tr><th scope="row">Booked at <i class="help" data-tip="The nightly price this guest booked at (VAT and levy included) times the nights. It never changes when the room price changes later; charge from this, not today's price.">?</i></th>
                                             <td><?php echo htmlspecialchars($pd_br['text']); ?><?php echo !empty($pd_br['cancelled']) ? ' <span class="rh-strip__sub">(booking cancelled)</span>' : ''; ?>
                                                 <?php if ($pd_br['today_text'] !== ''): ?><br><small style="color:var(--rh-muted);"><?php echo htmlspecialchars($pd_br['today_text']); ?></small><?php endif; ?></td></tr>
                                     <?php endif; ?>
