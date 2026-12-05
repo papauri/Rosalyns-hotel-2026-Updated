@@ -140,11 +140,18 @@ if ($can('booking-details.php') || $can('bookings.php')) {
         'rank' => 'b.booking_reference',
         'order' => '(b.check_out_date >= CURDATE()) DESC, b.id DESC',
     ]) as $r) {
-        $items[] = [
+        $items[(int)$r['id']] = [
             'title' => $r['booking_reference'] . ' · ' . $r['guest_name'],
             'sub' => trim(($r['room_name'] ?? '') . (trim((string)($r['room_guest_name'] ?? '')) !== '' ? ' (' . $r['room_guest_name'] . ')' : '') . ' · ' . $fmtDate($r['check_in_date']) . ' – ' . $fmtDate($r['check_out_date']) . ' · ' . ucwords(str_replace('-', ' ', (string)$r['status'])), ' ·'),
             'url' => $can('booking-details.php') ? 'booking-details.php?id=' . (int)$r['id'] : 'bookings.php?search=' . rawurlencode((string)$r['booking_reference']),
         ];
+    }
+    // Group booking icon (owner 2026-12-06): 'grp' on the rows in a group (admin/includes/group-icon.php), one query.
+    if ($items) {
+        if (is_file(__DIR__ . '/../includes/group-icon.php')) { require_once __DIR__ . '/../includes/group-icon.php'; }
+        foreach ((function_exists('rh_group_info_batch') ? rh_group_info_batch($pdo, array_keys($items)) : []) as $gsId => $gsGrp) {
+            $items[$gsId]['grp'] = $gsGrp;
+        }
     }
     $add('bookings', 'Bookings', 'fa-calendar-check', $items);
 }

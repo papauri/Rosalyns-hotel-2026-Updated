@@ -296,7 +296,10 @@ $gcaTypes = rh_charge_add_types();
                     list.forEach(function (b) {
                         var btn = el('button', null, 'booking-search-item');
                         btn.type = 'button';
-                        btn.appendChild(el('strong', (b.booking_reference || '') + ' - ' + (b.guest_name || '')));
+                        var gcaRef = el('strong', (b.booking_reference || '') + ' - ' + (b.guest_name || ''));
+                        var gcaGrp = b.grp && window.rhGroupIcon ? window.rhGroupIcon(b.grp) : null; // group booking icon (owner 2026-12-06)
+                        if (gcaGrp) gcaRef.appendChild(gcaGrp);
+                        btn.appendChild(gcaRef);
                         btn.appendChild(el('span', [(b.room_name || ''), (b.check_in_date || '') + ' to ' + (b.check_out_date || ''), (b.status || '')].filter(Boolean).join(' · '), 'gca-sub'));
                         btn.appendChild(el('span', 'Owes ' + money(b.amount_due) + (b.group_label ? ' · ' + b.group_label : ''), 'gca-sub'));
                         btn.addEventListener('click', function () { pick(b); });

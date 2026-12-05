@@ -3810,6 +3810,9 @@ try {
     // Record payment / Payments & balance ask "This room only / Whole group"; single bookings never run the group check.
     require_once __DIR__ . '/includes/group-payment.php';
     $bk_group_rooms = rh_group_pay_counts($pdo, array_column($bookings, 'id'));
+    // Group booking icon (owner 2026-12-06): which rows on this page are in a group, one query (admin/includes/group-icon.php).
+    if (is_file(__DIR__ . '/includes/group-icon.php')) { require_once __DIR__ . '/includes/group-icon.php'; }
+    $bk_grp_icons = (function_exists('rh_group_info_batch') ? rh_group_info_batch($pdo, array_column($bookings, 'id')) : []);
 
     // Latest conference enquiries & bookings (one table holds both). Only when the person can open the
     // Conference page (permission + module); the full list, quotes and payments live there.
@@ -3909,6 +3912,7 @@ $today_str = $today->format('Y-m-d');
 // Confirm / Convert buttons need Edit Booking (owner 2026-10-19; enforced server-side too).
 $bkCanConfirm = hasPermission((int)($user['id'] ?? 0), 'edit_booking');
 require_once __DIR__ . '/../includes/booking-group-ops.php'; // G4: rh_group_can_join decides the Make a group ticks
+if (is_file(__DIR__ . '/includes/group-icon.php')) { require_once __DIR__ . '/includes/group-icon.php'; } // the group icon helpers, even when the list query above failed
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -4465,7 +4469,7 @@ require_once __DIR__ . '/../includes/booking-group-ops.php'; // G4: rh_group_can
                                             <?php endif; ?>
                                         </td>
                                         <td class="col-optional bk-col-ref" data-label="Reference">
-                                            <strong><?php echo htmlspecialchars($booking['booking_reference']); ?></strong>
+                                            <strong><?php echo htmlspecialchars($booking['booking_reference']); ?></strong><?php echo (function_exists('rh_group_icon_for') ? rh_group_icon_for($bk_grp_icons ?? [], $booking['id']) : ''); ?>
                                             <?php if ($is_tentative): ?>
                                                 <br><span class="tentative-indicator"><i class="fas fa-clock"></i> Tentative</span>
                                             <?php elseif ($is_missed_checkin): ?>
@@ -4475,7 +4479,7 @@ require_once __DIR__ . '/../includes/booking-group-ops.php'; // G4: rh_group_can
                                             <?php endif; ?>
                                         </td>
                                         <td data-label="Guest">
-                                            <strong class="rh-guest-name" title="<?php echo htmlspecialchars((string)$booking['guest_name'], ENT_QUOTES); ?>"><?php echo htmlspecialchars($booking['guest_name']); ?></strong><span class="rh-phone-sub bk-ref-twin"><?php echo htmlspecialchars($booking['booking_reference']); ?></span><?php /* Flag twin: the Ref cell's flag, shown under the guest when the Ref column drops out (bookings.css, laptops). */ if ($is_tentative): ?><span class="rh-phone-sub bk-flag-twin bk-flag-twin--tentative"><i class="fas fa-clock"></i> Tentative</span><?php elseif ($is_missed_checkin): ?><span class="rh-phone-sub bk-flag-twin bk-flag-twin--danger"><i class="fas fa-exclamation-triangle"></i> Missed Check-in</span><?php elseif ($is_overdue_checkout): ?><span class="rh-phone-sub bk-flag-twin bk-flag-twin--warn"><i class="fas fa-clock"></i> <?php echo $checkout_overdue_state === 'late' ? 'Late checkout' : 'Overdue checkout'; ?></span><?php endif; ?>
+                                            <strong class="rh-guest-name" title="<?php echo htmlspecialchars((string)$booking['guest_name'], ENT_QUOTES); ?>"><?php echo htmlspecialchars($booking['guest_name']); ?></strong><span class="rh-phone-sub bk-ref-twin"><?php echo htmlspecialchars($booking['booking_reference']); ?><?php echo (function_exists('rh_group_icon_for') ? rh_group_icon_for($bk_grp_icons ?? [], $booking['id']) : ''); ?></span><?php /* Flag twin: the Ref cell's flag, shown under the guest when the Ref column drops out (bookings.css, laptops). */ if ($is_tentative): ?><span class="rh-phone-sub bk-flag-twin bk-flag-twin--tentative"><i class="fas fa-clock"></i> Tentative</span><?php elseif ($is_missed_checkin): ?><span class="rh-phone-sub bk-flag-twin bk-flag-twin--danger"><i class="fas fa-exclamation-triangle"></i> Missed Check-in</span><?php elseif ($is_overdue_checkout): ?><span class="rh-phone-sub bk-flag-twin bk-flag-twin--warn"><i class="fas fa-clock"></i> <?php echo $checkout_overdue_state === 'late' ? 'Late checkout' : 'Overdue checkout'; ?></span><?php endif; ?>
                                             <?php if (trim((string)($booking['room_guest_name'] ?? '')) !== ''): ?>
                                                 <br><small class="room-guest-line" style="color:#555;">Room guest: <?php echo htmlspecialchars((string)$booking['room_guest_name']); ?></small>
                                             <?php endif; ?>
@@ -8097,9 +8101,10 @@ require_once __DIR__ . '/../includes/booking-group-ops.php'; // G4: rh_group_can
                             </tr>
                         </thead>
                         <tbody>
+                            <?php $bk_alert_grp = (function_exists('rh_group_info_batch') ? rh_group_info_batch($pdo, array_merge(array_column($missed_checkins ?? [], 'id'), array_column($overdue_checkouts ?? [], 'id'))) : []); ?>
                             <?php if (!empty($missed_checkins)): foreach ($missed_checkins as $bk): ?>
                                     <tr>
-                                        <td data-label="Reference"><strong><?php echo htmlspecialchars($bk['booking_reference']); ?></strong></td>
+                                        <td data-label="Reference"><strong><?php echo htmlspecialchars($bk['booking_reference']); ?></strong><?php echo (function_exists('rh_group_icon_for') ? rh_group_icon_for($bk_alert_grp, $bk['id']) : ''); ?></td>
                                         <td data-label="Guest"><?php echo htmlspecialchars($bk['guest_name']); ?><br><small><?php echo htmlspecialchars($bk['guest_phone']); ?></small></td>
                                         <td data-label="Room"><?php echo htmlspecialchars($bk['room_name']); ?><br><small><?php echo $bk['individual_room_name'] ? htmlspecialchars($bk['individual_room_name'] . ' (' . $bk['individual_room_number'] . ')') : 'Unassigned'; ?></small></td>
                                         <td data-label="Check-in Date" class="bookings-alert-modal__overdue-cell"><?php echo date('M j, Y', strtotime($bk['check_in_date'])); ?></td>
@@ -8157,7 +8162,7 @@ require_once __DIR__ . '/../includes/booking-group-ops.php'; // G4: rh_group_can
                         <tbody>
                             <?php if (!empty($overdue_checkouts)): foreach ($overdue_checkouts as $bk): ?>
                                     <tr>
-                                        <td data-label="Reference"><strong><?php echo htmlspecialchars($bk['booking_reference']); ?></strong></td>
+                                        <td data-label="Reference"><strong><?php echo htmlspecialchars($bk['booking_reference']); ?></strong><?php echo (function_exists('rh_group_icon_for') ? rh_group_icon_for($bk_alert_grp ?? [], $bk['id']) : ''); ?></td>
                                         <td data-label="Guest"><?php echo htmlspecialchars($bk['guest_name']); ?></td>
                                         <td data-label="Room"><?php echo htmlspecialchars($bk['room_name']); ?><br><small><?php echo $bk['individual_room_name'] ? htmlspecialchars($bk['individual_room_name'] . ' (' . $bk['individual_room_number'] . ')') : 'Unassigned'; ?></small></td>
                                         <td data-label="Checkout Due" class="bookings-alert-modal__warning-cell"><?php echo date('M j, Y', strtotime($bk['check_out_date'])); ?></td>

@@ -1764,6 +1764,9 @@ $opsPage = ['list' => '#hkAssignmentsCard', 'table' => '#assignmentsTable', 'con
                         </div>
                         <?php /* A list so the shared pager (admin-section-pagination.js, ul.ck-rows) shows 10 rows per page with the "Show" picker. */ ?>
                         <ul class="occupied-rooms-list ck-rows" role="rowgroup">
+                            <?php // Group booking icon (owner 2026-12-06): in-house bookings in a group, one query.
+                            if (is_file(__DIR__ . '/includes/group-icon.php')) { require_once __DIR__ . '/includes/group-icon.php'; }
+                            $hkGrp = (function_exists('rh_group_info_batch') ? rh_group_info_batch($pdo, array_column($occupiedRooms ?? [], 'booking_id')) : []); ?>
                             <?php foreach ($occupiedRooms as $room): ?>
                                 <?php
                                 $hkOccType = (string)$room['occupancy_type'];
@@ -1800,7 +1803,7 @@ $opsPage = ['list' => '#hkAssignmentsCard', 'table' => '#assignmentsTable', 'con
                                         <?php endif; ?>
                                     </span>
                                     <span class="ops-cell ops-cell--guest" role="cell">
-                                        <span class="ops-cell__main"><?php echo htmlspecialchars($room['guest_name'] ?? 'Guest'); ?><?php if (trim((string)($room['room_guest_name'] ?? '')) !== ''): ?> <small class="room-guest-line">&middot; Room guest: <?php echo htmlspecialchars((string)$room['room_guest_name']); ?></small><?php endif; ?></span>
+                                        <span class="ops-cell__main"><?php echo htmlspecialchars($room['guest_name'] ?? 'Guest'); ?><?php echo (function_exists('rh_group_icon_for') ? rh_group_icon_for($hkGrp, $room['booking_id'] ?? 0) : ''); ?><?php if (trim((string)($room['room_guest_name'] ?? '')) !== ''): ?> <small class="room-guest-line">&middot; Room guest: <?php echo htmlspecialchars((string)$room['room_guest_name']); ?></small><?php endif; ?></span>
                                         <small class="ops-cell__sub">Checkout <?php echo htmlspecialchars(date('M j, Y', strtotime($room['check_out_date']))); ?></small>
                                     </span>
                                     <span class="ops-cell ops-cell--assigned" role="cell">

@@ -228,6 +228,10 @@ try {
     $recently_expired_total = null; // unknown: show a dash, not a fake 0
 }
 
+// Group booking icon (owner 2026-12-06): held and recently expired bookings in a group, one query.
+if (is_file(__DIR__ . '/includes/group-icon.php')) { require_once __DIR__ . '/includes/group-icon.php'; }
+$tbGrp = (function_exists('rh_group_info_batch') ? rh_group_info_batch($pdo, array_merge(array_column($active, 'id'), array_column($recently_expired, 'id'))) : []);
+
 // ── Calculate stats ───────────────────────────────────────────────────────────
 $stat_total           = count($active);
 $stat_expiring_today  = 0;
@@ -433,7 +437,7 @@ foreach ($active as $bk) {
                                     data-expires-formatted="<?php echo htmlspecialchars(date('M j, Y · H:i', $exp_ts)); ?>">
 
                                     <td>
-                                        <strong style="font-family: 'Courier New', monospace; font-size: 12px;"><?php echo htmlspecialchars($bk['booking_reference']); ?></strong>
+                                        <strong style="font-family: 'Courier New', monospace; font-size: 12px;"><?php echo htmlspecialchars($bk['booking_reference']); ?></strong><?php echo (function_exists('rh_group_icon_for') ? rh_group_icon_for($tbGrp, $bk['id'] ?? 0) : ''); ?>
                                     </td>
 
                                     <td>
@@ -631,7 +635,7 @@ foreach ($active as $bk) {
                         <tbody>
                             <?php foreach ($recently_expired as $bk): ?>
                                 <tr>
-                                    <td style="font-family: 'Courier New', monospace; font-size: 12px;"><?php echo htmlspecialchars($bk['booking_reference']); ?></td>
+                                    <td style="font-family: 'Courier New', monospace; font-size: 12px;"><?php echo htmlspecialchars($bk['booking_reference']); ?><?php echo (function_exists('rh_group_icon_for') ? rh_group_icon_for($tbGrp, $bk['id'] ?? 0) : ''); ?></td>
                                     <td>
                                         <div style="font-weight: 600; font-size: 13px;"><?php echo htmlspecialchars($bk['guest_name']); ?></div>
                                         <div style="font-size: 11.5px; color: var(--finance-muted);"><?php echo htmlspecialchars($bk['guest_email']); ?></div>

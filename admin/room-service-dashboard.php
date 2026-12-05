@@ -834,10 +834,13 @@ foreach (($opsPayload['items'] ?? []) as $opsIt) {
                             </tr>
                         </thead>
                         <tbody>
+                            <?php // Group booking icon (owner 2026-12-06): charged bookings in a group, one query.
+                            if (is_file(__DIR__ . '/includes/group-icon.php')) { require_once __DIR__ . '/includes/group-icon.php'; }
+                            $rsGrp = (function_exists('rh_group_info_batch') ? rh_group_info_batch($pdo, array_column($rsCharges, 'booking_id')) : []); ?>
                             <?php foreach ($rsCharges as $c): ?>
                                 <tr>
                                     <td><small><?php echo date('g:i A', strtotime($c['created_at'])); ?></small></td>
-                                    <td><a href="booking-details.php?id=<?php echo (int)$c['booking_id']; ?>" target="_blank" style="color:#7E684B;"><?php echo htmlspecialchars($c['booking_reference']); ?></a></td>
+                                    <td><a href="booking-details.php?id=<?php echo (int)$c['booking_id']; ?>" target="_blank" style="color:#7E684B;"><?php echo htmlspecialchars($c['booking_reference']); ?></a><?php echo (function_exists('rh_group_icon_for') ? rh_group_icon_for($rsGrp, $c['booking_id']) : ''); ?></td>
                                     <td><?php echo $c['room_number'] ? 'Rm ' . htmlspecialchars($c['room_number']) : '—'; ?></td>
                                     <td><?php echo htmlspecialchars($c['guest_name']); ?></td>
                                     <td><?php echo htmlspecialchars($c['description']); ?></td>

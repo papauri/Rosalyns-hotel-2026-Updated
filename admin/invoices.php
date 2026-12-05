@@ -738,6 +738,9 @@ $totalAging = (float)$aging['bucket_0_30'] + (float)$aging['bucket_31_60'] + (fl
                             </tr>
                         </thead>
                         <tbody>
+                            <?php // Group booking icon (owner 2026-12-06): room bookings in a group, one query.
+                            if (is_file(__DIR__ . '/includes/group-icon.php')) { require_once __DIR__ . '/includes/group-icon.php'; }
+                            $invGrp = (function_exists('rh_group_info_batch') ? rh_group_info_batch($pdo, array_map(static fn ($r) => (string)($r['booking_type'] ?? '') === 'room' ? (int)($r['booking_id'] ?? 0) : 0, $invoices)) : []); ?>
                             <?php foreach ($invoices as $invoice): ?>
                                 <tr>
                                     <td data-short="Inv #">
@@ -751,7 +754,7 @@ $totalAging = (float)$aging['bucket_0_30'] + (float)$aging['bucket_31_60'] + (fl
                                         <code><?php echo htmlspecialchars($invoice['payment_reference']); ?></code>
                                     </td>
                                     <td data-short="Ref">
-                                        <strong><?php echo htmlspecialchars($invoice['booking_reference']); ?></strong>
+                                        <strong><?php echo htmlspecialchars($invoice['booking_reference']); ?></strong><?php echo (string)($invoice['booking_type'] ?? '') === 'room' ? (function_exists('rh_group_icon_for') ? rh_group_icon_for($invGrp, $invoice['booking_id'] ?? 0) : '') : ''; ?>
                                     </td>
                                     <td class="rh-ph-nolabel">
                                         <span class="badge badge-<?php echo htmlspecialchars((string)$invoice['booking_type']); ?>">

@@ -867,6 +867,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 }));
             }
 
+            // Group booking icon (owner 2026-12-06): which of these bookings are in a group, one query.
+            if (is_file(__DIR__ . '/includes/group-icon.php')) { require_once __DIR__ . '/includes/group-icon.php'; }
+            $irGrp = (function_exists('rh_group_info_batch') ? rh_group_info_batch($pdo, array_column($bookings, 'id')) : []);
+
             // Normalize for JSON
             $normalized = array_map(function ($booking) use ($pairs) {
                 $pair = $pairs[(int)$booking['room_id']] ?? null;
@@ -882,6 +886,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     'already_assigned' => !empty($booking['individual_room_id'])
                 ];
             }, $bookings);
+            $normalized = array_map(static fn ($n) => $n + ['grp' => $irGrp[(int)$n['id']] ?? null], $normalized);
 
             header('Content-Type: application/json');
             echo json_encode([
@@ -1036,8 +1041,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 ];
             }
 
+            // Group booking icon (owner 2026-12-06): in-house and upcoming bookings in a group, one query.
+            if (is_file(__DIR__ . '/includes/group-icon.php')) { require_once __DIR__ . '/includes/group-icon.php'; }
+            $irGrp = (function_exists('rh_group_info_batch') ? rh_group_info_batch($pdo, array_merge($active ? [(int)$active['id']] : [], array_column($upcoming, 'id'))) : []);
+            if ($activeNorm !== null) {
+                $activeNorm['grp'] = $irGrp[$activeNorm['id']] ?? null;
+            }
+
             $upcomingNorm = array_map(fn($b) => [
                 'id'             => (int)$b['id'],
+                'grp'            => $irGrp[(int)$b['id']] ?? null,
                 'reference'      => $b['booking_reference'],
                 'guest_name'     => $b['guest_name'],
                 'room_guest_name' => (string)($b['room_guest_name'] ?? ''),
@@ -2826,7 +2839,7 @@ $currency = htmlspecialchars(getSetting('currency_symbol'));
                                 <div>
                                     <div style="font-weight: 600; color: var(--navy);">
                                         <i class="fas fa-calendar-check" style="color: var(--gold);"></i>
-                                        ${booking.reference}
+                                        ${_esc(booking.reference)}${_grpIcon(booking.grp)}
                                     </div>
                                     <small style="color: #666;">${_esc(booking.guest_name)}${booking.room_guest_name ? ' (room guest: ' + _esc(booking.room_guest_name) + ')' : ''} • ${_esc(booking.room_name)}</small><br>
                                     <small style="color: #666;">${booking.check_in} → ${booking.check_out} (${booking.status})</small>
@@ -3339,7 +3352,7 @@ $currency = htmlspecialchars(getSetting('currency_symbol'));
                                 <div class="rd-occ-value">
                                     <a href="booking-details.php?id=${active.id}" class="rd-booking-ref" target="_blank">
                                         ${_esc(active.reference)} <i class="fas fa-external-link-alt" style="font-size:10px;"></i>
-                                    </a>
+                                    </a>${_grpIcon(active.grp)}
                                 </div>
                             </div>
                         </div>
@@ -3429,7 +3442,7 @@ $currency = htmlspecialchars(getSetting('currency_symbol'));
                             <div class="rd-up-ref">
                                 <a href="booking-details.php?id=${b.id}" target="_blank" class="rd-booking-ref">
                                     ${_esc(b.reference)} <i class="fas fa-external-link-alt" style="font-size:9px;"></i>
-                                </a>
+                                </a>${_grpIcon(b.grp)}
                             </div>
                             <div class="rd-up-guest">${_esc(b.guest_name)}${b.room_guest_name ? ` <small>(room guest: ${_esc(b.room_guest_name)})</small>` : ''}</div>
                             <div class="rd-up-dates">${_fmtDate(b.check_in)} → ${_fmtDate(b.check_out)} <span style="color:#766550;font-weight:500;">(${nights}n)</span></div>
@@ -3511,6 +3524,12 @@ $currency = htmlspecialchars(getSetting('currency_symbol'));
             } else {
                 logSection.style.display = 'none';
             }
+        }
+
+        // Group booking icon (owner 2026-12-06): js/group-icon.js builds the element (attributes only); its markup goes into the template.
+        function _grpIcon(info) {
+            var ic = info && window.rhGroupIcon ? window.rhGroupIcon(info) : null;
+            return ic ? ic.outerHTML : '';
         }
 
         function _esc(str) {

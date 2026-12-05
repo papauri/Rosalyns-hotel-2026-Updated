@@ -16,6 +16,7 @@
 
 require_once __DIR__ . '/../../includes/booking-pay-state.php';
 require_once __DIR__ . '/front-desk-counts.php';
+if (is_file(__DIR__ . '/group-icon.php')) { require_once __DIR__ . '/group-icon.php'; } // rh_group_info_batch: the group booking icon
 
 if (!function_exists('rh_cal_live_statuses')) {
 
@@ -1001,6 +1002,8 @@ if (!function_exists('rh_cal_timeline_payload')) {
             }
         }
         $groupInfo = rh_cal_group_info($pdo, $allBookings);
+        // Group booking icon (owner 2026-12-06): the Groups tab rule, sent as 'grp' (the drag rules keep 'group').
+        $grpIcons = (function_exists('rh_group_info_batch') ? rh_group_info_batch($pdo, array_column($allBookings, 'id')) : []);
         $pairLabels = $data['pairLabels'] ?? [];
         $missingLabel = [];
         foreach ($todayBookings as $b) {
@@ -1016,6 +1019,7 @@ if (!function_exists('rh_cal_timeline_payload')) {
         $items = [];
         foreach ($data['bookings'] as $b) {
             $item = rh_cal_booking_item($b, $heldAll, $laneOfRoom, $laneRoomIds, $pairLabels, $groupInfo, $today, $currency);
+            $item['grp'] = $grpIcons[$item['id']] ?? null;
             if (!$item['lanes'] && !isset($groups[$item['type_id']])) {
                 $groups[$item['type_id']] = ['id' => $item['type_id'], 'name' => $typeNames[$item['type_id']] ?? $item['type_name'], 'lanes' => [], 'free_tonight' => 0, 'total' => 0];
             }
@@ -1026,6 +1030,7 @@ if (!function_exists('rh_cal_timeline_payload')) {
         $agenda = ['arr' => [], 'inh' => [], 'dep' => []];
         foreach ($todayBookings as $b) {
             $item = rh_cal_booking_item($b, $heldAll, $laneOfRoom, $laneRoomIds, $pairLabels, $groupInfo, $today, $currency);
+            $item['grp'] = $grpIcons[$item['id']] ?? null;
             if ((string)$b['check_in_date'] === $today && in_array($b['status'], ['pending', 'tentative', 'confirmed'], true)) {
                 $agenda['arr'][] = $item;
             } elseif (rh_cal_departure_date($b, $today) === $today) {

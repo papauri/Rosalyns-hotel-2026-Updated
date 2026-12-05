@@ -610,7 +610,12 @@ if ($pdGroup !== null && ($payment['payment_type'] ?? '') !== 'refund') {
                 </div>
                 <p class="rh-page-head__meta">
                     <?php echo date('M j, Y', strtotime($payment['payment_date'])); ?> &middot;
-                    <?php echo htmlspecialchars(ucfirst((string)$payment['booking_type'])); ?> &middot;
+                    <?php echo htmlspecialchars(ucfirst((string)$payment['booking_type'])); ?><?php
+                    // Group booking icon (owner 2026-12-06): room payment whose booking is in a group.
+                    if ((string)$payment['booking_type'] === 'room' && (int)($payment['booking_id'] ?? 0) > 0) {
+                        if (is_file(__DIR__ . '/includes/group-icon.php')) { require_once __DIR__ . '/includes/group-icon.php'; }
+                        echo (function_exists('rh_group_icon_for') ? rh_group_icon_for((function_exists('rh_group_info_batch') ? rh_group_info_batch($pdo, [(int)$payment['booking_id']]) : []), (int)$payment['booking_id']) : '');
+                    } ?> &middot;
                     <?php echo htmlspecialchars(ucfirst(str_replace('_', ' ', (string)$payment['payment_method']))); ?>
                 </p>
             </div>

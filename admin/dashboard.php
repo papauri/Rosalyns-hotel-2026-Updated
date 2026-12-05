@@ -2078,6 +2078,28 @@ if ($is_card_insight_ajax) {
         $normalizeInsightRows($payload);
         // No popup offers a page the user would be refused (card buttons, row actions, linked cells).
         $payload = rh_dash_insight_strip_links($payload, $dash_can);
+        // Group booking icon (owner 2026-12-06): a linked booking cell (booking-details.php?id=N) gets 'grp', one query.
+        if (is_file(__DIR__ . '/includes/group-icon.php')) { require_once __DIR__ . '/includes/group-icon.php'; }
+        $dbInsId = static function ($cell): int {
+            return (is_array($cell) && preg_match('/^booking-details\.php\?id=(\d+)$/', (string)($cell['href'] ?? ''), $m)) ? (int)$m[1] : 0;
+        };
+        $dbInsIds = [];
+        foreach ($payload['rows'] ?? [] as $insRow) {
+            foreach ((array)$insRow as $insCell) {
+                $dbInsIds[] = $dbInsId($insCell);
+            }
+        }
+        $dbInsGrp = (function_exists('rh_group_info_batch') ? rh_group_info_batch($pdo, $dbInsIds) : []);
+        if ($dbInsGrp) {
+            foreach ($payload['rows'] as $insRi => $insRow) {
+                foreach ((array)$insRow as $insKey => $insCell) {
+                    $insBid = $dbInsId($insCell);
+                    if ($insBid > 0 && isset($dbInsGrp[$insBid])) {
+                        $payload['rows'][$insRi][$insKey]['grp'] = $dbInsGrp[$insBid];
+                    }
+                }
+            }
+        }
 
         echo json_encode($payload);
     } catch (Throwable $e) {
@@ -2797,6 +2819,10 @@ $currency_symbol = getSetting('currency_symbol');
             ?>
             <?php if ($todayTabs): ?>
             <!-- Today: the front-desk worklist, with a period switcher (Today / Tomorrow / Next 7 days / Next 30 days) -->
+            <?php // Group booking icon (owner 2026-12-06): every booking row of the movements and upcoming lists, one query.
+            if (is_file(__DIR__ . '/includes/group-icon.php')) { require_once __DIR__ . '/includes/group-icon.php'; }
+            $dbGrp = (function_exists('rh_group_info_batch') ? rh_group_info_batch($pdo, array_merge(array_column($checkin_bookings ?? [], 'id'), array_column($mvArrAhead ?? [], 'id'),
+                array_column($departureList ?? [], 'id'), array_column($mvDepAhead ?? [], 'id'), array_column($upcoming_checkins ?? [], 'id'))) : []); ?>
             <section class="ck-panel ck-span-2 ck-today" data-ck-tabs data-ck-movements="<?php echo $mvJson($mvPeriods); ?>" data-ck-period="today">
                 <header class="ck-panel__head">
                     <div>
@@ -2839,7 +2865,7 @@ $currency_symbol = getSetting('currency_symbol');
                             <span class="ck-avatar"><?php echo htmlspecialchars($initials((string)$booking['guest_name'])); ?></span>
                             <a class="ck-row__main" href="booking-details.php?id=<?php echo (int)$booking['id']; ?>">
                                 <strong><?php echo htmlspecialchars($booking['guest_name']); ?></strong><?php if (trim((string)($booking['room_guest_name'] ?? '')) !== ''): ?><small class="room-guest-line">Room guest: <?php echo htmlspecialchars((string)$booking['room_guest_name']); ?></small><?php endif; ?>
-                                <span><?php echo htmlspecialchars($booking['booking_reference']); ?> · <?php echo htmlspecialchars((string)($booking['room_name'] ?? '—')); ?> · <?php echo htmlspecialchars($stayText($booking)); ?></span>
+                                <span><?php echo htmlspecialchars($booking['booking_reference']); ?><?php echo (function_exists('rh_group_icon_for') ? rh_group_icon_for($dbGrp ?? [], $booking['id'] ?? 0) : ''); ?> · <?php echo htmlspecialchars((string)($booking['room_name'] ?? '—')); ?> · <?php echo htmlspecialchars($stayText($booking)); ?></span>
                                 <?php echo $flagChips($booking); ?>
                             </a>
                             <span class="ck-chip<?php echo $roomLabel($booking) === 'Unassigned' ? ' ck-chip--muted' : ''; ?>"><i class="fas fa-door-open"></i> <?php echo htmlspecialchars($roomLabel($booking)); ?></span>
@@ -2882,7 +2908,7 @@ $currency_symbol = getSetting('currency_symbol');
                                 <span class="ck-date" title="Arrives <?php echo htmlspecialchars(date('D j M', $inTs)); ?>"><b><?php echo date('j', $inTs); ?></b><?php echo date('M', $inTs); ?></span>
                                 <a class="ck-row__main" href="booking-details.php?id=<?php echo (int)$booking['id']; ?>">
                                     <strong><?php echo htmlspecialchars($booking['guest_name']); ?></strong><?php if (trim((string)($booking['room_guest_name'] ?? '')) !== ''): ?><small class="room-guest-line">Room guest: <?php echo htmlspecialchars((string)$booking['room_guest_name']); ?></small><?php endif; ?>
-                                    <span><?php echo htmlspecialchars($booking['booking_reference']); ?> · <?php echo htmlspecialchars((string)($booking['room_name'] ?? '—')); ?> · <?php echo htmlspecialchars($stayText($booking)); ?></span>
+                                    <span><?php echo htmlspecialchars($booking['booking_reference']); ?><?php echo (function_exists('rh_group_icon_for') ? rh_group_icon_for($dbGrp ?? [], $booking['id'] ?? 0) : ''); ?> · <?php echo htmlspecialchars((string)($booking['room_name'] ?? '—')); ?> · <?php echo htmlspecialchars($stayText($booking)); ?></span>
                                     <?php echo $flagChips($booking); ?>
                                 </a>
                                 <span class="ck-chip<?php echo $roomLabel($booking) === 'Unassigned' ? ' ck-chip--muted' : ''; ?>"><i class="fas fa-door-open"></i> <?php echo htmlspecialchars($roomLabel($booking)); ?></span>
@@ -2916,7 +2942,7 @@ $currency_symbol = getSetting('currency_symbol');
                             <span class="ck-avatar ck-avatar--gold"><?php echo htmlspecialchars($initials((string)$d['guest_name'])); ?></span>
                             <a class="ck-row__main" href="booking-details.php?id=<?php echo (int)$d['id']; ?>">
                                 <strong><?php echo htmlspecialchars($d['guest_name']); ?></strong><?php if (trim((string)($d['room_guest_name'] ?? '')) !== ''): ?><small class="room-guest-line">Room guest: <?php echo htmlspecialchars((string)$d['room_guest_name']); ?></small><?php endif; ?>
-                                <span><?php echo htmlspecialchars($d['booking_reference']); ?> · <?php echo htmlspecialchars((string)($d['room_name'] ?? '—')); ?> · <?php echo htmlspecialchars($stayText($d)); ?></span>
+                                <span><?php echo htmlspecialchars($d['booking_reference']); ?><?php echo (function_exists('rh_group_icon_for') ? rh_group_icon_for($dbGrp ?? [], $d['id'] ?? 0) : ''); ?> · <?php echo htmlspecialchars((string)($d['room_name'] ?? '—')); ?> · <?php echo htmlspecialchars($stayText($d)); ?></span>
                             </a>
                             <span class="ck-chip"><i class="fas fa-door-open"></i> <?php echo htmlspecialchars($roomLabel($d)); ?></span>
                             <span class="ck-row__meta">
@@ -2957,7 +2983,7 @@ $currency_symbol = getSetting('currency_symbol');
                                 <span class="ck-date" title="Leaves <?php echo htmlspecialchars(date('D j M', $outTs)); ?>"><b><?php echo date('j', $outTs); ?></b><?php echo date('M', $outTs); ?></span>
                                 <a class="ck-row__main" href="booking-details.php?id=<?php echo (int)$d['id']; ?>">
                                     <strong><?php echo htmlspecialchars($d['guest_name']); ?></strong><?php if (trim((string)($d['room_guest_name'] ?? '')) !== ''): ?><small class="room-guest-line">Room guest: <?php echo htmlspecialchars((string)$d['room_guest_name']); ?></small><?php endif; ?>
-                                    <span><?php echo htmlspecialchars($d['booking_reference']); ?> · <?php echo htmlspecialchars((string)($d['room_name'] ?? '—')); ?> · <?php echo htmlspecialchars($stayText($d)); ?></span>
+                                    <span><?php echo htmlspecialchars($d['booking_reference']); ?><?php echo (function_exists('rh_group_icon_for') ? rh_group_icon_for($dbGrp ?? [], $d['id'] ?? 0) : ''); ?> · <?php echo htmlspecialchars((string)($d['room_name'] ?? '—')); ?> · <?php echo htmlspecialchars($stayText($d)); ?></span>
                                 </a>
                                 <span class="ck-chip<?php echo $roomLabel($d) === 'Unassigned' ? ' ck-chip--muted' : ''; ?>"><i class="fas fa-door-open"></i> <?php echo htmlspecialchars($roomLabel($d)); ?></span>
                                 <span class="ck-row__meta">
@@ -3338,7 +3364,7 @@ $currency_symbol = getSetting('currency_symbol');
                         <span class="ck-date"><b><?php echo date('j', strtotime($booking['check_in_date'])); ?></b><?php echo date('M', strtotime($booking['check_in_date'])); ?></span>
                         <a class="ck-row__main" href="booking-details.php?id=<?php echo (int)$booking['id']; ?>">
                             <strong><?php echo htmlspecialchars($booking['guest_name']); ?></strong><?php if (trim((string)($booking['room_guest_name'] ?? '')) !== ''): ?><small class="room-guest-line">Room guest: <?php echo htmlspecialchars((string)$booking['room_guest_name']); ?></small><?php endif; ?>
-                            <span><?php echo htmlspecialchars($booking['booking_reference']); ?> · <?php echo htmlspecialchars((string)($booking['room_name'] ?? '—')); ?> · <?php echo htmlspecialchars($stayText($booking)); ?></span>
+                            <span><?php echo htmlspecialchars($booking['booking_reference']); ?><?php echo (function_exists('rh_group_icon_for') ? rh_group_icon_for($dbGrp ?? [], $booking['id'] ?? 0) : ''); ?> · <?php echo htmlspecialchars((string)($booking['room_name'] ?? '—')); ?> · <?php echo htmlspecialchars($stayText($booking)); ?></span>
                             <?php echo $flagChips($booking); ?>
                         </a>
                         <span class="ck-chip<?php echo $roomLabel($booking) === 'Unassigned' ? ' ck-chip--muted' : ''; ?>"><i class="fas fa-door-open"></i> <?php echo htmlspecialchars($roomLabel($booking)); ?></span>
@@ -3694,6 +3720,18 @@ $currency_symbol = getSetting('currency_symbol');
                         '<tbody>' + bodyHtml + '</tbody>' +
                         '</table>' +
                         '</div>';
+                    // Group booking icon (owner 2026-12-06): after the linked booking cell, built as elements (js/group-icon.js).
+                    if (window.rhGroupIcon) {
+                        const grpRows = _insightBody.querySelectorAll('.dashboard-insight-modal__table tbody tr');
+                        rows.forEach((row, ri) => {
+                            normalizedColumns.forEach((column, ci) => {
+                                const v = row[column.key];
+                                const td = grpRows[ri] && grpRows[ri].children[ci];
+                                const ic = v && typeof v === 'object' && v.grp ? window.rhGroupIcon(v.grp) : null;
+                                if (ic && td) td.appendChild(ic);
+                            });
+                        });
+                    }
                 }
             }
 

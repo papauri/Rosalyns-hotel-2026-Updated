@@ -373,6 +373,9 @@ if ($_admin_back_target !== null) {
 <link rel="stylesheet" href="css/admin-uniform.css?v=<?php echo @filemtime(__DIR__ . '/../css/admin-uniform.css'); ?>">
 <link rel="stylesheet" href="css/admin-global-search.css?v=<?php echo @filemtime(__DIR__ . '/../css/admin-global-search.css'); ?>">
 <link rel="stylesheet" href="css/rh-total-info.css?v=<?php echo @filemtime(__DIR__ . '/../css/rh-total-info.css'); ?>">
+<?php /* Group booking icon, browser twin of admin/includes/group-icon.php (window.rhGroupIcon). Not deferred: page
+         scripts that draw lists may call it before the footer. Guarded against a second load. */ ?>
+<script src="js/group-icon.js?v=<?php echo @filemtime(__DIR__ . '/../js/group-icon.js'); ?>"></script>
 <?php if (!$_rh_embed): /* embed: no global search inside the frame (its results would open inside the frame) */ ?>
 <script src="js/admin-global-search.js?v=<?php echo @filemtime(__DIR__ . '/../js/admin-global-search.js'); ?>" defer></script>
 <?php endif; ?>

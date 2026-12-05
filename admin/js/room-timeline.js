@@ -748,7 +748,8 @@
         var room = unassigned ? 'no room yet' : ('Room ' + (b.room_label || (lane ? lane.number : '')));
         var pay = b.pay.key === 'paid' ? 'paid' : (b.pay.key === 'partial' ? 'part paid' : (b.pay.key === 'refunded' ? 'refunded' : 'unpaid'));
         var sentence = who + ', ' + statusWord(b.status) + (b.missed ? ' (missed arrival)' : '') + (b.overdue ? ' (past check-out)' : '')
-            + ', ' + fmtRange(b.ci, b.co) + ', ' + nightsWord(b.nights) + ', ' + room + ', ' + pay;
+            + ', ' + fmtRange(b.ci, b.co) + ', ' + nightsWord(b.nights) + ', ' + room + ', ' + pay
+            + (b.grp && window.rhGroupIconLabel ? '. ' + window.rhGroupIconLabel(b.grp) : '');
         var keys = (rules.move ? ' Press M to move room.' : '') + (rules.end ? ' Press D to change dates.' : '');
         bar.setAttribute('aria-label', sentence + '.' + keys);
         bar.title = sentence;
@@ -770,7 +771,12 @@
         else if (b.pay.key === 'unpaid') flags.appendChild(flag('unpaid', 'fa-circle-exclamation'));
         if (b.notes) flags.appendChild(flag('note', 'fa-note-sticky'));
         if (b.joined) flags.appendChild(flag('joined', 'fa-link'));
-        else if (b.group) flags.appendChild(flag('group', 'fa-users'));
+        // Group booking (owner 2026-12-06): the Groups tab rule ('grp', admin/includes/group-icon.php), also on joined rooms.
+        if (b.grp) {
+            var gf = flag('group', 'fa-users');
+            gf.title = window.rhGroupIconLabel ? window.rhGroupIconLabel(b.grp) : 'Group booking';
+            flags.appendChild(gf);
+        }
         if (flags.childNodes.length) bar.appendChild(flags);
         if (it.cutE) bar.appendChild(icon('fa-angle-right tl-bar__cut'));
         if (dStart) {
@@ -975,7 +981,10 @@
             if (b.overdue) top.appendChild(el('span', 'badge badge-danger', 'Past check-out'));
             body.appendChild(top);
             var list = el('dl', 'tl-dl');
-            dl(list, 'Reference', b.ref);
+            var refNode = el('span', null, b.ref);
+            var refGrp = b.grp && window.rhGroupIcon ? window.rhGroupIcon(b.grp) : null;
+            if (refGrp) refNode.appendChild(refGrp);
+            dl(list, 'Reference', '', refNode);
             if (b.room_guest && b.room_guest !== b.guest) dl(list, 'Room guest', b.room_guest);
             dl(list, 'Stay', fmtRange(b.ci, b.co) + ', ' + nightsWord(b.nights) + (b.eco !== b.co ? ' (still in, room held to ' + fmt(b.eco) + ')' : ''));
             dl(list, 'Room', unassigned ? 'Not assigned yet' : (b.room_label || '–'));
@@ -2133,7 +2142,10 @@
                     var main = el(can.open_booking ? 'a' : 'span', 'ck-row__main');
                     if (can.open_booking) main.href = 'booking-details.php?id=' + b.id;
                     main.appendChild(el('strong', null, b.guest));
-                    main.appendChild(el('span', null, b.ref + ' · ' + nightsWord(b.nights)));
+                    var agRef = el('span', null, b.ref + ' · ' + nightsWord(b.nights));
+                    var agGrp = b.grp && window.rhGroupIcon ? window.rhGroupIcon(b.grp) : null;
+                    if (agGrp) agRef.appendChild(agGrp);
+                    main.appendChild(agRef);
                     li.appendChild(main);
                     var meta = el('span', 'ck-row__meta');
                     meta.appendChild(el('span', 'badge badge-' + b.status, statusWord(b.status)));

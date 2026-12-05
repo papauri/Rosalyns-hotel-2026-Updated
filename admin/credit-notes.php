@@ -624,6 +624,9 @@ $modalsHtml = ob_get_clean();
                         </tr>
                     </thead>
                     <tbody>
+                        <?php // Group booking icon (owner 2026-12-06): room bookings in a group, one query.
+                        if (is_file(__DIR__ . '/includes/group-icon.php')) { require_once __DIR__ . '/includes/group-icon.php'; }
+                        $cnGrp = (function_exists('rh_group_info_batch') ? rh_group_info_batch($pdo, array_map(static fn ($r) => (string)($r['booking_type'] ?? '') === 'room' ? (int)($r['booking_id'] ?? 0) : 0, $creditNotes)) : []); ?>
                         <?php foreach ($creditNotes as $cn): ?>
                             <?php
                             $isActive    = in_array($cn['status'], ['active', 'partially_applied'], true);
@@ -660,7 +663,7 @@ $modalsHtml = ob_get_clean();
                                         <?php echo htmlspecialchars(ucfirst((string)$cn['booking_type'])); ?>
                                     </span>
                                     <?php if ($cn['booking_reference']): ?>
-                                        <br><small><?php echo htmlspecialchars((string)$cn['booking_reference']); ?></small>
+                                        <br><small><?php echo htmlspecialchars((string)$cn['booking_reference']); ?><?php echo (string)($cn['booking_type'] ?? '') === 'room' ? (function_exists('rh_group_icon_for') ? rh_group_icon_for($cnGrp, $cn['booking_id'] ?? 0) : '') : ''; ?></small>
                                     <?php endif; ?>
                                 </td>
                                 <td>

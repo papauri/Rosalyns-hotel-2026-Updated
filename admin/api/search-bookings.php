@@ -312,6 +312,15 @@ try {
         require_once __DIR__ . '/../includes/group-payment.php';
         $groupRooms = rh_group_pay_counts($pdo, array_map(static fn($r) => (int)$r['id'], $bookings));
     }
+    // Group booking icon (owner 2026-12-06): 'grp' = {root, rooms, lead_ref, is_lead} or null (admin/includes/group-icon.php).
+    if ($type === 'room' && $bookings) {
+        if (is_file(__DIR__ . '/../includes/group-icon.php')) { require_once __DIR__ . '/../includes/group-icon.php'; }
+        $grpIcons = (function_exists('rh_group_info_batch') ? rh_group_info_batch($pdo, array_map(static fn($r) => (int)$r['id'], $bookings)) : []);
+        foreach ($bookings as &$grpRow) {
+            $grpRow['grp'] = $grpIcons[(int)$grpRow['id']] ?? null;
+        }
+        unset($grpRow);
+    }
 
     // Format dates for display
     foreach ($bookings as &$booking) {

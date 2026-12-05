@@ -146,6 +146,14 @@
         (groups || []).forEach(function (g) { group(g.label, g.icon, g.items, g.icon); });
         var keepScroll = list.scrollTop;
         list.innerHTML = html;
+        // Group booking icon (owner 2026-12-06): after the title of a booking in a group (js/group-icon.js, elements only).
+        if (window.rhGroupIcon) {
+            flat.forEach(function (it, idx) {
+                var ic = it && it.grp ? window.rhGroupIcon(it.grp) : null;
+                var t = ic ? list.querySelector('#rh-gs-opt-' + idx + ' .rh-gs__title') : null;
+                if (t) t.appendChild(ic);
+            });
+        }
         activeIndex = flat.length ? 0 : -1;
         if (keepUrl) {
             for (var k = 0; k < flat.length; k++) { if (flat[k].url === keepUrl) { activeIndex = k; break; } }

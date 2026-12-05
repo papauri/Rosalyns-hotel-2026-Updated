@@ -1135,6 +1135,10 @@ $quickActive = function ($s, $e) use ($startDate, $endDate) {
                 </thead>
                 <tbody>
                     <?php if (!empty($payments)): ?>
+                        <?php // Group booking icon (owner 2026-12-06): room payments whose booking is in a group, one query.
+                        if (is_file(__DIR__ . '/includes/group-icon.php')) { require_once __DIR__ . '/includes/group-icon.php'; }
+                        $payGrp = (function_exists('rh_group_info_batch') ? rh_group_info_batch($pdo, array_map(static fn ($p) => (string)($p['booking_type'] ?? '') === 'room' ? (int)($p['booking_id'] ?? 0) : 0, $payments)) : []);
+                        $payGrpIcon = static fn (array $p): string => (string)($p['booking_type'] ?? '') === 'room' ? (function_exists('rh_group_icon_for') ? rh_group_icon_for($payGrp, $p['booking_id'] ?? 0) : '') : ''; ?>
                         <?php foreach ($payments as $payment): ?>
                             <?php // Row wording from the columns already joined above (no query per row): admin/includes/finance-refunds.php
                             $payState = rh_pay_row_state($payment, (float)BALANCE_TOLERANCE, (string)$currency_symbol);
@@ -1150,11 +1154,11 @@ $quickActive = function ($s, $e) use ($startDate, $endDate) {
                                     <?php if (!empty($payment[$paymentTransactionColumn])): ?>
                                         <br><small class="pay-cell-note">Txn: <?php echo htmlspecialchars($payment[$paymentTransactionColumn]); ?></small>
                                     <?php endif; ?>
-                                    <span class="rh-phone-sub rh-phone-sub--dark"><?php echo htmlspecialchars($payment['booking_description'] . ($payment['booked_rate_compact'] !== '' ? ' · booked at ' . $payment['booked_rate_compact'] : '')); ?></span>
+                                    <span class="rh-phone-sub rh-phone-sub--dark"><?php echo htmlspecialchars($payment['booking_description'] . ($payment['booked_rate_compact'] !== '' ? ' · booked at ' . $payment['booked_rate_compact'] : '')); ?><?php echo $payGrpIcon($payment); ?></span>
                                     <span class="rh-phone-sub rh-phone-sub--md"><?php echo date('M j, Y', strtotime((string)($payment['pay_day'] ?? $payment['payment_date']))); ?></span></td>
                                 <td class="col-optional">
                                     <span class="badge badge-<?php echo htmlspecialchars((string)$payment['booking_type']); ?>"><?php echo htmlspecialchars(ucfirst((string)$payment['booking_type'])); ?></span>
-                                    <div><?php echo htmlspecialchars($payment['booking_description']); ?></div>
+                                    <div><?php echo htmlspecialchars($payment['booking_description']); ?><?php echo $payGrpIcon($payment); ?></div>
                                     <?php if ($payment['booked_rate_compact'] !== ''): ?>
                                         <small style="color: #666;" title="Booked at: the nightly price this booking was made at (VAT and levy included) × nights">Booked at <?php echo htmlspecialchars($payment['booked_rate_compact']); ?></small><br>
                                     <?php endif; ?>

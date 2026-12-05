@@ -114,6 +114,17 @@
             }
         }
 
+        // Group booking icon (owner 2026-12-06): booking.grp from api/search-bookings.php, drawn by js/group-icon.js
+        // after the reference in each room result (elements only).
+        function addGroupIcons(box, bookings, sel) {
+            if (!box || !window.rhGroupIcon) return;
+            bookings.forEach(function (b) {
+                var ic = b && b.grp ? window.rhGroupIcon(b.grp) : null;
+                var at = ic ? box.querySelector('[data-id="' + Number(b.id) + '"] ' + sel) : null;
+                if (at) at.appendChild(ic);
+            });
+        }
+
         function displaySearchResults(data, isRecent) {
             if (!searchResults) return;
             var bookings = data && Array.isArray(data.bookings) ? data.bookings : [];
@@ -130,6 +141,7 @@
                 }
                 return '<button type="button" class="booking-search-item" data-id="' + booking.id + '"><strong>' + booking.enquiry_reference + ' - ' + (booking.organization_name || booking.contact_name || 'Client') + '</strong><small>ID: ' + booking.id + ' | Event: ' + booking.start_date + ' to ' + booking.end_date + '</small><small class="' + dueClass + '">Due: ' + formatMoney(booking.amount_due || 0, currencySymbol) + '</small></button>';
             }).join('');
+            if (bookingTypeSelect && bookingTypeSelect.value === 'room') addGroupIcons(searchResults, bookings, 'strong');
             searchResults.hidden = false;
         }
 
@@ -188,6 +200,8 @@
 
             if (bookingType === 'room') {
                 infoTitle.innerHTML = booking.booking_reference + (settled ? ' <span class="payment-chip payment-chip--success">Settled</span>' : '');
+                var titleGrp = booking.grp && window.rhGroupIcon ? window.rhGroupIcon(booking.grp) : null;
+                if (titleGrp) infoTitle.insertBefore(titleGrp, infoTitle.firstChild ? infoTitle.firstChild.nextSibling : null);
                 infoContent.innerHTML = '<div><dt>Guest</dt><dd>' + booking.guest_name + '</dd></div><div><dt>Email</dt><dd>' + (booking.guest_email || 'N/A') + '</dd></div><div><dt>Room</dt><dd>' + (booking.room_name || 'N/A') + '</dd></div><div><dt>Dates</dt><dd>' + booking.check_in_date + ' - ' + booking.check_out_date + '</dd></div><div><dt>Total</dt><dd>' + moneyMarkup(booking.total_amount || 0, currencySymbol) + '</dd></div><div><dt>Due</dt><dd>' + moneyMarkup(due, currencySymbol) + '</dd></div>';
             } else {
                 infoTitle.innerHTML = booking.enquiry_reference + (settled ? ' <span class="payment-chip payment-chip--success">Settled</span>' : '');
@@ -266,6 +280,7 @@
                         '</tr>';
                 }).join('') +
                 '</tbody></table>';
+            if (type === 'room') addGroupIcons(pickerResults, bookings, 'td strong');
         }
 
         function searchPickerBookings(isRecent) {

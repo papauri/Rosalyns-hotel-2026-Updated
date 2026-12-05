@@ -2234,7 +2234,8 @@ unset($_SESSION['success_message'], $_SESSION['error_message'], $_SESSION['flash
         <header class="rh-page-head">
             <div class="rh-page-head__main">
                 <div class="rh-page-head__title">
-                    <h1>Booking <?php echo htmlspecialchars($booking['booking_reference']); ?></h1>
+                    <?php if (is_file(__DIR__ . '/includes/group-icon.php')) { require_once __DIR__ . '/includes/group-icon.php'; } /* group booking icon (owner 2026-12-06) */ ?>
+                    <h1>Booking <?php echo htmlspecialchars($booking['booking_reference']); ?><?php echo (function_exists('rh_group_icon_for') ? rh_group_icon_for((function_exists('rh_group_info_batch') ? rh_group_info_batch($pdo, [(int)$booking['id']]) : []), $booking['id']) : ''); ?></h1>
                     <span class="hero-status-badge">
                         <i class="fas <?php echo htmlspecialchars($current_status['icon']); ?>"></i>
                         <?php echo htmlspecialchars(rh_cancelled_fee_owed_label($booking['status'], $folio_summary['balance_due'] ?? ($booking['amount_due'] ?? 0)) ?: ucfirst(str_replace('-', ' ', $booking['status']))); ?>
@@ -3765,10 +3766,11 @@ unset($_SESSION['success_message'], $_SESSION['error_message'], $_SESSION['flash
                     <?php if (!empty($guest_history['recent_other'])): ?>
                     <div class="gh-past-list">
                         <small class="bd-muted">Latest other bookings (up to 6, newest arrival first)</small>
+                        <?php $bd_past_grp = (function_exists('rh_group_info_batch') ? rh_group_info_batch($pdo, array_column($guest_history['recent_other'], 'id')) : []); ?>
                         <?php foreach ($guest_history['recent_other'] as $pb): ?>
                         <div class="gh-past-item">
                             <div>
-                                <a href="booking-details.php?id=<?php echo (int)$pb['id']; ?>" class="gh-past-ref"><?php echo htmlspecialchars($pb['booking_reference']); ?></a>
+                                <a href="booking-details.php?id=<?php echo (int)$pb['id']; ?>" class="gh-past-ref"><?php echo htmlspecialchars($pb['booking_reference']); ?></a><?php echo (function_exists('rh_group_icon_for') ? rh_group_icon_for($bd_past_grp, $pb['id']) : ''); ?>
                                 <div class="gh-past-dates"><?php echo date('M j, Y', strtotime($pb['check_in_date'])); ?> → <?php echo date('M j, Y', strtotime($pb['check_out_date'])); ?></div>
                             </div>
                             <span class="gh-past-status <?php echo htmlspecialchars(str_replace('-', '_', $pb['status'])); ?>"><?php echo htmlspecialchars(ucfirst(str_replace(['-','_'], ' ', $pb['status']))); ?></span>

@@ -6595,3 +6595,9 @@ body:has(.admin-bulk-bar:not([hidden])) .rh-ai-notice-pill {
 @media (max-width: 480px) { .rh-ip-overlay { padding: 0; align-items: flex-end; } .rh-ip { max-width: none; max-height: 92vh; border-radius: 8px 8px 0 0; } .rh-ip__grid { grid-template-columns: repeat(auto-fill, minmax(72px, 1fr)); } }
 /* inside a modal the icon input keeps no border of its own: the wrapper draws it (beats the shared modal field rule) */
 :is(.modal-overlay, .modal, .mm-modal, .admin-modal-overlay) .icon-preview-wrap input[data-icon-preview][type] { width: auto; border: 0 !important; border-radius: 0 !important; box-shadow: none !important; background: transparent; }
+
+/* Group booking icon (owner 2026-12-06): next to the booking reference / guest name wherever a booking is listed or
+   shown. Markup from rh_group_icon_html (admin/includes/group-icon.php) and window.rhGroupIcon (js/group-icon.js). */
+.rh-group-icon { display: inline-flex; align-items: center; justify-content: center; margin: 0 0 0 5px; color: var(--admin-accent); font-size: 0.85em; line-height: 1; vertical-align: middle; white-space: nowrap; cursor: help; }
+.rh-group-icon i { color: inherit; font-size: inherit; }
+.booking-indicator .rh-group-icon { margin: 0 3px 0 0; color: inherit; }

@@ -462,6 +462,9 @@ $site_name = getSetting('site_name', 'Hotel');
                         </tr>
                     </thead>
                     <tbody>
+                        <?php // Group booking icon (owner 2026-12-06): room bookings in a group, one query.
+                        if (is_file(__DIR__ . '/includes/group-icon.php')) { require_once __DIR__ . '/includes/group-icon.php'; }
+                        $rcGrp = (function_exists('rh_group_info_batch') ? rh_group_info_batch($pdo, array_map(static fn ($r) => (string)($r['booking_type'] ?? '') === 'room' ? (int)($r['booking_id'] ?? 0) : 0, $payments)) : []); ?>
                         <?php foreach ($payments as $index => $payment): ?>
                             <?php
                             $waContext = receipt_hydrate_context($pdo, $payment);
@@ -502,7 +505,7 @@ $site_name = getSetting('site_name', 'Hotel');
                                 </td>
                                 <td class="rc-source">
                                     <span class="badge badge-info"><?php echo htmlspecialchars(ucfirst((string)$payment['booking_type'])); ?></span>
-                                    <small class="text-muted" style="display:block;margin-top:2px;"><?php echo htmlspecialchars((string)$payment['booking_reference']); ?></small>
+                                    <small class="text-muted" style="display:block;margin-top:2px;"><?php echo htmlspecialchars((string)$payment['booking_reference']); ?><?php echo (string)($payment['booking_type'] ?? '') === 'room' ? (function_exists('rh_group_icon_for') ? rh_group_icon_for($rcGrp, $payment['booking_id'] ?? 0) : '') : ''; ?></small>
                                 </td>
                                 <td class="rc-date"><?php echo htmlspecialchars(date('d M Y', strtotime((string)$payment['payment_date']))); ?></td>
                                 <td class="rc-amount text-right"><strong><?php echo receipts_money(receipts_signed_amount($payment), $currency_symbol); ?></strong></td>

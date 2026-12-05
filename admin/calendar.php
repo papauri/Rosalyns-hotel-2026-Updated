@@ -130,6 +130,7 @@ if ($calIsMonth) {
     /** @var array<string, array<string, list<array<string, mixed>>>> $bookingsByDate */
     $bookingsByDate = $calData['bookingsByDate'];
     $bookings = $calData['bookings'];
+    $calGrp = (function_exists('rh_group_info_batch') ? rh_group_info_batch($pdo, array_column($bookings, 'id')) : []); // group booking icon (owner 2026-12-06), one query
     if ($calData['error'] !== null) {
         $error = $calData['error'];
     }
@@ -461,7 +462,7 @@ if ($calIsMonth) {
                             <ul>
                                 <?php foreach ($typeBookings as $ub): ?>
                                     <li>
-                                        <a href="booking-details.php?id=<?php echo (int)$ub['id']; ?>"><?php echo htmlspecialchars($ub['booking_reference']); ?></a>
+                                        <a href="booking-details.php?id=<?php echo (int)$ub['id']; ?>"><?php echo htmlspecialchars($ub['booking_reference']); ?></a><?php echo (function_exists('rh_group_icon_for') ? rh_group_icon_for($calGrp ?? [], $ub['id']) : ''); ?>
                                         &middot; <?php echo htmlspecialchars($ub['guest_name']); ?><?php echo trim((string)($ub['room_guest_name'] ?? '')) !== '' ? ' (' . htmlspecialchars((string)$ub['room_guest_name']) . ')' : ''; ?>
                                         &middot; <?php echo date('j M', strtotime($ub['check_in_date'])); ?> &ndash; <?php echo date('j M', strtotime($ub['check_out_date'])); ?>
                                         &middot; <?php echo htmlspecialchars(ucfirst($ub['status'])); ?>
@@ -634,6 +635,7 @@ if ($calIsMonth) {
                                                 $tooltipText = $ref . ' - ' . $guestName . ($roomGuestEsc !== '' ? ' (room guest: ' . $roomGuestEsc . ')' : '') . "\n" .
                                                     $individualRoomNumber . ' | ' . $checkIn . ' to ' . $checkOut . ' (' . $nights . ' nights)' . "\n" .
                                                     'Status: ' . $status . ' | Payment: ' . $paymentStatus
+                                                    . (isset($calGrp[(int)$booking['id']]) && function_exists('rh_group_icon_label') ? "\n" . rh_group_icon_label($calGrp[(int)$booking['id']]) : '') // escaped once, in data-tooltip below
                                                     . ($calRateCompact !== '' ? "\n" . 'Booked at: ' . $calRateCompact . ' (rate a night × nights)' : '');
 
                                                 $dataAttrs = [
@@ -663,7 +665,7 @@ if ($calIsMonth) {
                                                     role="button"
                                                     aria-label="Booking details for <?php echo $guestName; ?>"
                                                     onclick="window.location.href='booking-details.php?id=<?php echo intval($booking['id']); ?>'">
-                                                    <?php echo htmlspecialchars(mb_substr(html_entity_decode($guestName, ENT_QUOTES, 'UTF-8'), 0, 12), ENT_QUOTES, 'UTF-8'); ?>
+                                                    <?php echo (function_exists('rh_group_icon_for') ? rh_group_icon_for($calGrp ?? [], $booking['id']) : ''); ?><?php echo htmlspecialchars(mb_substr(html_entity_decode($guestName, ENT_QUOTES, 'UTF-8'), 0, 12), ENT_QUOTES, 'UTF-8'); ?>
                                                 </div>
                                         <?php
                                             }
