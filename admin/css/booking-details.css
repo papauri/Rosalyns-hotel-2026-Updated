@@ -739,6 +739,70 @@
     color: var(--bd-muted);
 }
 
+/* Reactivate review (owner 2026-12-06): one entry per room of the group, blocked rooms marked in words + red. */
+.bd-ra-summary {
+    margin: 0.6rem 0;
+    font-size: 0.9rem;
+    font-weight: 600;
+}
+
+.bd-ra-summary--blocked {
+    color: #b42318;
+}
+
+.bd-ra-rows {
+    list-style: none;
+    margin: 0 0 1rem;
+    padding: 0;
+    display: grid;
+    gap: 0.5rem;
+}
+
+.bd-ra-row {
+    padding: 0.7rem 0.9rem;
+    background: #f8f9fb;
+    border: 1px solid #e3e6ea;
+    border-radius: 10px;
+    font-size: 0.85rem;
+    overflow-wrap: anywhere;
+}
+
+.bd-ra-row--blocked {
+    border-left: 4px solid #b42318;
+    background: #fff;
+}
+
+.bd-ra-row__dates {
+    color: var(--bd-muted);
+    margin-top: 0.15rem;
+}
+
+.bd-ra-row__outcome {
+    margin-top: 0.35rem;
+    font-weight: 600;
+}
+
+.bd-ra-row__outcome--no {
+    color: #b42318;
+}
+
+.bd-ra-row dl {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr);
+    gap: 0.25rem 0.8rem;
+    margin: 0.4rem 0 0;
+}
+
+.bd-ra-row dt {
+    color: var(--bd-muted);
+}
+
+.bd-ra-row dd {
+    margin: 0;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+}
+
 .bd-sc-warn {
     margin: 0 0 1rem;
     padding: 0.7rem 0.9rem;

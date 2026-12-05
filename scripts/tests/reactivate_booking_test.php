@@ -10,10 +10,12 @@ if (PHP_SAPI !== 'cli') { http_response_code(403); exit("CLI only.\n"); } // nev
  *   pure:     stage key per lapse, clock SQL with / without the column, lapse time, permission defaults
  *   harness:  basic (pending, today's price, amount_due, same room, history, second try refused), room taken, past check-in,
  *             tentative hold, group fee voided, two-room group, payment, guest booked again, price changed, joined pair
- *             kept / pair taken, page: preview as admin, refused without the permission, button rendered
+ *             kept / pair taken, page: preview as admin, refused without the permission, button rendered;
+ *             (owner 2026-12-06) old room taken -> another free room, no room before -> a free room, group with the type
+ *             short / one room paid -> per-room review + blocked + refused, two rooms of a group never share a room
  *   committed: two parallel applies -> one wins ("Already reactivated"); the real sweep in a fresh process leaves a
  *             reactivated booking pending, and lapses it once reactivated_at is old too; leftover rows = 0
- * Extra modes (used by this file / the browser check): worker <id> <expected> <start>, sweep <id>, fixture, cleanup <ids>.
+ * Extra modes (used by this file / the browser check): worker <id> <expected> <start>, sweep <id>, fixture, fixture_blocked, cleanup <ids>.
  */
 $root = dirname(__DIR__, 2);
 const RA_TAG = 'reactivate test';
@@ -248,6 +250,69 @@ if (isset($GLOBALS['__h_cfg'])) {
             $out['combo'] = (int)$combo['id'];
             $out['live_rooms'] = (int)$pdo->query('SELECT COUNT(*) FROM booking_rooms WHERE booking_id = ' . $id . ' AND released_at IS NULL')->fetchColumn();
             break;
+        case 'auto_taken': // (1) its old room is taken, another room of the type is free -> that room is given
+        case 'auto_none':  // (2) no room before -> a free room is given
+            $room = ra_free_room($pdo, $in, $out2);
+            [$id] = ra_make($pdo, ['type' => 2, 'in' => $in, 'out' => $out2] + ($sc === 'auto_taken' ? ['room' => $room] : []));
+            if ($sc === 'auto_taken') {
+                ra_make($pdo, ['type' => 2, 'in' => $in, 'out' => $out2, 'room' => $room, 'keep' => true]); // pending, now holds that room
+            }
+            $out['old_room'] = $room;
+            $q = rh_reactivate_quote($pdo, $id);
+            $out['q'] = $q;
+            $out['apply_err'] = ra_try(function () use ($pdo, $id, $q, $admin) { rh_reactivate_apply($pdo, $id, $q['new_total'] ?? 1, $admin); });
+            $b = ra_row($pdo, $id);
+            $out['row'] = ['status' => $b['status'], 'individual_room_id' => (int)$b['individual_room_id']];
+            $br = $pdo->prepare('SELECT COUNT(*) FROM booking_rooms WHERE booking_id = ? AND individual_room_id = ? AND released_at IS NULL');
+            $br->execute([$id, (int)$b['individual_room_id']]);
+            $out['booking_rooms_live'] = (int)$br->fetchColumn();
+            $rn = $pdo->prepare('SELECT room_number FROM individual_rooms WHERE id = ?');
+            $rn->execute([(int)$b['individual_room_id']]);
+            $out['room_number'] = (string)$rn->fetchColumn();
+            break;
+        case 'group_short': // (3) a group of 2 where the type has only 1 free (the single villa)
+        case 'group_paid':  // (4) a group of 2 where one room has a payment
+            $t = $sc === 'group_short' ? 1 : 2;
+            [$rootId] = ra_make($pdo, ['type' => $t, 'in' => $in, 'out' => $out2]);
+            [$mem, $memRef] = ra_make($pdo, ['type' => $t, 'in' => $in, 'out' => $out2, 'primary' => $rootId]);
+            if ($sc === 'group_paid') {
+                $pdo->prepare("INSERT INTO payments (payment_reference, booking_type, booking_id, booking_reference, payment_date, payment_amount, vat_rate, vat_amount, total_amount,
+                        payment_method, payment_type, payment_status, created_at) VALUES (?, 'room', ?, ?, CURDATE(), 100, 0, 0, 100, 'cash', 'partial_payment', 'completed', NOW())")
+                    ->execute(['RACP' . random_int(100000, 999999), $mem, $memRef]);
+                recalculateBookingFinancials($mem);
+            }
+            $before = [ra_row($pdo, $rootId), ra_row($pdo, $mem)];
+            $out['villas'] = (int)$pdo->query('SELECT COUNT(*) FROM individual_rooms WHERE room_type_id = 1 AND is_active = 1')->fetchColumn();
+            $q = rh_reactivate_quote($pdo, $rootId);
+            $out['q'] = $q;
+            $out['apply'] = ra_try(function () use ($pdo, $rootId, $admin) { rh_reactivate_apply($pdo, $rootId, 1, $admin); });
+            $after = [ra_row($pdo, $rootId), ra_row($pdo, $mem)];
+            $out['unchanged'] = true;
+            foreach ([0, 1] as $i) {
+                foreach (['status', 'total_with_vat', 'reactivated_at', 'individual_room_id', 'updated_at'] as $k) {
+                    if ($after[$i][$k] !== $before[$i][$k]) { $out['unchanged'] = false; }
+                }
+            }
+            $live = $pdo->prepare('SELECT COUNT(*) FROM booking_rooms WHERE booking_id IN (?, ?) AND released_at IS NULL');
+            $live->execute([$rootId, $mem]);
+            $out['live_rooms'] = (int)$live->fetchColumn();
+            break;
+        case 'group_distinct': // (5) the lead had no room, the member's old room is the first room offered: never the same room twice
+            $best = getAvailableIndividualRooms(2, $in, $out2);
+            $bestId = (int)($best[0]['id'] ?? 0);
+            [$rootId] = ra_make($pdo, ['type' => 2, 'in' => $in, 'out' => $out2]);
+            [$mem] = ra_make($pdo, ['type' => 2, 'in' => $in, 'out' => $out2, 'primary' => $rootId, 'room' => $bestId]);
+            $out['best'] = $bestId;
+            $out['best_first_for_root'] = (int)(getAvailableIndividualRooms(2, $in, $out2, $rootId)[0]['id'] ?? 0); // proves the lead would have taken it
+            $q = rh_reactivate_quote($pdo, $rootId);
+            $out['q'] = $q;
+            $out['apply_err'] = ra_try(function () use ($pdo, $rootId, $q, $admin) { rh_reactivate_apply($pdo, $rootId, $q['new_total'] ?? 1, $admin); });
+            $out['rooms'] = [(int)ra_row($pdo, $rootId)['individual_room_id'], (int)ra_row($pdo, $mem)['individual_room_id']];
+            $out['statuses'] = [ra_row($pdo, $rootId)['status'], ra_row($pdo, $mem)['status']];
+            $live = $pdo->prepare('SELECT COUNT(DISTINCT individual_room_id) FROM booking_rooms WHERE booking_id IN (?, ?) AND released_at IS NULL');
+            $live->execute([$rootId, $mem]);
+            $out['live_distinct'] = (int)$live->fetchColumn();
+            break;
         case 'no_perm':
             [$id] = ra_make($pdo, ['type' => 2, 'in' => $in, 'out' => $out2]);
             $staff = $pdo->query("SELECT id, username, full_name FROM admin_users WHERE username = 'test.staff' AND is_active = 1")->fetch(PDO::FETCH_ASSOC);
@@ -286,6 +351,13 @@ if ($mode === 'fixture') { // committed expired booking for the browser check (r
     [$in, $out] = ra_dates($pdo);
     [$id, $ref] = ra_make($pdo, ['type' => 2, 'in' => $in, 'out' => $out, 'room' => ra_free_room($pdo, $in, $out)]);
     echo json_encode(['id' => $id, 'ref' => $ref]), "\n";
+    exit(0);
+}
+if ($mode === 'fixture_blocked') { // committed group of 2 villas (only 1 free): the blocked review (remove with: cleanup <ids>)
+    [$in, $out] = ra_dates($pdo);
+    [$id, $ref] = ra_make($pdo, ['type' => 1, 'in' => $in, 'out' => $out]);
+    [$mem] = ra_make($pdo, ['type' => 1, 'in' => $in, 'out' => $out, 'primary' => $id]);
+    echo json_encode(['id' => $id, 'ref' => $ref, 'ids' => [$id, $mem]]), "\n";
     exit(0);
 }
 if ($mode === 'cleanup') {
@@ -365,17 +437,21 @@ ok('sweep selection with created_at 10 days back: NOT picked (clock = reactivate
 ok('second try: "Already reactivated"', ($c['second'] ?? '') === 'Already reactivated', (string)($c['second'] ?? ''));
 
 echo "== refusals (rolled back) ==\n";
+// Owner 2026-12-06: a row that cannot come back is listed in the review (quote ok + blocked + that row's reason); the
+// save still refuses. $blk = the quote is a blocked review whose row $i says $needle.
+$blk = static fn(array $q, string $needle, int $i = 0): bool => !empty($q['ok']) && !empty($q['blocked']) && array_key_exists('new_total', $q) && $q['new_total'] === null
+    && isset($q['rows'][$i]) && empty($q['rows'][$i]['ok']) && stripos((string)$q['rows'][$i]['reason'], $needle) !== false;
 $c = ra_child('taken');
-ok('room taken: quote refused naming the room', empty($c['q']['ok']) && $has($c['q']['error'] ?? '', 'VIP Beach Front Villa'), json_encode($c['q'] ?? []));
-ok('room taken: apply refused, nothing changed', $c['apply'] !== '' && !empty($c['unchanged']), json_encode([$c['apply'] ?? null, $c['unchanged'] ?? null]));
+ok('type full: review lists the booking as "cannot come back" naming the room type', $blk($c['q'] ?? [], 'no VIP Beach Front Villa free'), json_encode($c['q'] ?? []));
+ok('type full: apply refused, nothing changed', $c['apply'] !== '' && !empty($c['unchanged']), json_encode([$c['apply'] ?? null, $c['unchanged'] ?? null]));
 $c = ra_child('past');
-ok('past check-in: refused with the reason, still expired', empty($c['q']['ok']) && $has($c['q']['error'] ?? '', 'has passed') && $has($c['apply'] ?? '', 'has passed') && ($c['status'] ?? '') === 'expired', json_encode($c));
+ok('past check-in: blocked with the reason, apply refused, still expired', $blk($c['q'] ?? [], 'has passed') && $has($c['apply'] ?? '', 'has passed') && ($c['status'] ?? '') === 'expired', json_encode($c));
 $c = ra_child('tentative');
-ok('expired tentative hold: refused', empty($c['q']['ok']) && $has($c['q']['error'] ?? '', 'tentative hold'), json_encode($c['q'] ?? []));
+ok('expired tentative hold: blocked', $blk($c['q'] ?? [], 'tentative hold'), json_encode($c['q'] ?? []));
 $c = ra_child('paid');
-ok('payment recorded: refused, still expired', empty($c['q']['ok']) && $has($c['q']['error'] ?? '', 'payment') && $has($c['apply'] ?? '', 'payment') && ($c['status'] ?? '') === 'expired', json_encode($c));
+ok('payment recorded: blocked, apply refused, still expired', $blk($c['q'] ?? [], 'payment') && $has($c['apply'] ?? '', 'payment') && ($c['status'] ?? '') === 'expired', json_encode($c));
 $c = ra_child('dup');
-ok('guest booked again (same email, type, dates): refused naming that booking', empty($c['q']['ok']) && $has($c['q']['error'] ?? '', (string)($c['again_ref'] ?? '#')) && ($c['status'] ?? '') === 'expired', json_encode($c));
+ok('guest booked again (same email, type, dates): blocked naming that booking', $blk($c['q'] ?? [], (string)($c['again_ref'] ?? '#')) && $has($c['apply'] ?? '', (string)($c['again_ref'] ?? '#')) && ($c['status'] ?? '') === 'expired', json_encode($c));
 $c = ra_child('stale');
 ok('price changed between review and save: "Price changed, review again", nothing changed', ($c['apply'] ?? '') === 'Price changed, review again.' && !empty($c['unchanged']), json_encode($c));
 ok('a difference inside BALANCE_TOLERANCE is the same price (saved)', ($c['near_ok'] ?? 'x') === '' && ($c['status_after_near'] ?? '') === 'pending', json_encode($c));
@@ -398,7 +474,36 @@ ok('joined: setup released the pair', (int)($c['released_combo'] ?? 0) === 2, js
 ok('joined: same pair given back, priced from the pair', ($c['apply_err'] ?? 'x') === '' && ($c['row']['status'] ?? '') === 'pending' && (int)($c['row']['room_combination_id'] ?? 0) === (int)($c['combo'] ?? -1)
     && (int)($c['live_rooms'] ?? 0) === 2 && $near($c['row']['total_with_vat'] ?? 0, $c['expected'] ?? -1) && $has($c['q']['rows'][0]['room'] ?? '', 'Same joined rooms'), json_encode($c));
 $c = ra_child('joined_taken');
-ok('joined: a room of the only pair taken -> refused, still expired', empty($c['q']['ok']) && ($c['apply_err'] ?? '') !== '' && ($c['row']['status'] ?? '') === 'expired', json_encode([$c['q'] ?? [], $c['apply_err'] ?? null]));
+ok('joined: a room of the only pair taken -> blocked in the review, apply refused, still expired', !empty($c['q']['ok']) && !empty($c['q']['blocked']) && empty($c['q']['rows'][0]['ok'])
+    && ($c['apply_err'] ?? '') !== '' && ($c['row']['status'] ?? '') === 'expired', json_encode([$c['q'] ?? [], $c['apply_err'] ?? null]));
+
+echo "== free room given, per-room review (rolled back) ==\n";
+$c = ra_child('auto_taken');
+$rt = (string)($c['q']['rows'][0]['room'] ?? '');
+ok('(1) old room taken: review says it and names the room given instead', !empty($c['q']['ok']) && empty($c['q']['blocked']) && $has($rt, 'is taken now: room ' . ($c['room_number'] ?? '?') . ' given instead'), json_encode([$c['q'] ?? [], $c['room_number'] ?? null]));
+ok('(1) apply gives that other room (bookings + booking_rooms)', ($c['apply_err'] ?? 'x') === '' && ($c['row']['status'] ?? '') === 'pending' && (int)($c['row']['individual_room_id'] ?? 0) > 0
+    && (int)$c['row']['individual_room_id'] !== (int)($c['old_room'] ?? -1) && (int)($c['booking_rooms_live'] ?? 0) === 1, json_encode($c));
+$c = ra_child('auto_none');
+ok('(2) no room before: review names the room given', !empty($c['q']['ok']) && ($c['q']['rows'][0]['room'] ?? '') === 'Room ' . ($c['room_number'] ?? '?') . ' given', json_encode([$c['q'] ?? [], $c['room_number'] ?? null]));
+ok('(2) apply gives it (bookings + booking_rooms)', ($c['apply_err'] ?? 'x') === '' && ($c['row']['status'] ?? '') === 'pending' && (int)($c['row']['individual_room_id'] ?? 0) > 0
+    && (int)($c['booking_rooms_live'] ?? 0) === 1, json_encode($c));
+$c = ra_child('group_short');
+ok('(3) setup: one villa only', (int)($c['villas'] ?? 0) === 1, (string)($c['villas'] ?? ''));
+ok('(3) type short: review ok + blocked, both rooms listed, lead fits, the other "no VIP Beach Front Villa free"', $blk($c['q'] ?? [], 'no VIP Beach Front Villa free', 1)
+    && count($c['q']['rows'] ?? []) === 2 && !empty($c['q']['rows'][0]['ok']) && ($c['q']['rows'][0]['new_total'] ?? 0) > 0
+    && $has($c['q']['summary'] ?? '', '1 of 2 rooms cannot come back'), json_encode($c['q'] ?? []));
+ok('(3) apply refused naming the room type, nothing changed, no room held', $has($c['apply'] ?? '', 'no VIP Beach Front Villa free') && $has($c['apply'] ?? '', 'Nothing was changed')
+    && !empty($c['unchanged']) && (int)($c['live_rooms'] ?? 1) === 0, json_encode($c));
+$c = ra_child('group_paid');
+ok('(4) one room paid: that room blocked with "payment", the lead room comes back in the review', $blk($c['q'] ?? [], 'payment', 1) && !empty($c['q']['rows'][0]['ok'])
+    && ($c['q']['rows'][0]['room'] ?? '') !== '', json_encode($c['q'] ?? []));
+ok('(4) apply refused (payment), nothing changed', $has($c['apply'] ?? '', 'payment') && !empty($c['unchanged']) && (int)($c['live_rooms'] ?? 1) === 0, json_encode($c));
+$c = ra_child('group_distinct');
+ok('(5) setup: the member\'s old room is the first room the lead would be offered', (int)($c['best'] ?? 0) > 0 && (int)($c['best_first_for_root'] ?? 0) === (int)$c['best'], json_encode($c));
+ok('(5) review: member keeps its room, lead gets another', $has($c['q']['rows'][1]['room'] ?? '', 'Same room') && $has($c['q']['rows'][0]['room'] ?? '', ' given'), json_encode($c['q'] ?? []));
+ok('(5) apply: two different rooms, member kept its own, two live booking_rooms', ($c['apply_err'] ?? 'x') === '' && ($c['statuses'] ?? []) === ['pending', 'pending']
+    && (int)($c['rooms'][1] ?? 0) === (int)($c['best'] ?? -1) && (int)($c['rooms'][0] ?? 0) > 0 && (int)$c['rooms'][0] !== (int)$c['rooms'][1]
+    && (int)($c['live_distinct'] ?? 0) === 2, json_encode($c));
 
 echo "== booking-details.php (rolled back) ==\n";
 $pref = 'RACT' . random_int(100000, 999999);

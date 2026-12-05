@@ -8,6 +8,9 @@
  * booking's own pricing (rh_guest_price_row: today's rate plans, VAT, tourism levy, child rule, packages). Its hold clock
  * restarts (bookings.reactivated_at, migration 093). Without that column the feature is off ("Run migration 093 first.").
  *
+ * Owner 2026-12-06: a room whose old room is taken (or that had none) gets a free room of its type; the review lists
+ * every room of the group with its own outcome ('blocked' + the reason when it cannot come back). All or nothing stays.
+ *
  *   rh_reactivate_quote($pdo, $id)                              read only: the review (old vs new total, plans, rooms)
  *   rh_reactivate_apply($pdo, $id, $expectedNewTotal, $user)    the save; throws RuntimeException with a plain message
  *
@@ -22,30 +25,35 @@ require_once __DIR__ . '/booking-timeline.php';
 if (!function_exists('rh_reactivate_row_error')) {
     /**
      * Why this one bookings row cannot be reactivated, or '' when it can (status, deleted, tentative hold, check-in date,
-     * money). Read only.
+     * money). Read only. $short = the reason for that row's line in the review (no reference, it is shown beside it).
      */
-    function rh_reactivate_row_error(PDO $pdo, array $b): string
+    function rh_reactivate_row_error(PDO $pdo, array $b, bool $short = false): string
     {
         $ref = (string)($b['booking_reference'] ?? ('#' . (int)($b['id'] ?? 0)));
         if ((string)($b['status'] ?? '') !== 'expired') {
-            return "Only an expired booking can be reactivated ({$ref} is " . (string)($b['status'] ?? 'unknown') . ').';
+            $st = (string)($b['status'] ?? 'unknown');
+            return $short ? "it is {$st}, not expired" : "Only an expired booking can be reactivated ({$ref} is {$st}).";
         }
         if (!empty($b['deleted_at'])) {
-            return "{$ref} has been deleted. Restore it first.";
+            return $short ? 'it has been deleted: restore it first' : "{$ref} has been deleted. Restore it first.";
         }
         // ASSUMPTION (spec 2026-11-29): an expired tentative hold is not reactivated.
         if (!empty($b['tentative_expires_at'])) {
-            return "{$ref} was a tentative hold. Expired holds are not reactivated: make a new booking.";
+            return $short ? 'it was a tentative hold: expired holds are not reactivated, make a new booking'
+                : "{$ref} was a tentative hold. Expired holds are not reactivated: make a new booking.";
         }
         $ci = substr((string)($b['check_in_date'] ?? ''), 0, 10);
         if ($ci === '' || $ci < date('Y-m-d')) {
-            return "{$ref}: the check-in date (" . ($ci !== '' ? date('j M Y', strtotime($ci)) : 'none') . ') has passed. Make a new booking instead.';
+            $d = $ci !== '' ? date('j M Y', strtotime($ci)) : 'none';
+            return $short ? "the check-in date ({$d}) has passed: make a new booking instead"
+                : "{$ref}: the check-in date ({$d}) has passed. Make a new booking instead.";
         }
         // ASSUMPTION (spec 2026-11-29): any money on the booking = refused (never turned into a credit here).
         $st = $pdo->prepare('SELECT ' . rh_booking_has_payment_sql('b') . ' FROM bookings b WHERE b.id = ?');
         $st->execute([(int)$b['id']]);
         if ((int)$st->fetchColumn() === 1) {
-            return "{$ref} has a payment recorded. It cannot be reactivated here: make a new booking and move the money.";
+            return $short ? 'a payment is recorded on it: make a new booking and move the money'
+                : "{$ref} has a payment recorded. It cannot be reactivated here: make a new booking and move the money.";
         }
         return '';
     }
@@ -76,8 +84,15 @@ if (!function_exists('rh_reactivate_row_error')) {
 
     /**
      * The whole plan for $rows (the expired rows of the group, $target among them): checks, room outcome and the new
-     * price of every row. Throws RuntimeException with a plain message. Writes nothing. Run under the room-type locks
-     * by rh_reactivate_apply(), without them by rh_reactivate_quote().
+     * price of every row. Writes nothing. Run under the room-type locks by rh_reactivate_apply(), without them by
+     * rh_reactivate_quote().
+     * Whole-booking failures (migration 093 missing, a room type deleted, the target not expired) throw a
+     * RuntimeException. A problem of ONE row never throws: that row gets 'blocked' => the plain reason and
+     * $plan['blocked'] counts them (owner 2026-12-06: the review lists every room; all or nothing stays, so a plan with
+     * any blocked row is never applied).
+     * Rooms (owner 2026-12-06): a normal room type keeps its old room when it is still free, else a free room of the
+     * same type is given (getAvailableIndividualRooms, best first, child-friendly when there are children); only when no
+     * room is free at all is it reactivated without a room. Joined rooms: the old pair when free, else a free pair.
      */
     function rh_reactivate_plan(PDO $pdo, array $target, array $rows): array
     {
@@ -88,10 +103,12 @@ if (!function_exists('rh_reactivate_row_error')) {
         if (!in_array((int)$target['id'], $ids, true)) {
             throw new RuntimeException(rh_reactivate_row_error($pdo, $target) ?: 'This booking cannot be reactivated.');
         }
+        $fmt = static function (string $d): string { return date('j M Y', strtotime($d)); };
+        $block = []; // booking id => why that row cannot come back
         foreach ($rows as $r) {
-            $err = rh_reactivate_row_error($pdo, $r);
+            $err = rh_reactivate_row_error($pdo, $r, true);
             if ($err !== '') {
-                throw new RuntimeException($err . (count($rows) > 1 ? ' The rooms of a group are reactivated together or not at all.' : ''));
+                $block[(int)$r['id']] = $err;
             }
         }
         // The guest booked again meanwhile (same email, room type and dates, still active: the booking.php rule).
@@ -100,13 +117,13 @@ if (!function_exists('rh_reactivate_row_error')) {
             AND status IN ('pending', 'tentative', 'confirmed', 'checked-in') AND deleted_at IS NULL AND id NOT IN ($in) ORDER BY id LIMIT 1");
         foreach ($rows as $r) {
             $email = trim((string)($r['guest_email'] ?? ''));
-            if ($email === '') {
+            if ($email === '' || isset($block[(int)$r['id']])) {
                 continue; // ASSUMPTION (2026-11-29, reactivate): no email = nothing to match on
             }
             $dup->execute(array_merge([$email, (int)$r['room_id'], (string)$r['check_in_date'], (string)$r['check_out_date']], $ids));
             $other = $dup->fetchColumn();
             if ($other !== false) {
-                throw new RuntimeException('The guest has booked again: ' . $other . ' has the same room type and dates. Use that booking; nothing was changed.');
+                $block[(int)$r['id']] = 'the guest has booked again: ' . $other . ' has the same room type and dates, use that booking';
             }
         }
 
@@ -125,8 +142,9 @@ if (!function_exists('rh_reactivate_row_error')) {
             $groups[$t . '|' . $r['check_in_date'] . '|' . $r['check_out_date']][] = $r;
         }
 
-        $plan = ['rows' => [], 'old_total' => 0.0, 'new_total' => 0.0, 'ids' => $ids];
-        $claimedRooms = [];
+        $pkOld = $pdo->prepare('SELECT * FROM booking_packages WHERE booking_id = ? ORDER BY id');
+        $out = [];          // booking id => plan row
+        $claimedRooms = []; // individual rooms already given to another row of this group
         foreach ($groups as $g) {
             $first = $g[0];
             $typeId = (int)$first['room_id'];
@@ -134,102 +152,31 @@ if (!function_exists('rh_reactivate_row_error')) {
             $typeName = (string)$type['name'];
             $ci = (string)$first['check_in_date'];
             $co = (string)$first['check_out_date'];
-            $children = 0;
-            $childRooms = 0;
-            foreach ($g as $r) {
-                $children += (int)($r['child_guests'] ?? 0);
-                $childRooms += (int)($r['child_guests'] ?? 0) > 0 ? 1 : 0;
-            }
-            // Same stock check as a new booking: inventory, blocked dates, joined rooms, every night.
-            $av = checkRoomAvailability($typeId, $ci, $co, null, $children, $childRooms);
-            $invErr = ga_inventory_error($av, count($g), $typeName, $ci, $co);
-            if ($invErr !== '') {
-                $why = trim((string)($av['blocked_message'] ?? ''));
-                throw new RuntimeException('Cannot reactivate: ' . $typeName . ' is not free for ' . $ci . ' to ' . $co . ' (' . rtrim($invErr, '. ')
-                    . ($why !== '' ? '; ' . $why : '') . '). Nothing was changed.');
-            }
+            $nights = max(1, (int)round((strtotime($co) - strtotime($ci)) / 86400));
+            $childRule = rh_child_rule_for($pdo, $typeId);
+            $policy = ga_resolve_policy($type);
             $joined = roomTypeHasActiveCombinations($typeId);
             $combos = $joined ? getAvailableRoomCombinations($typeId, $ci, $co) : [];
-            $chosenCombos = [];
+            $pairFree = static function (array $c) use (&$claimedRooms): bool {
+                return !in_array((int)$c['room_a_id'], $claimedRooms, true) && !in_array((int)$c['room_b_id'], $claimedRooms, true);
+            };
+
+            // 1. Checks that need no stock: child limit, packages (re-priced at today's price).
+            $info = [];
             foreach ($g as $r) {
                 $rid = (int)$r['id'];
-                $released = rh_reactivate_released_rooms($pdo, $rid);
-                $room = ['kind' => 'none', 'combination' => null, 'individual_room_id' => 0, 'text' => 'No room was assigned before: assign one as usual.'];
-                if ($joined) {
-                    $oldCombo = 0;
-                    foreach ($released as $rel) {
-                        if ((int)$rel['room_combination_id'] > 0) {
-                            $oldCombo = (int)$rel['room_combination_id'];
-                            break;
-                        }
-                    }
-                    $pick = null;
-                    $free = static function (array $c) use (&$claimedRooms): bool {
-                        return !in_array((int)$c['room_a_id'], $claimedRooms, true) && !in_array((int)$c['room_b_id'], $claimedRooms, true);
-                    };
-                    foreach ($combos as $c) {
-                        if ((int)$c['id'] === $oldCombo && $free($c)) {
-                            $pick = $c;
-                            break;
-                        }
-                    }
-                    $same = $pick !== null;
-                    if ($pick === null) {
-                        foreach ($combos as $c) {
-                            if ($free($c)) {
-                                $pick = $c;
-                                break;
-                            }
-                        }
-                    }
-                    if ($pick === null) {
-                        throw new RuntimeException('Cannot reactivate: no joined room pair of ' . $typeName . ' is free for ' . $ci . ' to ' . $co . '. Nothing was changed.');
-                    }
-                    $claimedRooms[] = (int)$pick['room_a_id'];
-                    $claimedRooms[] = (int)$pick['room_b_id'];
-                    $chosenCombos[] = $pick;
-                    $pairName = trim((string)($pick['room_a_number'] ?? '') . ' + ' . (string)($pick['room_b_number'] ?? ''), ' +');
-                    $room = ['kind' => 'pair', 'combination' => $pick, 'individual_room_id' => 0,
-                        'text' => ($same ? 'Same joined rooms ' : ($oldCombo > 0 ? 'Its joined rooms are taken: rooms ' : 'Joined rooms ')) . $pairName . ($same ? ' kept' : ' given instead')];
-                } else {
-                    $oldRoom = 0;
-                    $oldNo = '';
-                    foreach ($released as $rel) {
-                        if ((int)$rel['individual_room_id'] > 0) {
-                            $oldRoom = (int)$rel['individual_room_id'];
-                            $oldNo = (string)($rel['room_number'] ?? '');
-                            break;
-                        }
-                    }
-                    if ($oldRoom > 0) {
-                        $ia = in_array($oldRoom, $claimedRooms, true) ? ['available' => false] : checkIndividualRoomAvailability($oldRoom, $ci, $co, $rid);
-                        if (!empty($ia['available'])) {
-                            $claimedRooms[] = $oldRoom;
-                            $room = ['kind' => 'room', 'combination' => null, 'individual_room_id' => $oldRoom, 'text' => 'Same room ' . $oldNo . ' kept'];
-                        } else {
-                            // ASSUMPTION (spec 2026-11-29): its old room is taken = reactivated without a room, said so.
-                            $room = ['kind' => 'none', 'combination' => null, 'individual_room_id' => 0,
-                                'text' => 'Room ' . $oldNo . ' is taken now: left without a room, assign one as usual'];
-                        }
-                    }
-                }
-
-                // Price at today's rate: the guest booking's own helper (rate plans re-evaluated today, VAT, levy).
-                $nights = max(1, (int)round((strtotime($co) - strtotime($ci)) / 86400));
                 $kids = (int)($r['child_guests'] ?? 0);
-                $childRule = rh_child_rule_for($pdo, $typeId);
-                $policy = ga_resolve_policy($type);
+                $info[$rid] = ['kids' => $kids, 'new_packages' => [], 'old_packages' => [], 'pkg_total' => 0.0, 'keeps_old' => false,
+                    'old_room' => 0, 'old_no' => '', 'old_combo' => 0];
+                if (isset($block[$rid])) {
+                    continue;
+                }
                 $childErr = rh_child_limit_error($childRule, $kids, !empty($policy['children_allowed']), $typeName);
                 if ($childErr !== '') {
-                    throw new RuntimeException('Cannot reactivate ' . $r['booking_reference'] . ': ' . $childErr);
-                }
-                $occ = trim((string)($r['occupancy_type'] ?? ''));
-                if ($occ === '') {
-                    $gp = ga_plan($type, max(1, (int)$r['number_of_guests']), $kids);
-                    $occ = (string)($gp['allocation'][0]['occupancy_type'] ?? 'double');
+                    $block[$rid] = rtrim($childErr, '.');
+                    continue;
                 }
                 // Packages: only on the row holding booking_packages rows, each re-priced at today's price.
-                $pkOld = $pdo->prepare('SELECT * FROM booking_packages WHERE booking_id = ? ORDER BY id');
                 $pkOld->execute([$rid]);
                 $oldPkgs = $pkOld->fetchAll(PDO::FETCH_ASSOC);
                 $newPkgs = [];
@@ -252,27 +199,199 @@ if (!function_exists('rh_reactivate_row_error')) {
                     $pkgTotal += (float)$nr['total_cost'];
                 }
                 if ($missing) {
-                    throw new RuntimeException('Cannot reactivate ' . $r['booking_reference'] . ': ' . rh_package_unavailable_message($missing));
+                    $block[$rid] = rtrim(rh_package_unavailable_message($missing), '.');
+                    continue;
                 }
-                $pkgTotal = round($pkgTotal, 2);
-                $priced = rh_guest_price_row($pdo, $type, $type, $room['combination'], $typeId, $ci, $co, $nights, $occ, $kids, $childRule, $pkgTotal);
-                $oldTotal = rh_booking_full_total($r);
-                $plan['rows'][] = [
-                    'id' => $rid, 'ref' => (string)$r['booking_reference'], 'room_type' => $typeName, 'room_type_id' => $typeId,
-                    'check_in' => $ci, 'check_out' => $co, 'nights' => $nights, 'occupancy' => $occ,
-                    'old' => $r, 'old_total' => $oldTotal, 'new_total' => (float)$priced['total_with_vat'],
-                    'old_plan' => trim((string)($r['rate_plan_label'] ?? '')), 'new_plan' => trim((string)($priced['dynamic']['rate_plan_label'] ?? '')),
-                    'priced' => $priced, 'child_snapshot' => rh_child_rule_snapshot($childRule),
-                    'old_packages' => $oldPkgs, 'new_packages' => $newPkgs, 'room' => $room,
-                ];
-                $plan['old_total'] += $oldTotal;
-                $plan['new_total'] += (float)$priced['total_with_vat'];
+                $info[$rid]['old_packages'] = $oldPkgs;
+                $info[$rid]['new_packages'] = $newPkgs;
+                $info[$rid]['pkg_total'] = round($pkgTotal, 2);
+                // Is its old room (pair) still free? Decides who fits first when the type is short.
+                $released = rh_reactivate_released_rooms($pdo, $rid);
+                foreach ($released as $rel) {
+                    if ($joined && (int)$rel['room_combination_id'] > 0) {
+                        $info[$rid]['old_combo'] = (int)$rel['room_combination_id'];
+                        break;
+                    }
+                    if (!$joined && (int)$rel['individual_room_id'] > 0) {
+                        $info[$rid]['old_room'] = (int)$rel['individual_room_id'];
+                        $info[$rid]['old_no'] = (string)($rel['room_number'] ?? '');
+                        break;
+                    }
+                }
+                if ($joined) {
+                    foreach ($combos as $c) {
+                        if ((int)$c['id'] === $info[$rid]['old_combo'] && $pairFree($c)) {
+                            $info[$rid]['keeps_old'] = true;
+                        }
+                    }
+                } elseif ($info[$rid]['old_room'] > 0 && !in_array($info[$rid]['old_room'], $claimedRooms, true)) {
+                    $oid = $info[$rid]['old_room'];
+                    $ia = checkIndividualRoomAvailability($oid, $ci, $co, $rid);
+                    // A member room an unassigned joined-room booking still needs is not given back either.
+                    $info[$rid]['keeps_old'] = !empty($ia['available']) && rh_room_needed_for_joined($oid, $ci, $co, $rid) === null;
+                }
+            }
+
+            // 2. Stock: same check as a new booking (inventory, blocked dates, joined rooms, every night). When the type
+            //    is short, the rows whose old room is still free fit first, then by id; the rest cannot come back.
+            $cands = [];
+            foreach ($g as $r) {
+                if (!isset($block[(int)$r['id']])) {
+                    $cands[] = $r;
+                }
+            }
+            usort($cands, static function ($a, $b) use ($info) {
+                $ka = $info[(int)$a['id']]['keeps_old'] ? 1 : 0;
+                $kb = $info[(int)$b['id']]['keeps_old'] ? 1 : 0;
+                return $ka !== $kb ? $kb <=> $ka : ((int)$a['id'] <=> (int)$b['id']);
+            });
+            $fit = [];
+            $stockWhy = '';
+            for ($k = count($cands); $k >= 1; $k--) {
+                $sub = array_slice($cands, 0, $k);
+                $children = 0;
+                $childRooms = 0;
+                foreach ($sub as $r) {
+                    $children += (int)($r['child_guests'] ?? 0);
+                    $childRooms += (int)($r['child_guests'] ?? 0) > 0 ? 1 : 0;
+                }
+                $av = checkRoomAvailability($typeId, $ci, $co, null, $children, $childRooms);
+                $invErr = ga_inventory_error($av, $k, $typeName, $ci, $co);
+                if ($invErr === '') {
+                    $fit = $sub;
+                    break;
+                }
+                if ($stockWhy === '') {
+                    $free = max(0, (int)($av['remaining_rooms'] ?? 0));
+                    $extra = trim((string)($av['blocked_message'] ?? ''));
+                    $stockWhy = 'no ' . $typeName . ' free for ' . $fmt($ci) . ' to ' . $fmt($co)
+                        . (!empty($av['available']) ? ' (' . $free . ' free, ' . count($cands) . ' needed)' : ' (' . rtrim($invErr, '. ') . ')')
+                        . ($extra !== '' ? ' (' . rtrim($extra, '. ') . ')' : '');
+                }
+            }
+            $fitIds = array_map(static function ($r) { return (int)$r['id']; }, $fit);
+            foreach ($cands as $r) {
+                if (!in_array((int)$r['id'], $fitIds, true)) {
+                    $block[(int)$r['id']] = $stockWhy !== '' ? $stockWhy : 'no ' . $typeName . ' free for ' . $fmt($ci) . ' to ' . $fmt($co);
+                }
+            }
+
+            // 3. Rooms. Pass 1: rows keeping their old room / pair claim it first, so no other row of the group takes it.
+            $rooms = [];
+            $chosenCombos = [];
+            $joinedRows = [];
+            foreach ($fit as $r) {
+                $rid = (int)$r['id'];
+                $i = $info[$rid];
+                if ($joined) {
+                    foreach ($combos as $c) {
+                        if ($i['keeps_old'] && (int)$c['id'] === $i['old_combo'] && $pairFree($c)) {
+                            $claimedRooms[] = (int)$c['room_a_id'];
+                            $claimedRooms[] = (int)$c['room_b_id'];
+                            $chosenCombos[] = $c;
+                            $joinedRows[] = $rid;
+                            $pairName = trim((string)($c['room_a_number'] ?? '') . ' + ' . (string)($c['room_b_number'] ?? ''), ' +');
+                            $rooms[$rid] = ['kind' => 'pair', 'combination' => $c, 'individual_room_id' => 0, 'text' => 'Same joined rooms ' . $pairName . ' kept'];
+                            break;
+                        }
+                    }
+                } elseif ($i['keeps_old'] && !in_array($i['old_room'], $claimedRooms, true)) {
+                    $claimedRooms[] = $i['old_room'];
+                    $rooms[$rid] = ['kind' => 'room', 'combination' => null, 'individual_room_id' => $i['old_room'], 'text' => 'Same room ' . $i['old_no'] . ' kept'];
+                }
+            }
+            // Pass 2: the others get a free room / pair of the same type, never one another row of the group was given.
+            foreach ($fit as $r) {
+                $rid = (int)$r['id'];
+                if (isset($rooms[$rid])) {
+                    continue;
+                }
+                $i = $info[$rid];
+                if ($joined) {
+                    $pick = null;
+                    foreach ($combos as $c) {
+                        if ($pairFree($c)) {
+                            $pick = $c;
+                            break;
+                        }
+                    }
+                    if ($pick === null) {
+                        $block[$rid] = 'no joined room pair of ' . $typeName . ' is free for ' . $fmt($ci) . ' to ' . $fmt($co);
+                        continue;
+                    }
+                    $claimedRooms[] = (int)$pick['room_a_id'];
+                    $claimedRooms[] = (int)$pick['room_b_id'];
+                    $chosenCombos[] = $pick;
+                    $joinedRows[] = $rid;
+                    $pairName = trim((string)($pick['room_a_number'] ?? '') . ' + ' . (string)($pick['room_b_number'] ?? ''), ' +');
+                    $rooms[$rid] = ['kind' => 'pair', 'combination' => $pick, 'individual_room_id' => 0,
+                        'text' => ($i['old_combo'] > 0 ? 'Its joined rooms are taken: rooms ' : 'Joined rooms ') . $pairName . ' given instead'];
+                    continue;
+                }
+                $pick = null;
+                foreach (getAvailableIndividualRooms($typeId, $ci, $co, $rid, $i['kids'] > 0) as $cand) {
+                    if (!in_array((int)$cand['id'], $claimedRooms, true)) {
+                        $pick = $cand;
+                        break;
+                    }
+                }
+                if ($pick !== null) {
+                    $claimedRooms[] = (int)$pick['id'];
+                    $no = (string)$pick['room_number'];
+                    $rooms[$rid] = ['kind' => 'room', 'combination' => null, 'individual_room_id' => (int)$pick['id'],
+                        'text' => $i['old_room'] > 0 ? 'Room ' . $i['old_no'] . ' is taken now: room ' . $no . ' given instead' : 'Room ' . $no . ' given'];
+                } else {
+                    // The type count allows it but no single room is free for every night: back without a room, said so.
+                    $rooms[$rid] = ['kind' => 'none', 'combination' => null, 'individual_room_id' => 0,
+                        'text' => $i['old_room'] > 0 ? 'Room ' . $i['old_no'] . ' is taken now and no other room is free for every night: left without a room, assign one as usual'
+                            : 'No room is free for every night yet: left without a room, assign one as usual'];
+                }
             }
             if ($joined && $chosenCombos) {
                 $stockErr = rh_joined_members_stock_error($chosenCombos, $ci, $co);
                 if ($stockErr !== '') {
-                    throw new RuntimeException('Cannot reactivate: ' . $stockErr . ' Nothing was changed.');
+                    foreach ($joinedRows as $rid) {
+                        $block[$rid] = rtrim($stockErr, '. ');
+                    }
                 }
+            }
+
+            // 4. Price at today's rate: the guest booking's own helper (rate plans re-evaluated today, VAT, levy).
+            foreach ($g as $r) {
+                $rid = (int)$r['id'];
+                $row = [
+                    'id' => $rid, 'ref' => (string)$r['booking_reference'], 'room_type' => $typeName, 'room_type_id' => $typeId,
+                    'check_in' => $ci, 'check_out' => $co, 'nights' => $nights, 'old' => $r, 'old_total' => rh_booking_full_total($r),
+                    'old_plan' => trim((string)($r['rate_plan_label'] ?? '')), 'blocked' => (string)($block[$rid] ?? ''),
+                    'old_packages' => $info[$rid]['old_packages'], 'new_packages' => [], 'room' => null, 'new_total' => null, 'new_plan' => '',
+                ];
+                if ($row['blocked'] === '') {
+                    $kids = $info[$rid]['kids'];
+                    $occ = trim((string)($r['occupancy_type'] ?? ''));
+                    if ($occ === '') {
+                        $gp = ga_plan($type, max(1, (int)$r['number_of_guests']), $kids);
+                        $occ = (string)($gp['allocation'][0]['occupancy_type'] ?? 'double');
+                    }
+                    $room = $rooms[$rid];
+                    $priced = rh_guest_price_row($pdo, $type, $type, $room['combination'], $typeId, $ci, $co, $nights, $occ, $kids, $childRule, $info[$rid]['pkg_total']);
+                    $row = array_merge($row, [
+                        'occupancy' => $occ, 'new_total' => (float)$priced['total_with_vat'], 'new_plan' => trim((string)($priced['dynamic']['rate_plan_label'] ?? '')),
+                        'priced' => $priced, 'child_snapshot' => rh_child_rule_snapshot($childRule), 'new_packages' => $info[$rid]['new_packages'], 'room' => $room,
+                    ]);
+                }
+                $out[$rid] = $row;
+            }
+        }
+
+        $plan = ['rows' => [], 'old_total' => 0.0, 'new_total' => 0.0, 'ids' => $ids, 'blocked' => 0];
+        foreach ($ids as $rid) {
+            $p = $out[$rid];
+            $plan['rows'][] = $p;
+            $plan['old_total'] += $p['old_total'];
+            if ($p['blocked'] !== '') {
+                $plan['blocked']++;
+            } else {
+                $plan['new_total'] += $p['new_total'];
             }
         }
         $plan['old_total'] = round($plan['old_total'], 2);
@@ -280,7 +399,35 @@ if (!function_exists('rh_reactivate_row_error')) {
         return $plan;
     }
 
-    /** The review, safe for the browser (no row dumps). */
+    /** The top line of the review: everything comes back, or how many rooms cannot. */
+    function rh_reactivate_summary(array $plan): string
+    {
+        $n = count($plan['rows']);
+        $x = (int)$plan['blocked'];
+        if ($x === 0) {
+            return $n === 1 ? 'The booking can come back.' : 'All ' . $n . ' rooms can come back.';
+        }
+        if ($n === 1) {
+            return 'This booking cannot come back: see the reason below.';
+        }
+        return $x . ' of ' . $n . ' rooms cannot come back: free rooms or move those guests, then review again.';
+    }
+
+    /** The refusal when any row cannot come back (all or nothing): every such row with its reason. */
+    function rh_reactivate_blocked_message(array $plan): string
+    {
+        $why = [];
+        foreach ($plan['rows'] as $p) {
+            if ($p['blocked'] !== '') {
+                $why[] = $p['ref'] . ': ' . $p['blocked'];
+            }
+        }
+        $n = count($plan['rows']);
+        return 'Cannot reactivate' . ($n > 1 ? ' (' . count($why) . ' of ' . $n . ' rooms cannot come back; the rooms of a group come back together or not at all)' : '')
+            . '. ' . implode('. ', $why) . '. Nothing was changed.';
+    }
+
+    /** The review, safe for the browser (no row dumps). new_total is null while any row cannot come back. */
     function rh_reactivate_public(array $plan): array
     {
         $rows = [];
@@ -289,11 +436,15 @@ if (!function_exists('rh_reactivate_row_error')) {
             foreach ($p['new_packages'] as $n) {
                 $pk[] = ['name' => (string)$n['package_name'], 'old' => round((float)$n['old_total_cost'], 2), 'new' => round((float)$n['total_cost'], 2)];
             }
+            $ok = $p['blocked'] === '';
             $rows[] = ['ref' => $p['ref'], 'room_type' => $p['room_type'], 'check_in' => $p['check_in'], 'check_out' => $p['check_out'], 'nights' => $p['nights'],
-                'old_total' => round($p['old_total'], 2), 'new_total' => round($p['new_total'], 2),
-                'old_plan' => $p['old_plan'], 'new_plan' => $p['new_plan'], 'packages' => $pk, 'room' => $p['room']['text']];
+                'ok' => $ok, 'reason' => $p['blocked'],
+                'old_total' => round($p['old_total'], 2), 'new_total' => $ok ? round((float)$p['new_total'], 2) : null,
+                'old_plan' => $p['old_plan'], 'new_plan' => $p['new_plan'], 'packages' => $pk, 'room' => $ok ? (string)$p['room']['text'] : ''];
         }
-        return ['rows' => $rows, 'old_total' => $plan['old_total'], 'new_total' => $plan['new_total']];
+        $blocked = (int)$plan['blocked'];
+        return ['rows' => $rows, 'count' => count($rows), 'blocked' => $blocked > 0, 'blocked_count' => $blocked, 'summary' => rh_reactivate_summary($plan),
+            'old_total' => $plan['old_total'], 'new_total' => $blocked > 0 ? null : $plan['new_total']];
     }
 
     /** Read-only review of reactivating booking $id: ['ok' => bool, 'error' => string] + rh_reactivate_public(). */
@@ -393,6 +544,11 @@ if (!function_exists('rh_reactivate_row_error')) {
                 }
             }
             $plan = rh_reactivate_plan($pdo, $target, $rows);
+            // All or nothing (owner 2026-12-06): any room that cannot come back = nothing changes. Before the price
+            // check, so the refusal names the real reason.
+            if ($plan['blocked'] > 0) {
+                throw new RuntimeException(rh_reactivate_blocked_message($plan));
+            }
             if (abs($plan['new_total'] - $expected) > BALANCE_TOLERANCE) {
                 throw new RuntimeException('Price changed, review again.');
             }

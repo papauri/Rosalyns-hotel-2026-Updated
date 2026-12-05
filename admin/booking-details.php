@@ -2406,7 +2406,7 @@ unset($_SESSION['success_message'], $_SESSION['error_message'], $_SESSION['flash
                     </button>
                 <?php endif; ?>
                 <?php if ($bd_can_reactivate): ?>
-                    <button type="button" class="action-btn adjust-dates" id="bdReactivateBtn" onclick="openReactivateModal()" data-help="Reactivate|Put this expired booking back to pending when its room and dates are still free. It is priced again at today's rate: you see the old and new total before anything is saved. No email goes to the guest.">
+                    <button type="button" class="action-btn adjust-dates" id="bdReactivateBtn" onclick="openReactivateModal()" data-help="Reactivate|Put this expired booking back to pending when its room type still has rooms free for those dates. It keeps its old room when that is still free, or gets another free room of the same type. It is priced again at today's rate: you see the old and new total before anything is saved. For a group, every room is listed, and any room that cannot come back says why. No email goes to the guest.">
                         <i class="fas fa-rotate-left"></i> Reactivate
                     </button>
                 <?php endif; ?>
@@ -4270,14 +4270,17 @@ unset($_SESSION['success_message'], $_SESSION['error_message'], $_SESSION['flash
                 <button type="button" class="modal-close" aria-label="Close" onclick="closeReactivateModal()">&times;</button>
             </div>
             <div class="modal-body">
-                <p class="bd-sc-note" style="margin-top:0;">The booking goes back to pending with the same reference and history, priced again at today's rate. Its hold time starts again now. Nothing is saved until you confirm, and no email goes to the guest.</p>
-                <p id="reactivateLoading" class="bd-sc-note">Checking the room and today's price...</p>
-                <div class="bd-sc-review"><dl id="reactivateLines"></dl></div>
+                <p class="bd-sc-note" style="margin-top:0;">The booking goes back to pending with the same reference and history, priced again at today's rate. Its hold time starts again now. It keeps its old room when that is still free; if not, it is given another free room of the same type. Every room of a group is listed below: if any one cannot come back, it says why and nothing can be confirmed until that is sorted. Nothing is saved until you confirm, and no email goes to the guest.</p>
+                <p id="reactivateLoading" class="bd-sc-note">Checking the rooms and today's price...</p>
+                <p id="reactivateSummary" class="bd-ra-summary" aria-live="polite" hidden></p>
+                <ul id="reactivateRows" class="bd-ra-rows" hidden></ul>
+                <div class="bd-sc-review" id="reactivateTotals" hidden><dl id="reactivateLines"></dl></div>
                 <p id="reactivateError" role="alert" style="color:#b42318;font-weight:600;" hidden></p>
+                <p id="reactivateWhy" class="bd-sc-note" hidden></p>
             </div>
             <div class="modal-actions modal-footer">
                 <button type="button" class="btn-secondary" onclick="closeReactivateModal()">Close</button>
-                <button type="button" class="btn-primary" id="reactivateConfirm" disabled>Confirm reactivation</button>
+                <button type="button" class="btn-primary" id="reactivateConfirm" disabled aria-describedby="reactivateWhy">Confirm reactivation</button>
             </div>
         </div>
     </div>
@@ -4289,16 +4292,48 @@ unset($_SESSION['success_message'], $_SESSION['error_message'], $_SESSION['flash
         var csrf = <?php echo json_encode((string)$csrf_token); ?>;
         var cur = <?php echo json_encode((string)$currency_symbol . ' '); ?>;
         var lines = document.getElementById('reactivateLines');
+        var totals = document.getElementById('reactivateTotals');
+        var rowsEl = document.getElementById('reactivateRows');
+        var summary = document.getElementById('reactivateSummary');
+        var why = document.getElementById('reactivateWhy');
         var err = document.getElementById('reactivateError');
         var loading = document.getElementById('reactivateLoading');
         var confirmBtn = document.getElementById('reactivateConfirm');
         var expected = null;
         function money(v) { return cur + Number(v).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+        function day(s) {
+            var p = String(s || '').split('-');
+            if (p.length !== 3) return String(s || '');
+            return new Date(+p[0], +p[1] - 1, +p[2]).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+        }
         function showError(m) { err.textContent = m || ''; err.hidden = !m; }
-        function line(k, v) {
+        function pair(dl, k, v) {
             var dt = document.createElement('dt'); dt.textContent = k;
             var dd = document.createElement('dd'); dd.textContent = v;
-            lines.appendChild(dt); lines.appendChild(dd);
+            dl.appendChild(dt); dl.appendChild(dd);
+        }
+        function line(k, v) { pair(lines, k, v); }
+        function div(cls, text) { var d = document.createElement('div'); d.className = cls; d.textContent = text; return d; }
+        // One entry per room of the group: ref, room type, dates, then "Comes back" (room + price) or "Cannot come back: why".
+        function rowItem(r) {
+            var li = document.createElement('li');
+            li.className = 'bd-ra-row' + (r.ok ? '' : ' bd-ra-row--blocked');
+            var head = document.createElement('div'); head.className = 'bd-ra-row__head';
+            var ref = document.createElement('strong'); ref.textContent = r.ref;
+            head.appendChild(ref); head.appendChild(document.createTextNode(' - ' + r.room_type));
+            li.appendChild(head);
+            li.appendChild(div('bd-ra-row__dates', day(r.check_in) + ' to ' + day(r.check_out) + ' (' + r.nights + (Number(r.nights) === 1 ? ' night)' : ' nights)')));
+            if (!r.ok) {
+                li.appendChild(div('bd-ra-row__outcome bd-ra-row__outcome--no', 'Cannot come back: ' + r.reason));
+                return li;
+            }
+            li.appendChild(div('bd-ra-row__outcome', 'Comes back: ' + r.room));
+            var dl = document.createElement('dl');
+            pair(dl, 'Price', money(r.old_total) + ' -> ' + money(r.new_total));
+            pair(dl, 'Rate plan', (r.old_plan || 'None') + ' -> ' + (r.new_plan || 'None'));
+            (r.packages || []).forEach(function (k) { pair(dl, 'Package', k.name + ': ' + money(k.old) + ' -> ' + money(k.new)); });
+            li.appendChild(dl);
+            return li;
         }
         function post(action, data) {
             var fd = new FormData();
@@ -4311,24 +4346,37 @@ unset($_SESSION['success_message'], $_SESSION['error_message'], $_SESSION['flash
         }
         function review() {
             lines.innerHTML = '';
+            rowsEl.innerHTML = '';
+            rowsEl.hidden = true;
+            totals.hidden = true;
+            summary.hidden = true;
+            summary.classList.remove('bd-ra-summary--blocked');
+            why.hidden = true;
+            why.textContent = '';
             showError('');
             expected = null;
             confirmBtn.disabled = true;
+            confirmBtn.textContent = 'Confirm reactivation';
             loading.hidden = false;
             return post('reactivate_preview').then(function (res) {
                 loading.hidden = true;
                 if (!res || !res.success) { showError((res && res.message) || 'Could not check this booking.'); return; }
                 var q = res.quote;
-                var many = q.rows.length > 1;
+                summary.textContent = q.summary || '';
+                summary.classList.toggle('bd-ra-summary--blocked', !!q.blocked);
+                summary.hidden = !q.summary;
+                (q.rows || []).forEach(function (r) { rowsEl.appendChild(rowItem(r)); });
+                rowsEl.hidden = !(q.rows || []).length;
                 line('Total before', money(q.old_total));
-                line("Total at today's rate", money(q.new_total));
-                q.rows.forEach(function (r) {
-                    var p = many ? r.ref + ' - ' : '';
-                    if (many) { line(r.ref, r.room_type + ', ' + r.check_in + ' to ' + r.check_out + ': ' + money(r.old_total) + ' -> ' + money(r.new_total)); }
-                    line(p + 'Rate plan', (r.old_plan || 'None') + ' -> ' + (r.new_plan || 'None'));
-                    (r.packages || []).forEach(function (k) { line(p + 'Package', k.name + ': ' + money(k.old) + ' -> ' + money(k.new)); });
-                    line(p + 'Room', r.room);
-                });
+                line("Total at today's rate", q.blocked ? 'Shown once every room can come back' : money(q.new_total));
+                totals.hidden = false;
+                if (q.blocked) {
+                    why.textContent = 'Confirm is off: ' + (q.count > 1 ? 'the rooms of a group come back together or not at all.' : 'this booking cannot come back yet.')
+                        + ' Sort out the room' + (q.blocked_count > 1 ? 's' : '') + ' marked "Cannot come back", then open Reactivate again.';
+                    why.hidden = false;
+                    confirmBtn.textContent = 'Cannot confirm: ' + q.blocked_count + (q.blocked_count === 1 ? ' room cannot' : ' rooms cannot') + ' come back';
+                    return;
+                }
                 expected = q.new_total;
                 confirmBtn.disabled = false;
             });
@@ -4340,8 +4388,10 @@ unset($_SESSION['success_message'], $_SESSION['error_message'], $_SESSION['flash
             post('reactivate_apply', { expected_total: String(expected) }).then(function (res) {
                 if (res && res.success) { window.location.href = 'booking-details.php?id=' + bookingId; return; }
                 confirmBtn.textContent = 'Confirm reactivation';
-                showError((res && res.message) || 'Nothing was changed.');
-                if (res && /review again/i.test(res.message || '')) { review().then(function () { if (expected !== null) showError('The price changed since you opened this. Check the new figures, then confirm again.'); }); }
+                var msg = (res && res.message) || 'Nothing was changed.';
+                showError(msg);
+                if (/price changed/i.test(msg)) { review().then(function () { if (expected !== null) showError('The price changed since you opened this. Check the new figures, then confirm again.'); }); }
+                else if (/^Cannot reactivate/.test(msg)) { review().then(function () { showError(msg); }); } // a room was taken meanwhile: show the fresh list
             });
         });
         window.openReactivateModal = function () { modal.classList.add('active'); review(); };
