@@ -552,7 +552,7 @@ if ($is_card_insight_ajax) {
         'checkouts_today'           => $mod_bookings,
         'pending_bookings'          => $attnGate['pending_bookings'],
         'inhouse_guests'            => $mod_bookings,
-        'expired_bookings'          => $mod_bookings,
+        'expired_bookings'          => $mod_bookings && !rh_bookings_never_expire($pdo), // off while bookings never expire (Hotel Settings > Booking expiry)
         'pending_conference'        => $attnGate['pending_conference'], // the enquiry list needs 'conference'
         'today_conferences'         => $mod_conference,
         'outstanding_balances'      => $show_owed && $mod_receivables,

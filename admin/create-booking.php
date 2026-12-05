@@ -672,8 +672,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['create_booking'])) {
         $is_tentative         = ($booking_status === 'tentative') ? 1 : 0;
         $tentative_expires_at = null;
         if ($is_tentative) {
-            $tentative_hours      = (int)getSetting('tentative_duration_hours', 48);
-            $tentative_expires_at = date('Y-m-d H:i:s', strtotime("+{$tentative_hours} hours"));
+            $tentative_expires_at = rh_new_hold_expires_at(); // Hotel Settings > Booking expiry (null = never expires)
         }
 
         // ── Pre-calculate pricing for all lines (to derive grand total before inserts) ──

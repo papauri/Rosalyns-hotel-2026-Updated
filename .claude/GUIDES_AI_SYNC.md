@@ -55,6 +55,17 @@ when prompted."
   changes on the bill" line so total - paid = balance due. Guides: group payment / payment details pages. Manager Guides:
   Money guide (how to read a group payment). Assistant: "how much did the group pay / when" answers should use the same split
   and dates.
+- 2026-12-06 Booking expiry settings + "Bookings never expire" (owner FEATURE; hashes in STATUS.md). Staff SEE: Hotel Settings >
+  Hotel details & policies > new "Booking expiry" section: switch "Bookings never expire" + 5 timers in days + hours (tentative
+  hold length NEW, hold reminder, unpaid pending lapse, pay-by release, pay reminder); cross-checks (reminder shorter than its
+  hold); confirm before lowering/turning on a timer or the switch. Switch ON: nothing lapses (open holds lose their expiry time;
+  OFF gives them a fresh hold period), Expired tab/status option hidden on Bookings (old expired rows under All/search, Reactivate
+  works), dashboard expired card off, tentative page has no countdown/Extend/"expiring" tab, expiry emails/jobs skip, guest hold
+  text "held until we confirm it". Every page/email uses the setting (no fixed "48 hours"/"24 hours"). Each hotel keeps its own
+  timers (the Liwonde mirror no longer copies them). Assistant reads: settings keys bookings_never_expire,
+  tentative_duration_hours (+ the 4 existing), helpers rh_bookings_never_expire / rh_tentative_duration_hours /
+  rh_tentative_reminder_hours / rh_hours_label (config/database.php); tentative_expires_at may be NULL. Guides: 07 bookings,
+  tentative, hotel settings, faq. Manager Guides: Bookings.
 
 ## Done 2026-12-03 (2) (owner: "Write them now and fix the small gaps"; commits "POS barcode scanning" + "Barcode scanning gaps + Selling by barcode guides" in both repos)
 

@@ -18,7 +18,10 @@ $message = '';
 $error   = '';
 
 // ── Auto-expire any stale bookings silently before rendering ─────────────────
-try {
+// Not while bookings never expire (Hotel Settings > Booking expiry): holds have no expiry time then.
+$tb_never_expire = rh_bookings_never_expire($pdo);
+$auto_expired_count = 0;
+if (!$tb_never_expire) try {
     $auto_expired = $pdo->prepare("
         UPDATE bookings
         SET    status = 'expired', is_tentative = 0, expired_at = NOW()
@@ -183,7 +186,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
 // ── Fetch active tentative bookings ─────────────────────────────────────────
 $tentative_bookings_feature_enabled = getSetting('tentative_bookings_enabled', '1') !== '0';
-$tentative_reminder_hours = (int)getSetting('tentative_reminder_hours', 24);
+$tentative_reminder_hours = rh_tentative_reminder_hours(); // Hotel Settings > Booking expiry
 $site_name      = getSetting('site_name');
 $currency_symbol = getSetting('currency_symbol');
 
@@ -240,6 +243,7 @@ $stat_expired_14d     = $recently_expired_total; // null when the query failed
 
 $now = new DateTime();
 foreach ($active as $bk) {
+    if (empty($bk['tentative_expires_at'])) { continue; } // a hold with no expiry time never lapses
     $exp_ts        = (int)strtotime((string)$bk['tentative_expires_at']);
     $hours_left    = ($exp_ts - $now->getTimestamp()) / 3600;
     $reminder_due  = $exp_ts - ($tentative_reminder_hours * 3600);
@@ -319,12 +323,13 @@ foreach ($active as $bk) {
         <?php endif; ?>
 
         <!-- KPI Strip -->
-        <div class="ck-kpis ck-kpis--4">
+        <div class="ck-kpis <?php echo $tb_never_expire ? 'ck-kpis--2' : 'ck-kpis--4'; ?>">
             <div class="ck-kpi">
                 <span class="ck-kpi__label">Active Holds</span>
                 <span class="ck-kpi__value"><?php echo $stat_total; ?></span>
-                <span class="ck-kpi__sub">Rooms on tentative hold</span>
+                <span class="ck-kpi__sub"><?php echo $tb_never_expire ? 'Held until you confirm them (bookings never expire)' : 'Rooms on tentative hold'; ?></span>
             </div>
+            <?php if (!$tb_never_expire): ?>
             <div class="ck-kpi <?php echo $stat_expiring_today > 0 ? 'ck-kpi--warn' : ''; ?>">
                 <span class="ck-kpi__label">Expiring in 24h</span>
                 <span class="ck-kpi__value"><?php echo $stat_expiring_today; ?></span>
@@ -335,6 +340,7 @@ foreach ($active as $bk) {
                 <span class="ck-kpi__value"><?php echo $stat_reminder_due; ?></span>
                 <span class="ck-kpi__sub">Guests not yet reminded</span>
             </div>
+            <?php endif; ?>
             <div class="ck-kpi">
                 <span class="ck-kpi__label">Expired (14 days)</span>
                 <span class="ck-kpi__value"><?php echo $stat_expired_14d === null ? '–' : (int)$stat_expired_14d; ?></span>
@@ -350,6 +356,7 @@ foreach ($active as $bk) {
             'reminder' => 0,
         ];
         foreach ($active as $bk) {
+            if (empty($bk['tentative_expires_at'])) { continue; } // no expiry time: never soon, no reminder
             $exp_ts     = (int)strtotime((string)$bk['tentative_expires_at']);
             $hrs_left   = ($exp_ts - $now->getTimestamp()) / 3600;
             $rem_due_ts = $exp_ts - ($tentative_reminder_hours * 3600);
@@ -366,6 +373,7 @@ foreach ($active as $bk) {
                 <i class="fas fa-list"></i> All Active
                 <span class="tb-tab__count"><?php echo $tab_counts['all']; ?></span>
             </button>
+            <?php if (!$tb_never_expire): ?>
             <button class="tb-tab" data-filter="soon">
                 <i class="fas fa-fire"></i> Expiring Soon
                 <span class="tb-tab__count"><?php echo $tab_counts['soon']; ?></span>
@@ -374,6 +382,7 @@ foreach ($active as $bk) {
                 <i class="fas fa-bell-slash"></i> Reminder Overdue
                 <span class="tb-tab__count"><?php echo $tab_counts['reminder']; ?></span>
             </button>
+            <?php endif; ?>
         </div>
 
         <!-- Active tentative bookings table -->
@@ -406,14 +415,16 @@ foreach ($active as $bk) {
                         </thead>
                         <tbody>
                             <?php foreach ($active as $bk):
-                                $exp_ts      = (int)strtotime((string)$bk['tentative_expires_at']);
-                                $secs_left   = $exp_ts - $now->getTimestamp();
+                                // A hold with no expiry time (bookings never expire) has no countdown, reminder or Extend.
+                                $has_exp     = !empty($bk['tentative_expires_at']);
+                                $exp_ts      = $has_exp ? (int)strtotime((string)$bk['tentative_expires_at']) : 0;
+                                $secs_left   = $has_exp ? $exp_ts - $now->getTimestamp() : PHP_INT_MAX;
                                 $hrs_left    = $secs_left / 3600;
-                                $is_critical = $hrs_left <= 4  && $hrs_left > 0;
-                                $is_soon     = $hrs_left <= 24 && $hrs_left > 0;
+                                $is_critical = $has_exp && $hrs_left <= 4  && $hrs_left > 0;
+                                $is_soon     = $has_exp && $hrs_left <= 24 && $hrs_left > 0;
                                 $rem_due_ts  = $exp_ts - ($tentative_reminder_hours * 3600);
                                 $rem_sent    = !empty($bk['reminder_sent']);
-                                $rem_overdue = !$rem_sent && $rem_due_ts < $now->getTimestamp();
+                                $rem_overdue = $has_exp && !$rem_sent && $rem_due_ts < $now->getTimestamp();
 
                                 if ($is_critical) {
                                     $row_class = 'tb-row--expired'; // same tint for critical
@@ -434,7 +445,7 @@ foreach ($active as $bk) {
                                 <tr class="<?php echo $row_class; ?>" data-filters="<?php echo htmlspecialchars($filter_tags); ?>"
                                     data-booking-id="<?php echo (int)$bk['id']; ?>"
                                     data-expires-ts="<?php echo $exp_ts; ?>"
-                                    data-expires-formatted="<?php echo htmlspecialchars(date('M j, Y · H:i', $exp_ts)); ?>">
+                                    data-expires-formatted="<?php echo $has_exp ? htmlspecialchars(date('M j, Y · H:i', $exp_ts)) : 'No expiry'; ?>">
 
                                     <td>
                                         <strong style="font-family: 'Courier New', monospace; font-size: 12px;"><?php echo htmlspecialchars($bk['booking_reference']); ?></strong><?php echo (function_exists('rh_group_icon_for') ? rh_group_icon_for($tbGrp, $bk['id'] ?? 0) : ''); ?>
@@ -465,6 +476,9 @@ foreach ($active as $bk) {
                                     </td>
 
                                     <td>
+                                        <?php if (!$has_exp): ?>
+                                        <span style="font-size: 12px; color: var(--finance-muted);">No expiry: held until confirmed</span>
+                                        <?php else: ?>
                                         <div style="font-size: 12px; color: var(--finance-muted); margin-bottom: 4px;">
                                             <?php echo date('M j · H:i', $exp_ts); ?>
                                         </div>
@@ -483,10 +497,13 @@ foreach ($active as $bk) {
                                                                                 }
                                                                                 ?></span>
                                         </span>
+                                        <?php endif; ?>
                                     </td>
 
                                     <td>
-                                        <?php if ($rem_sent): ?>
+                                        <?php if (!$has_exp && !$rem_sent): ?>
+                                            <span style="font-size: 12px; color: var(--finance-muted);">Not needed</span>
+                                        <?php elseif ($rem_sent): ?>
                                             <span class="tb-reminder tb-reminder--sent">
                                                 <i class="fas fa-envelope-circle-check"></i> Sent
                                             </span>
@@ -529,6 +546,7 @@ foreach ($active as $bk) {
                                                 </button>
                                             </form>
 
+                                            <?php if ($has_exp): ?>
                                             <!-- Send reminder email -->
                                             <button type="button" class="acct-quick-action tb-btn-reminder"
                                                 style="width: 100%;"
@@ -548,6 +566,7 @@ foreach ($active as $bk) {
                                                 data-expires="<?php echo htmlspecialchars(date('M j, Y · H:i', $exp_ts)); ?>">
                                                 <i class="fas fa-clock-rotate-left"></i> Extend Hold
                                             </button>
+                                            <?php endif; ?>
 
                                             <!-- Send quotation -->
                                             <button type="button" class="acct-quick-action tb-btn-quote"

@@ -659,7 +659,7 @@ if (!function_exists('rh_bk_bulk_ops')) {
                         $email_result = sendBookingConfirmedEmail($booking);
                         break;
                     case 'tentative_confirmed':
-                        $booking['tentative_expires_at'] = $booking['tentative_expires_at'] ?? date('Y-m-d H:i:s', strtotime('+48 hours'));
+                        $booking['tentative_expires_at'] = $booking['tentative_expires_at'] ?? rh_new_hold_expires_at(); // null = no expiry promised
                         $email_result = sendTentativeBookingConfirmedEmail($booking);
                         break;
                     case 'tentative_converted':

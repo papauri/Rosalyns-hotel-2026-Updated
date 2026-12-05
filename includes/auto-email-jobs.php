@@ -888,13 +888,13 @@ if (!function_exists('rh_job_overdue_payment_reminders')) {
     function rh_job_tentative_hold_reminder(PDO $pdo, array $o = []): array
     {
         $res = ['checked' => 0, 'sent' => 0, 'skipped' => 0, 'errors' => []];
-        if (!rh_auto_tentative_on()) {
+        if (!rh_auto_tentative_on() || rh_bookings_never_expire($pdo)) { // never expire: no lapse, so no reminder
             return $res;
         }
         $job = 'tentative_hold_reminder';
         $testMode = !empty($o['test_mode']);
         $prefix = $testMode ? 'test:' : '';
-        $hours = max(1, min(168, (int)getSetting('tentative_reminder_hours', 24)));
+        $hours = rh_tentative_reminder_hours(); // Hotel Settings > Booking expiry (1..168, default 24)
 
         // Skip holds made in the last hour: the guest has just had the confirmation email.
         $st = $pdo->prepare("SELECT b.id FROM bookings b WHERE b.is_tentative = 1 AND b.status = 'tentative' AND COALESCE(b.reminder_sent, 0) = 0
@@ -952,7 +952,7 @@ if (!function_exists('rh_job_overdue_payment_reminders')) {
     function rh_job_tentative_expired_notice(PDO $pdo, array $o = []): array
     {
         $res = ['checked' => 0, 'sent' => 0, 'skipped' => 0, 'errors' => []];
-        if (!rh_auto_tentative_on()) {
+        if (!rh_auto_tentative_on() || rh_bookings_never_expire($pdo)) { // never expire: no expiry notices
             return $res;
         }
         $job = 'tentative_expired_notice';
@@ -1015,7 +1015,7 @@ if (!function_exists('rh_job_overdue_payment_reminders')) {
     function rh_job_pending_expired_notice(PDO $pdo, array $o = []): array
     {
         $res = ['checked' => 0, 'sent' => 0, 'skipped' => 0, 'errors' => []];
-        if (!rh_auto_module_on('bookings')) {
+        if (!rh_auto_module_on('bookings') || rh_bookings_never_expire($pdo)) { // never expire: no expiry notices
             return $res;
         }
         $job = 'pending_expired_notice';

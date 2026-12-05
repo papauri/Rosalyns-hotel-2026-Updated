@@ -36,13 +36,21 @@ if (!function_exists('rh_hotel_details_fields')) {
             'Stay policies' => [
                 'check_in_time'                  => ['label' => 'Check-in from', 'type' => 'time12', 'default' => '2:00 PM'],
                 'check_out_time'                 => ['label' => 'Check-out by', 'type' => 'time12', 'default' => '11:00 AM'],
-                'tentative_reminder_hours'       => ['label' => 'Tentative hold reminder (hours before it lapses)', 'type' => 'int', 'min' => 1, 'max' => 168, 'default' => '24'],
-                'pending_expiry_hours'           => ['label' => 'Unpaid pending bookings lapse after (hours since booked, 0 = never)', 'type' => 'int', 'min' => 0, 'max' => 720, 'default' => '48'],
-                'unpaid_confirmed_release_hours' => ['label' => 'Confirmed bookings with no payment are released after (hours since booked, 0 = never)', 'type' => 'int', 'min' => 0, 'max' => 2160, 'default' => '0'],
-                'unpaid_confirmed_reminder_hours' => ['label' => 'Remind the guest to pay (hours before that release, 0 = no reminder)', 'type' => 'int', 'min' => 0, 'max' => 720, 'default' => '24'],
                 'cancellation_notice_days'       => ['label' => 'Guest self-cancel notice (days before arrival, 0 = any time)', 'type' => 'int', 'min' => 0, 'max' => 60, 'default' => '0'],
                 'booking_time_buffer_minutes'    => ['label' => 'Booking time buffer (minutes)', 'type' => 'int', 'min' => 0, 'max' => 720, 'default' => '60'],
                 'booking_child_price_multiplier' => ['label' => 'Child price (% of the adult rate)', 'type' => 'int', 'min' => 0, 'max' => 100, 'default' => '50', 'mirror' => 'child_guest_price_multiplier'],
+            ],
+            // Booking expiry (owner 2026-12-06): every hold timer per hotel in days + hours, and one switch that stops
+            // every lapse. Read through rh_tentative_duration_hours(), rh_tentative_reminder_hours(), rh_pending_expiry_hours(),
+            // rh_unpaid_release_hours(), rh_unpaid_reminder_hours() and rh_bookings_never_expire() (config/database.php).
+            // Not copied by the Liwonde mirror: each hotel keeps its own.
+            'Booking expiry' => [
+                'bookings_never_expire'           => ['label' => 'Bookings never expire', 'type' => 'select', 'options' => ['0', '1'], 'labels' => ['0' => 'Off - bookings expire on the timers below', '1' => 'On - nothing expires'], 'default' => '0', 'activity' => 'bookings_never_expire_changed', 'help' => 'On: no booking lapses. Tentative holds and unpaid bookings stay until staff confirm or cancel them, and guests and staff see no expiry time, countdown or reminder. Acts at once, also on the holds and unpaid bookings open now. The timers below are kept for when you switch it off. Off: the timers below apply again, and open holds get a fresh hold period from that moment.'],
+                'tentative_duration_hours'        => ['label' => 'Tentative hold lasts', 'type' => 'duration', 'min' => 1, 'max' => 720, 'default' => '48', 'tentative' => true, 'help' => 'How long a new tentative hold keeps the room before it lapses (1 hour to 30 days). Acts on new holds only: a hold made earlier keeps its own expiry time (use Extend on the Tentative bookings page).'],
+                'tentative_reminder_hours'        => ['label' => 'Tentative hold reminder, sent this long before it lapses', 'type' => 'duration', 'min' => 1, 'max' => 168, 'default' => '24', 'tentative' => true, 'help' => 'When the guest gets the reminder email, counted back from the hold\'s expiry (1 hour to 7 days). Must be shorter than the hold. Acts at once on open holds that have not had their reminder yet.'],
+                'pending_expiry_hours'            => ['label' => 'Unpaid pending bookings lapse after (since booked, 0 = never)', 'type' => 'duration', 'min' => 0, 'max' => 720, 'default' => '48', 'warn_lower' => 'pending', 'help' => 'An unpaid pending booking lapses this long after it was booked (or reactivated) and frees its room. 0 = never. Acts at once on the bookings open now: lowering it, or turning it on, expires older unpaid bookings on the next page load.'],
+                'unpaid_confirmed_release_hours'  => ['label' => 'Confirmed bookings with no payment are released after (since booked, 0 = never)', 'type' => 'duration', 'min' => 0, 'max' => 2160, 'default' => '0', 'warn_lower' => 'release', 'help' => 'A confirmed booking with no payment at all is released this long after it was booked (up to 90 days). 0 = never (off). Acts at once on the bookings open now: lowering it, or turning it on, releases older unpaid bookings on the next automated run.'],
+                'unpaid_confirmed_reminder_hours' => ['label' => 'Remind the guest to pay, this long before that release (0 = no reminder)', 'type' => 'duration', 'min' => 0, 'max' => 720, 'default' => '24', 'help' => 'How long before the release above the guest is reminded to pay. 0 = no reminder. Must be shorter than the release time. Only used while the release is on.'],
             ],
             'Payments & documents' => [
                 'bank_name'                 => ['label' => 'Bank name', 'type' => 'text', 'max' => 100, 'default' => '', 'finance' => true, 'lock' => 'bank'],
@@ -138,6 +146,12 @@ if (!function_exists('rh_hotel_details_fields')) {
                     return [null, "$label: a whole number from {$spec['min']} to {$spec['max']}."];
                 }
                 return [(string)(int)$raw, null];
+            case 'duration':
+                // Stored in whole hours. The form posts days + hours (composed by rh_hotel_details_compose_durations); plain hours work too.
+                if ($raw === '' || !preg_match('/^\d+$/', $raw) || (int)$raw < $spec['min'] || (int)$raw > $spec['max']) {
+                    return [null, "$label: from " . rh_hotel_details_duration_text((int)$spec['min']) . ' to ' . rh_hotel_details_duration_text((int)$spec['max']) . '.'];
+                }
+                return [(string)(int)$raw, null];
             case 'decimal':
                 $n = str_replace(',', '', $raw);
                 if ($n === '' || !is_numeric($n) || (float)$n < $spec['min'] || (float)$n > $spec['max']) {
@@ -193,11 +207,106 @@ if (!function_exists('rh_hotel_details_fields')) {
         return [null, "$label: unsupported field."];
     }
 
+    /** "2 days 4 hours" / "0 hours" for a whole number of hours (messages and the live total). */
+    function rh_hotel_details_duration_text(int $hours): string
+    {
+        if ($hours <= 0) {
+            return '0 hours';
+        }
+        $d = intdiv($hours, 24);
+        $h = $hours % 24;
+        $parts = [];
+        if ($d > 0) {
+            $parts[] = $d . ($d === 1 ? ' day' : ' days');
+        }
+        if ($h > 0) {
+            $parts[] = $h . ($h === 1 ? ' hour' : ' hours');
+        }
+        return implode(' ', $parts);
+    }
+
+    /**
+     * Duration fields post {key}__days + {key}__hours; fold them into {key} (whole hours) before anything reads the post.
+     * A post that already carries {key} (plain hours, older forms and tests) is left as it is. A part that is not a
+     * whole number makes {key} invalid on purpose, so the clean step refuses it by name.
+     */
+    function rh_hotel_details_compose_durations(array $post): array
+    {
+        foreach (rh_hotel_details_fields() as $fields) {
+            foreach ($fields as $key => $spec) {
+                if ($spec['type'] !== 'duration' || array_key_exists($key, $post)) {
+                    continue;
+                }
+                $hasD = array_key_exists($key . '__days', $post);
+                $hasH = array_key_exists($key . '__hours', $post);
+                if (!$hasD && !$hasH) {
+                    continue;
+                }
+                $d = trim((string)($post[$key . '__days'] ?? ''));
+                $h = trim((string)($post[$key . '__hours'] ?? ''));
+                if ($d === '' && $h === '') {
+                    $post[$key] = '';
+                } elseif (($d !== '' && !preg_match('/^\d{1,4}$/', $d)) || ($h !== '' && !preg_match('/^\d{1,5}$/', $h))) {
+                    $post[$key] = 'x';
+                } else {
+                    $post[$key] = (string)((int)$d * 24 + (int)$h);
+                    // Untouched (the total the form showed came back): not posted at all, so a stored blank or
+                    // out-of-range value is never rewritten by a save of other fields.
+                    if (array_key_exists($key . '__shown', $post) && $post[$key] === trim((string)$post[$key . '__shown'])) {
+                        unset($post[$key]);
+                    }
+                }
+            }
+        }
+        return $post;
+    }
+
+    /**
+     * The timer pairs must make sense together (owner 2026-12-06): the tentative reminder shorter than the hold, the pay
+     * reminder shorter than the release. Checked only when this save changes one of the pair, so a save of other fields
+     * is never refused for values already stored. @param array<string,string> $posted cleaned values
+     * @return string '' = fine, else the refusal (nothing is saved)
+     */
+    function rh_hotel_details_expiry_crosscheck(array $posted): string
+    {
+        $all = [];
+        foreach (rh_hotel_details_fields() as $fields) {
+            $all += $fields;
+        }
+        $cur = static function (string $k) use ($all): int {
+            return (int)rh_hotel_details_value($k, $all[$k]);
+        };
+        $changed = static function (string $k) use ($posted, $cur): bool {
+            return array_key_exists($k, $posted) && (int)$posted[$k] !== $cur($k);
+        };
+        $val = static function (string $k) use ($posted, $cur): int {
+            return array_key_exists($k, $posted) ? (int)$posted[$k] : $cur($k);
+        };
+        if ($changed('tentative_duration_hours') || $changed('tentative_reminder_hours')) {
+            $hold = $val('tentative_duration_hours');
+            $rem = $val('tentative_reminder_hours');
+            if ($rem >= $hold) {
+                return 'The tentative hold reminder (' . rh_hotel_details_duration_text($rem) . ') must be shorter than the hold itself ('
+                    . rh_hotel_details_duration_text($hold) . '), or the guest is reminded before the hold even starts. Nothing was saved.';
+            }
+        }
+        if ($changed('unpaid_confirmed_release_hours') || $changed('unpaid_confirmed_reminder_hours')) {
+            $rel = $val('unpaid_confirmed_release_hours');
+            $rem = $val('unpaid_confirmed_reminder_hours');
+            if ($rel > 0 && $rem >= $rel) {
+                return 'The reminder to pay (' . rh_hotel_details_duration_text($rem) . ' before the release) must be shorter than the release time ('
+                    . rh_hotel_details_duration_text($rel) . '). Set a shorter reminder, or 0 for none. Nothing was saved.';
+            }
+        }
+        return '';
+    }
+
     /**
      * Handle the form post. @return array{0:string,1:string} [message, error]
      */
     function rh_hotel_details_save(array $post, array $user): array
     {
+        $post = rh_hotel_details_compose_durations($post); // days + hours -> whole hours, before the lock and clean loops
         $uid = (int)($user['id'] ?? 0);
         $canFinance = hasPermission($uid, 'finance_settings');
         $isAdmin = rh_hotel_details_is_admin($uid);
@@ -243,6 +352,10 @@ if (!function_exists('rh_hotel_details_fields')) {
         if ($errors) {
             return ['', implode(' ', $errors) . ' Nothing was saved.']; // unlock kept: fix the value and save again
         }
+        $crossErr = rh_hotel_details_expiry_crosscheck($posted);
+        if ($crossErr !== '') {
+            return ['', $crossErr];
+        }
         // Save only what this person changed (task 19): each field is decided against the copy the page was opened
         // with; a field someone else changed meanwhile is refused by name, the rest is saved.
         if (!$posted) {
@@ -284,12 +397,24 @@ if (!function_exists('rh_hotel_details_fields')) {
                     updateSetting($spec['mirror'], $new); // read under both names by older code
                 }
             }
+            if (function_exists('rh_expiry_cache_reset')) {
+                rh_expiry_cache_reset(); // the readers below see this save's values (new hold length included)
+            }
+            if (isset($changes['bookings_never_expire']) && function_exists('rh_hold_times_apply_switch')) {
+                // Same transaction: On clears the expiry time of every open hold (nothing lapses, the room stays held);
+                // Off gives each open hold a fresh hold period from now. Audited per booking.
+                $neOn = $changes['bookings_never_expire'][1] === '1';
+                rh_hold_times_apply_switch($pdo, $neOn, 'Bookings never expire switched ' . ($neOn ? 'on' : 'off') . ' by ' . (string)($user['username'] ?? ('user #' . $uid)));
+            }
             if ($own) {
                 $pdo->commit();
             }
         } catch (Throwable $ex) {
             if ($own && $pdo->inTransaction()) {
                 $pdo->rollBack();
+            }
+            if (function_exists('rh_expiry_cache_reset')) {
+                rh_expiry_cache_reset();
             }
             error_log('hotel details save: ' . $ex->getMessage());
             return ['', 'The settings could not be saved. Nothing was saved.'];
@@ -327,7 +452,7 @@ if (!function_exists('rh_hotel_details_fields')) {
         $isAdmin = rh_hotel_details_is_admin((int)($user['id'] ?? 0));
         $e = static fn($v): string => htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8');
         // Group + search words for the Hotel Settings filter; keep in step with $bsCards in booking-settings.php and admin/api/global-search.php.
-        echo '<div class="rh-panel settings-card" id="hotel-details" data-bs-group="web" data-bs-keywords="Hotel details &amp; policies hotel name address phone check-in check-out time bank details policy vat"><div class="rh-panel__head"><h2 class="rh-panel__title">Hotel details &amp; policies</h2></div>';
+        echo '<div class="rh-panel settings-card" id="hotel-details" data-bs-group="web" data-bs-keywords="Hotel details &amp; policies hotel name address phone check-in check-out time bank details policy vat booking expiry expire expired hold lapse tentative never expire timer reminder unpaid release"><div class="rh-panel__head"><h2 class="rh-panel__title">Hotel details &amp; policies</h2></div>';
         echo '<form method="POST" action="booking-settings.php#hotel-details">';
         echo '<input type="hidden" name="csrf_token" value="' . $e($csrf) . '"><input type="hidden" name="save_hotel_details" value="1">';
         global $pdo;
@@ -338,17 +463,25 @@ if (!function_exists('rh_hotel_details_fields')) {
         // One plain line under each sub-heading (owner 2026-11-25: sections properly labelled).
         $intros = [
             'Hotel identity & contact' => 'Web address, postal address, phone numbers and the map shown on the website and documents.',
-            'Stay policies'            => 'Check-in and check-out times, how long unpaid or tentative bookings are held, and the child price.',
+            'Stay policies'            => 'Check-in and check-out times, the booking time buffer, the guest self-cancel notice and the child price.',
+            'Booking expiry'           => 'How long tentative holds and unpaid bookings are kept before they lapse, set for this hotel in days and hours. Or switch expiry off so no booking ever lapses.',
             'Payments & documents'     => 'Bank details printed on invoices, payment notes and footers, and who gets the End of Day report.',
             'Restaurant & stock'       => 'Restaurant receipt wording, the service charge and the stock count alert levels.',
         ];
         $sub = 0;
+        // Booking expiry: the switch hides the timers (values kept); the tentative timers say when tentative holds are off.
+        $neOn = (string)getSetting('bookings_never_expire', '0') === '1';
+        $tentOff = (string)getSetting('tentative_bookings_enabled', '1') === '0';
         foreach (rh_hotel_details_fields() as $group => $fields) {
-            $sub++;
-            echo '<section class="bs-sub" id="hd-sub-' . $sub . '"><h3 class="bs-sub__title">' . $e($group) . '</h3>';
-            echo '<div class="bs-sub__body" id="hd-sub-' . $sub . '-body">';
+            // Booking expiry keeps a stable anchor (#booking-expiry, linked from other screens); the others keep hd-sub-N.
+            $secId = $group === 'Booking expiry' ? 'booking-expiry' : 'hd-sub-' . (++$sub);
+            echo '<section class="bs-sub" id="' . $secId . '"><h3 class="bs-sub__title">' . $e($group) . '</h3>';
+            echo '<div class="bs-sub__body" id="' . $secId . '-body">';
             if (isset($intros[$group])) {
                 echo '<p class="bs-sub__intro">' . $e($intros[$group]) . '</p>';
+            }
+            if ($group === 'Booking expiry') {
+                echo '<p class="help-text" data-expiry-on-note' . ($neOn ? '' : ' style="display:none"') . '><i class="fas fa-circle-info"></i> Bookings never expire is on, so the hold timers are hidden. Their values are kept for when you switch it off.</p>';
             }
             if ($group === 'Payments & documents' && !$canFinance) {
                 echo '<p class="help-text"><i class="fas fa-lock"></i> Only users with the "Change VAT &amp; refund settings" permission can change these.</p>';
@@ -383,11 +516,36 @@ if (!function_exists('rh_hotel_details_fields')) {
                 }
                 $dis = (!empty($spec['finance']) && !$canFinance) ? ' disabled' : '';
                 $wide = in_array($spec['type'], ['textarea', 'maps'], true) ? ' data-wide="1"' : '';
+                if ($spec['type'] === 'duration') {
+                    // Days + hours, stored as whole hours. Shows the value the system uses now (a blank or out-of-range
+                    // stored value reads as its clamped default); __shown lets the save skip a field nobody touched.
+                    $eff = rh_expiry_hours_value(getSetting($key, null), (int)$spec['default'], (int)$spec['min'], (int)$spec['max']);
+                    $warn = (string)($spec['warn_lower'] ?? '');
+                    echo '<div class="form-group" data-expiry-timer data-dur="' . $e($key) . '" data-initial="' . $eff . '"' . ($warn !== '' ? ' data-warn="' . $e($warn) . '"' : '') . ($neOn ? ' style="display:none"' : '') . '>';
+                    echo '<label for="' . $id . '__days">' . $e($spec['label']) . '</label>';
+                    echo '<div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;">';
+                    echo '<input type="number" id="' . $id . '__days" name="' . $key . '__days" min="0" max="' . intdiv((int)$spec['max'], 24) . '" step="1" inputmode="numeric" value="' . intdiv($eff, 24) . '" style="width:6em;" aria-label="' . $e($spec['label'] . ': days') . '"' . $dis . '><span>days</span>';
+                    echo '<input type="number" id="' . $id . '__hours" name="' . $key . '__hours" min="0" max="23" step="1" inputmode="numeric" value="' . ($eff % 24) . '" style="width:6em;" aria-label="' . $e($spec['label'] . ': hours') . '"' . $dis . '><span>hours</span>';
+                    echo '<input type="hidden" name="' . $key . '__shown" value="' . $eff . '">';
+                    echo '</div>';
+                    // One wrapper for every help line: the field grid gives each field 3 rows (label, inputs, help).
+                    echo '<div>';
+                    echo '<small class="help-text" data-dur-total aria-live="polite" style="display:block">= ' . $eff . ($eff === 1 ? ' hour' : ' hours') . '</small>';
+                    if (!empty($spec['help'])) {
+                        echo '<small class="help-text" style="display:block">' . $e($spec['help']) . '</small>';
+                    }
+                    if (!empty($spec['tentative']) && $tentOff) {
+                        echo '<small class="help-text" style="display:block"><i class="fas fa-toggle-off"></i> Tentative holds are switched off (<a href="#tentative">Tentative card</a>), so this is only used once they are switched back on.</small>';
+                    }
+                    echo '</div>';
+                    echo '</div>';
+                    continue;
+                }
                 echo '<div class="form-group"' . $wide . '><label for="' . $id . '">' . $e($spec['label']) . '</label>';
                 if ($spec['type'] === 'textarea') {
                     echo '<textarea id="' . $id . '" name="' . $key . '" rows="3" maxlength="' . (int)$spec['max'] . '"' . $dis . '>' . $e($val) . '</textarea>';
                 } elseif ($spec['type'] === 'select') {
-                    echo '<select id="' . $id . '" name="' . $key . '"' . $dis . '>';
+                    echo '<select id="' . $id . '" name="' . $key . '" data-initial="' . $e($val) . '"' . $dis . '>';
                     foreach ($spec['options'] as $o) {
                         echo '<option value="' . $e($o) . '"' . ($o === $val ? ' selected' : '') . '>' . $e($spec['labels'][$o] ?? $o) . '</option>';
                     }
@@ -415,5 +573,87 @@ if (!function_exists('rh_hotel_details_fields')) {
         }
         echo '<p class="help-text">Time zone: <strong>' . $e(date_default_timezone_get()) . '</strong> (set per installation with HOTEL_TIMEZONE in .env).</p>';
         echo '<button type="submit" class="btn-submit"><i class="fas fa-save"></i> Save hotel details</button></form></div>';
+        // Booking expiry: live "= N hours" total, the switch hides the timers, and a confirm before a save that makes
+        // open bookings lapse (a timer lowered or turned on, the switch turned off) or stops all expiry (switch on).
+        echo <<<'HDJS'
+<script>
+(function () {
+    var card = document.getElementById('hotel-details');
+    var form = card ? card.querySelector('form') : null;
+    if (!form || form.dataset.expiryBound === '1') { return; }
+    form.dataset.expiryBound = '1';
+    var sw = form.querySelector('select[name="bookings_never_expire"]');
+    function txt(h) {
+        if (h <= 0) { return '0 hours'; }
+        var d = Math.floor(h / 24), r = h % 24, p = [];
+        if (d) { p.push(d + (d === 1 ? ' day' : ' days')); }
+        if (r) { p.push(r + (r === 1 ? ' hour' : ' hours')); }
+        return p.join(' ');
+    }
+    function total(box) {
+        var d = box.querySelector('input[name$="__days"]'), h = box.querySelector('input[name$="__hours"]');
+        var dv = d ? d.value.trim() : '', hv = h ? h.value.trim() : '';
+        if (dv === '' && hv === '') { return null; }
+        if (!/^\d*$/.test(dv) || !/^\d*$/.test(hv)) { return null; }
+        return (parseInt(dv || '0', 10) * 24) + parseInt(hv || '0', 10);
+    }
+    function paint(box) {
+        var out = box.querySelector('[data-dur-total]');
+        if (!out) { return; }
+        var t = total(box);
+        out.textContent = t === null ? 'Enter days and/or hours' : '= ' + t + (t === 1 ? ' hour' : ' hours') + (t >= 24 ? ' (' + txt(t) + ')' : '');
+    }
+    Array.prototype.forEach.call(form.querySelectorAll('[data-dur]'), function (box) {
+        paint(box);
+        box.addEventListener('input', function () { paint(box); });
+    });
+    function showTimers() {
+        var on = !!sw && sw.value === '1';
+        Array.prototype.forEach.call(form.querySelectorAll('[data-expiry-timer]'), function (el) { el.style.display = on ? 'none' : ''; });
+        var note = form.querySelector('[data-expiry-on-note]');
+        if (note) { note.style.display = on ? '' : 'none'; }
+    }
+    if (sw) { sw.addEventListener('change', showTimers); }
+    function warnings() {
+        var swInit = sw ? sw.getAttribute('data-initial') : '0', swNow = sw ? sw.value : '0', msgs = [];
+        if (swInit !== '1' && swNow === '1') {
+            return ['Bookings will no longer expire, including the holds and unpaid bookings open now.'];
+        }
+        if (swNow === '1') { return msgs; }
+        var reopen = swInit === '1' && swNow === '0';
+        if (reopen) { msgs.push('Bookings will expire again on these timers, and open tentative holds get a fresh hold period from now.'); }
+        Array.prototype.forEach.call(form.querySelectorAll('[data-dur][data-warn]'), function (box) {
+            var now = total(box);
+            if (now === null || now <= 0) { return; }
+            var init = parseInt(box.getAttribute('data-initial'), 10) || 0;
+            if (!(reopen || init <= 0 || now < init)) { return; }
+            msgs.push(box.getAttribute('data-warn') === 'release'
+                ? 'Confirmed bookings with no payment already older than ' + txt(now) + ' will be released on the next automated run.'
+                : 'Unpaid bookings already older than ' + txt(now) + ' will expire on the next page load.');
+        });
+        return msgs;
+    }
+    form.addEventListener('submit', function (e) {
+        if (form.dataset.expiryOk === '1') { delete form.dataset.expiryOk; return; }
+        var msgs = warnings();
+        if (!msgs.length) { return; }
+        e.preventDefault();
+        var sub = e.submitter && e.submitter.form === form ? e.submitter : null;
+        var msg = msgs.join(' ') + ' Continue?';
+        function go(ok) {
+            if (!ok) { return; }
+            form.dataset.expiryOk = '1';
+            if (form.requestSubmit) { if (sub) { form.requestSubmit(sub); } else { form.requestSubmit(); } } else { form.submit(); }
+        }
+        if (window.AdminConfirm && window.AdminConfirm.request) {
+            window.AdminConfirm.request({ title: 'Booking expiry', message: msg, confirmText: 'Continue', cancelText: 'Cancel', tone: 'warning', icon: 'fa-hourglass-half' }).then(go);
+        } else {
+            go(window.confirm(msg));
+        }
+    });
+    showTimers();
+})();
+</script>
+HDJS;
     }
 }

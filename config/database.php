@@ -228,6 +228,13 @@ function _expireStaleTentativeBookings(PDO $pdo): void
     $ran = true;
 
     try {
+        // Bookings never expire (owner 2026-12-06): nothing lapses. A hold that still carries a time (made by a request
+        // that read the switch as off, or by a path that stamps its own time) has it cleared here instead, so the
+        // availability checks ("a passed hold time frees the room") keep its room held.
+        if (rh_bookings_never_expire($pdo)) {
+            rh_hold_times_apply_switch($pdo, true, 'bookings never expire is on');
+            return;
+        }
         // Which holds are about to lapse (a tentative hold never has orders, so only rooms/quotations are released).
         $sel = $pdo->prepare("SELECT id FROM bookings WHERE is_tentative = 1 AND status = 'tentative'
                                 AND tentative_expires_at IS NOT NULL AND tentative_expires_at < NOW()");
@@ -301,9 +308,12 @@ function rh_booking_has_payment_sql(string $a = 'b'): string
                    AND COALESCE(pp.payment_type, '') <> 'refund' AND pp.deleted_at IS NULL))";
 }
 
-/** Pay-by window in hours (unpaid_confirmed_release_hours, 0 = feature off). */
+/** Pay-by window in hours (unpaid_confirmed_release_hours, 0 = feature off; always 0 while bookings never expire). */
 function rh_unpaid_release_hours(): int
 {
+    if (rh_bookings_never_expire()) {
+        return 0;
+    }
     return max(0, min(2160, (int)getSetting('unpaid_confirmed_release_hours', 0)));
 }
 
@@ -311,6 +321,139 @@ function rh_unpaid_release_hours(): int
 function rh_unpaid_reminder_hours(): int
 {
     return max(0, min(720, (int)getSetting('unpaid_confirmed_reminder_hours', 24)));
+}
+
+/*
+ * Booking expiry timers (owner 2026-12-06): each hotel sets them on Hotel Settings > Hotel details & policies >
+ * Booking expiry (admin/includes/hotel-details-settings.php). The readers below are the only place the stored values
+ * are turned into hours; every page, email and job reads them, never the raw setting.
+ */
+
+/** What guests and staff see for a hold without an expiry time (bookings never expire). */
+if (!defined('RH_HOLD_NO_EXPIRY_TEXT')) {
+    define('RH_HOLD_NO_EXPIRY_TEXT', 'No set expiry, held until we confirm it');
+}
+
+/** A stored timer value as whole hours: missing or blank = $default, anything else clamped to $min..$max. Pure. */
+function rh_expiry_hours_value($raw, int $default, int $min, int $max): int
+{
+    if ($raw === null || $raw === false || trim((string)$raw) === '') {
+        return $default;
+    }
+    return max($min, min($max, (int)$raw));
+}
+
+/** Clear the per-request copies of the expiry switch and the pending hold (tests and the settings save). */
+function rh_expiry_cache_reset(): void
+{
+    unset($GLOBALS['rh_expiry_cache']);
+}
+
+/**
+ * "Bookings never expire" (site setting bookings_never_expire, '1' = on; missing or blank = off = today's behaviour).
+ * On: nothing lapses (pending, pay-by release, tentative holds), new holds carry no expiry time, and the expiry
+ * screens and emails are hidden. Read straight from site_settings like the pending hold (the sweeps run before any
+ * cache is warm); cached per request. A failed read counts as off and is not cached.
+ */
+function rh_bookings_never_expire(?PDO $db = null): bool
+{
+    if (isset($GLOBALS['rh_expiry_cache']['never'])) {
+        return $GLOBALS['rh_expiry_cache']['never'];
+    }
+    if ($db === null) {
+        $db = $GLOBALS['pdo'] ?? null;
+    }
+    if (!$db instanceof PDO) {
+        return false;
+    }
+    try {
+        $st = $db->prepare("SELECT setting_value FROM site_settings WHERE setting_key = 'bookings_never_expire'");
+        $st->execute();
+        $v = $st->fetchColumn();
+    } catch (Throwable $e) {
+        error_log('bookings_never_expire read: ' . $e->getMessage());
+        return false;
+    }
+    $GLOBALS['rh_expiry_cache']['never'] = ($v !== false && $v !== null && trim((string)$v) === '1');
+    return $GLOBALS['rh_expiry_cache']['never'];
+}
+
+/** Tentative hold length in hours (tentative_duration_hours): missing/blank = 48, at least 1, at most 720. */
+function rh_tentative_duration_hours(): int
+{
+    return rh_expiry_hours_value(getSetting('tentative_duration_hours', null), 48, 1, 720);
+}
+
+/** Tentative hold reminder lead time in hours (tentative_reminder_hours): missing/blank = 24, 1 to 168. */
+function rh_tentative_reminder_hours(): int
+{
+    return rh_expiry_hours_value(getSetting('tentative_reminder_hours', null), 24, 1, 168);
+}
+
+/**
+ * The tentative_expires_at to stamp on a hold made (or restarted) now: now + the hold length, or null while bookings
+ * never expire (a NULL hold time keeps the room held everywhere and is never swept).
+ */
+function rh_new_hold_expires_at(): ?string
+{
+    if (rh_bookings_never_expire()) {
+        return null;
+    }
+    return date('Y-m-d H:i:s', strtotime('+' . rh_tentative_duration_hours() . ' hours'));
+}
+
+/** Hours in plain words: 1 -> "1 hour", 36 -> "36 hours", 48 -> "2 days", 24 -> "1 day"; 0 or less -> "". Pure. */
+function rh_hours_label(int $hours): string
+{
+    if ($hours <= 0) {
+        return '';
+    }
+    if ($hours % 24 === 0) {
+        $d = intdiv($hours, 24);
+        return $d . ($d === 1 ? ' day' : ' days');
+    }
+    return $hours . ($hours === 1 ? ' hour' : ' hours');
+}
+
+/**
+ * Move the hold time of every open tentative hold when "bookings never expire" changes. $on true: the hold times are
+ * cleared (NULL = held until staff act). $on false: holds without a time get a fresh hold period from now. Selected
+ * first, then updated by id with the conditions re-checked (never a range UPDATE). Each booking gets an audit row
+ * (old -> new hold time) when the audit helper is loaded. Returns the number of holds changed. Throws on a DB error.
+ */
+function rh_hold_times_apply_switch(PDO $pdo, bool $on, string $why): int
+{
+    $sel = $pdo->prepare("SELECT id, booking_reference, tentative_expires_at FROM bookings WHERE status = 'tentative'
+        AND tentative_expires_at IS " . ($on ? 'NOT NULL' : 'NULL') . " LIMIT 500");
+    $sel->execute();
+    $rows = $sel->fetchAll(PDO::FETCH_ASSOC);
+    if (!$rows) {
+        return 0;
+    }
+    $hours = $on ? 0 : rh_tentative_duration_hours(); // the switch-on path runs from the page-load sweep: no getSetting()
+    $upd = $on
+        ? $pdo->prepare("UPDATE bookings SET tentative_expires_at = NULL WHERE id = ? AND status = 'tentative' AND tentative_expires_at IS NOT NULL")
+        : $pdo->prepare("UPDATE bookings SET tentative_expires_at = DATE_ADD(NOW(), INTERVAL ? HOUR) WHERE id = ? AND status = 'tentative' AND tentative_expires_at IS NULL");
+    $n = 0;
+    foreach ($rows as $r) {
+        $id = (int)$r['id'];
+        $on ? $upd->execute([$id]) : $upd->execute([$hours, $id]);
+        if ($upd->rowCount() < 1) {
+            continue;
+        }
+        $n++;
+        if (function_exists('logBookingAudit')) {
+            $new = $on ? null : date('Y-m-d H:i:s', strtotime('+' . $hours . ' hours'));
+            logBookingAudit($id, 'hold_expiry_changed', ['tentative_expires_at' => $r['tentative_expires_at']], ['tentative_expires_at' => $new], $why, (string)$r['booking_reference']);
+        }
+    }
+    if ($n > 0) {
+        error_log('[tentative] ' . ($on ? 'Cleared the hold time of ' : 'Restarted the hold time of ') . $n . ' hold(s): ' . $why);
+        if (function_exists('rh_log_event')) {
+            rh_log_event('config/database', 'info', ($on ? 'Hold times cleared: ' : 'Hold times restarted: ') . $why, ['holds' => $n]);
+        }
+    }
+    return $n;
 }
 
 /**
@@ -371,13 +514,16 @@ function rh_reactivated_at_present(?PDO $db = null): bool
 
 /**
  * Pending hold in hours (site setting pending_expiry_hours): blank or missing = 48, 0 or less = never lapses (0),
- * at most 720. Read straight from site_settings, the same as the expiry sweep always did. Cached per request.
+ * at most 720; always 0 while bookings never expire. Read straight from site_settings, the same as the expiry sweep
+ * always did. Cached per request (rh_expiry_cache_reset() clears it).
  */
 function rh_pending_expiry_hours(?PDO $db = null): int
 {
-    static $cache = null;
-    if ($cache !== null) {
-        return $cache;
+    if (rh_bookings_never_expire($db)) {
+        return 0;
+    }
+    if (isset($GLOBALS['rh_expiry_cache']['pending'])) {
+        return $GLOBALS['rh_expiry_cache']['pending'];
     }
     if ($db === null) {
         $db = $GLOBALS['pdo'] ?? null;
@@ -389,9 +535,8 @@ function rh_pending_expiry_hours(?PDO $db = null): int
         $st->execute();
         $v = $st->fetchColumn();
     }
-    $hours = ($v === false || $v === null || trim((string)$v) === '') ? 48 : (int)$v;
-    $cache = $hours <= 0 ? 0 : min($hours, 720);
-    return $cache;
+    $GLOBALS['rh_expiry_cache']['pending'] = rh_expiry_hours_value($v, 48, 0, 720);
+    return $GLOBALS['rh_expiry_cache']['pending'];
 }
 
 /**

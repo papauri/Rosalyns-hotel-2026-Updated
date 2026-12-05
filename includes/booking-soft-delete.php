@@ -284,10 +284,14 @@ function rh_restore_booking(PDO $pdo, int $bookingId, int $userId, string $userN
                     . ' Rebook the guest instead, or free a room first.');
             }
             if ($restoreStatus === 'tentative') {
-                // A restored hold gets a fresh hold period, otherwise it would never lapse.
-                $holdHours = max(1, (int)getSetting('tentative_duration_hours', 48));
-                $pdo->prepare("UPDATE bookings SET status = 'tentative', is_tentative = 1, tentative_expires_at = DATE_ADD(NOW(), INTERVAL ? HOUR) WHERE id = ?")
-                    ->execute([$holdHours, $bookingId]);
+                // A restored hold gets a fresh hold period, otherwise it would never lapse (none while bookings never expire).
+                if (rh_bookings_never_expire()) {
+                    $pdo->prepare("UPDATE bookings SET status = 'tentative', is_tentative = 1, tentative_expires_at = NULL WHERE id = ?")
+                        ->execute([$bookingId]);
+                } else {
+                    $pdo->prepare("UPDATE bookings SET status = 'tentative', is_tentative = 1, tentative_expires_at = DATE_ADD(NOW(), INTERVAL ? HOUR) WHERE id = ?")
+                        ->execute([rh_tentative_duration_hours(), $bookingId]);
+                }
             } else {
                 $pdo->prepare("UPDATE bookings SET status = ? WHERE id = ?")->execute([$restoreStatus, $bookingId]);
             }

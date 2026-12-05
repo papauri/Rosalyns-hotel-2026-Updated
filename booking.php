@@ -412,7 +412,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             } while ((int)$mxRefCheck->fetchColumn() > 0);
 
             $mxTentative = isset($_POST['booking_type']) && $_POST['booking_type'] === 'tentative' && getSetting('tentative_bookings_enabled', '1') !== '0';
-            $mxExpires = $mxTentative ? date('Y-m-d H:i:s', strtotime('+' . (int)getSetting('tentative_duration_hours', 48) . ' hours')) : null;
+            $mxExpires = $mxTentative ? rh_new_hold_expires_at() : null; // Hotel Settings > Booking expiry (null = never expires)
             $mxStatus = $mxTentative ? 'tentative' : 'pending';
 
             $mxCreated = rh_mixed_create($pdo, [
@@ -732,9 +732,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $tentative_expires_at = null;
 
         if ($is_tentative_booking) {
-            // Get tentative duration from settings (default 48 hours)
-            $tentative_duration_hours = (int)getSetting('tentative_duration_hours', 48);
-            $tentative_expires_at = date('Y-m-d H:i:s', strtotime("+{$tentative_duration_hours} hours"));
+            // Hold length from Hotel Settings > Booking expiry (default 48 hours); null while bookings never expire.
+            $tentative_expires_at = rh_new_hold_expires_at();
         }
 
         // Auto-split guests across multiple bookings using the validated allocation.
@@ -1774,8 +1773,13 @@ try {
                                         <h4>Tentative Booking</h4>
                                     </div>
                                     <p class="booking-type-description">
-                                        Place this room on temporary hold for <?php echo (int)getSetting('tentative_duration_hours', 48); ?> hours without immediate confirmation.
+                                        <?php if (rh_bookings_never_expire()): ?>
+                                        Place this room on hold without immediate confirmation: it is held until we confirm it with you.
+                                        Perfect when you need time to finalize travel plans.
+                                        <?php else: ?>
+                                        Place this room on temporary hold for <?php echo htmlspecialchars(rh_hours_label(rh_tentative_duration_hours())); ?> without immediate confirmation.
                                         Perfect when you need time to finalize travel plans. You'll receive a reminder before expiration.
+                                        <?php endif; ?>
                                     </p>
                                     <div class="booking-type-badge info">
                                         <i class="fas fa-info-circle"></i> No payment required yet

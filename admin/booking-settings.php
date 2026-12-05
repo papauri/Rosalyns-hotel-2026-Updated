@@ -1847,7 +1847,7 @@ foreach ($canonicalTemplateDefaults as $templateKey => $templateDefaults) {
         $bsCards = [
             'maintenance' => ['web', 'Maintenance', 'Frontend maintenance mode maintenance offline website down', true],
             'booking-status' => ['web', 'Booking status', 'Booking system on/off booking enabled disabled online booking redirect', $mod_bookings],
-            'hotel-details' => ['web', 'Hotel details', 'Hotel details & policies hotel name address phone check-in check-out time bank details policy vat', $mod_bookings],
+            'hotel-details' => ['web', 'Hotel details', 'Hotel details & policies hotel name address phone check-in check-out time bank details policy vat booking expiry expire expired hold lapse tentative never expire timer reminder unpaid release', $mod_bookings],
             'advance-booking' => ['rooms', 'Advance booking', 'Advance booking window advance days max booking ahead', $mod_bookings],
             'tentative' => ['rooms', 'Tentative', 'Tentative bookings tentative hold provisional expiry', $mod_bookings],
             'booking-references' => ['rooms', 'References', 'Booking reference prefix reference prefix booking number', $mod_bookings],
@@ -2189,8 +2189,9 @@ foreach ($canonicalTemplateDefaults as $templateKey => $templateDefaults) {
                                 onchange="onTentativeToggleChange()">
                             <span class="bs-option__title">Allow tentative (hold) bookings</span>
                         </label>
-                        <p class="help-text">When enabled, guests can hold a room for
-                            <?php echo (int)getSetting('tentative_duration_hours', 48); ?> hours without immediate payment.
+                        <p class="help-text">When enabled, guests can hold a room
+                            <?php echo rh_bookings_never_expire($pdo) ? 'until you confirm it (bookings never expire)' : 'for ' . htmlspecialchars(rh_hours_label(rh_tentative_duration_hours())); ?> without immediate payment
+                            (<a href="#booking-expiry">set in Booking expiry</a>).
                             When disabled, the tentative option is hidden on both the public booking page and admin booking forms.
                         </p>
                         <div id="tentative-disable-warning" class="bs-warning" style="display:<?php echo $tentativeCurrentlyEnabled ? 'none' : 'block'; ?>;">
@@ -2530,24 +2531,29 @@ foreach ($canonicalTemplateDefaults as $templateKey => $templateDefaults) {
                         <?php endif; ?>
                     </div>
                 </form>
-                <?php $gnsNow = rh_group_noshow_charge_mode(); $gnsNow = $gnsNow === '' ? '0' : $gnsNow; ?>
+                <?php $gnsNow = rh_group_noshow_charge_mode(); $gnsNow = $gnsNow === '' ? '0' : $gnsNow;
+                // Wording only: while bookings never expire (Booking expiry card) no room expires, so the texts speak of no-shows.
+                $gnsNever = rh_bookings_never_expire($pdo);
+                $gnsWord = static function (string $t) use ($gnsNever): string {
+                    return $gnsNever ? str_replace([' or expired room', ' or expires', ' or expire '], [' room', '', ' '], $t) : $t;
+                }; ?>
                 <form method="POST" action="booking-settings.php#group-noshow-charge" id="group-noshow-charge">
                     <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($csrf_token, ENT_QUOTES); ?>">
                     <input type="hidden" name="save_group_noshow_charge" value="1">
                     <div class="form-group">
-                        <h3>Charge no-show / expired rooms in a group</h3>
-                        <p class="help-text">For a room that is part of a group booking (2 or more rooms) when it is marked a no-show or expires. Single bookings are never changed. The charge is posted once, as its own line on that room's bill, and anything paid above it (and above any extras) goes back to the guest: as a refund when the no-show refund rule is First night or Full, or as credit owed to the guest when it is No automatic refund.</p>
+                        <h3><?php echo $gnsNever ? 'Charge no-show rooms in a group' : 'Charge no-show / expired rooms in a group'; ?></h3>
+                        <p class="help-text">For a room that is part of a group booking (2 or more rooms) when it is marked a no-show<?php echo $gnsNever ? '' : ' or expires'; ?>. Single bookings are never changed. The charge is posted once, as its own line on that room's bill, and anything paid above it (and above any extras) goes back to the guest: as a refund when the no-show refund rule is First night or Full, or as credit owed to the guest when it is No automatic refund.</p>
                         <fieldset <?php echo $canEditRefundRules ? '' : 'disabled'; ?> class="bs-fieldset">
                         <?php foreach ($rh_group_noshow_choices as $gnsKey => [$gnsTitle, $gnsHelp]): ?>
                             <label class="bs-option">
                                 <input type="radio" name="group_noshow_charge" value="<?php echo htmlspecialchars((string)$gnsKey, ENT_QUOTES); ?>" <?php echo $gnsNow === (string)$gnsKey ? 'checked' : ''; ?>>
                                 <span>
                                     <span class="bs-option__title"><?php echo htmlspecialchars($gnsTitle); ?></span><br>
-                                    <span class="help-text"><?php echo htmlspecialchars($gnsHelp); ?></span>
+                                    <span class="help-text"><?php echo htmlspecialchars($gnsWord($gnsHelp)); ?></span>
                                 </span>
                             </label>
                         <?php endforeach; ?>
-                        <p class="help-text">Applies only to rooms that become a no-show or expire after you save. Rooms already charged are never charged again.</p>
+                        <p class="help-text"><?php echo htmlspecialchars($gnsWord('Applies only to rooms that become a no-show or expire after you save. Rooms already charged are never charged again.')); ?></p>
                         </fieldset>
                         <?php if ($canEditRefundRules): ?>
                         <button type="submit" class="btn-submit"><i class="fas fa-save"></i> Save no-show charge</button>

@@ -104,6 +104,13 @@ try {
                 echo json_encode(['success' => false, 'error' => 'This is not an active tentative booking.']);
                 exit;
             }
+            if (rh_bookings_never_expire($pdo) || empty($booking['tentative_expires_at'])) {
+                // Hotel Settings > Booking expiry: a hold with no expiry time has nothing to extend.
+                echo json_encode(['success' => false, 'error' => rh_bookings_never_expire($pdo)
+                    ? 'Bookings never expire at this hotel, so this hold has no expiry time to extend.'
+                    : 'This hold has no expiry time, so there is nothing to extend.']);
+                exit;
+            }
 
             $hours = isset($body['hours']) ? max(1, min(168, (int)$body['hours'])) : 24;
 

@@ -311,7 +311,7 @@ if (!function_exists('rh_bk_status_info')) {
             case 'tentative':
                 $title = 'Tentative (on hold)';
                 $exp = (string)($b['tentative_expires_at'] ?? '');
-                $line('Held until', rh_bk_info_when($exp));
+                $line('Held until', $exp !== '' ? rh_bk_info_when($exp) : 'Until it is confirmed (no expiry time)');
                 if ($exp !== '' && strtotime($exp) > time()) {
                     $hrs = (int)floor((strtotime($exp) - time()) / 3600);
                     $line('Time left', $hrs >= 48 ? (int)floor($hrs / 24) . ' days' : ($hrs >= 1 ? $hrs . ' hours' : 'Under an hour'));

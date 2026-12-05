@@ -413,9 +413,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 throw new Exception(getBookingActionErrorMessage('make_tentative', $validation['reason']));
             }
 
-            // Get tentative duration setting
-            $tentative_hours = (int)getSetting('tentative_duration_hours', 48);
-            $expires_at = date('Y-m-d H:i:s', strtotime("+$tentative_hours hours"));
+            // Hold length from Hotel Settings > Booking expiry; null while bookings never expire.
+            $expires_at = rh_new_hold_expires_at();
             $note = $_POST['note'] ?? '';
 
             // Convert to tentative status
@@ -3477,8 +3476,9 @@ if (isset($_GET['export']) && $_GET['export'] === 'arrivals') {
 
 // ─── Auto-expire tentative bookings whose deadline has passed ────────────
 $page_expired_count = 0;
+$bk_never_expire = rh_bookings_never_expire($pdo); // Hotel Settings > Booking expiry: nothing lapses, expiry tabs hidden
 try {
-    $expired_list = getExpiredTentativeBookings();
+    $expired_list = $bk_never_expire ? [] : getExpiredTentativeBookings();
     foreach ($expired_list as $eb) {
         if (markTentativeBookingExpired((int)$eb['id'])) {
             $page_expired_count++;
@@ -4087,7 +4087,8 @@ if (is_file(__DIR__ . '/includes/group-icon.php')) { require_once __DIR__ . '/in
                     <span class="bk-drop">
                         <select name="filter_status" class="bookings-toolbar__input bookings-toolbar__input--status" aria-label="Booking status">
                             <option value="">Any status</option>
-                            <?php foreach (['pending' => 'Pending', 'tentative' => 'Tentative', 'confirmed' => 'Confirmed', 'checked-in' => 'Checked in', 'checked-out' => 'Checked out', 'cancelled' => 'Cancelled', 'no-show' => 'No-show', 'expired' => 'Expired', 'deleted' => 'Deleted'] as $bk_st_v => $bk_st_l): ?>
+                            <?php foreach (['pending' => 'Pending', 'tentative' => 'Tentative', 'confirmed' => 'Confirmed', 'checked-in' => 'Checked in', 'checked-out' => 'Checked out', 'cancelled' => 'Cancelled', 'no-show' => 'No-show', 'expired' => 'Expired', 'deleted' => 'Deleted'] as $bk_st_v => $bk_st_l):
+                                if ($bk_st_v === 'expired' && $bk_never_expire && $filter_status !== 'expired') { continue; } // never expire: old expired rows stay under All ?>
                                 <option value="<?php echo $bk_st_v; ?>" <?php echo $filter_status === $bk_st_v ? 'selected' : ''; ?>><?php echo $bk_st_l; ?></option>
                             <?php endforeach; ?>
                         </select>
@@ -4267,8 +4268,12 @@ if (is_file(__DIR__ . '/includes/group-icon.php')) { require_once __DIR__ . '/in
                 ['online', 'Online', 'fa-globe', $online_bookings, 'Online: booked by the guest on the website or through a booking link, any status. Bookings staff made in the system are under Front desk. To narrow it down, pick a status in the Status filter (for example Expired).'],
                 ['front-desk', 'Front desk', 'fa-desktop', $front_desk_bookings, 'Front desk: made by staff in the system (walk-in, phone, email, import), any status - every booking not made by the guest online. Guest website bookings are under Online.'],
             ];
-            $bk_tabs_more = [['tentative', 'Tentative', 'fa-hourglass-half', $tentative, 'Tentative: rooms held for a short time, not confirmed yet.']];
-            if ($expiring_soon > 0) { // only while tentative holds are about to lapse
+            if ($bk_never_expire && $bk_tab_open !== 'expired') {
+                // Bookings never expire (Hotel Settings > Booking expiry): no Expired tab. Old expired bookings stay under All and search.
+                $bk_tabs_main = array_values(array_filter($bk_tabs_main, static function ($t) { return $t[0] !== 'expired'; }));
+            }
+            $bk_tabs_more = [['tentative', 'Tentative', 'fa-hourglass-half', $tentative, $bk_never_expire ? 'Tentative: rooms held until you confirm them (bookings never expire).' : 'Tentative: rooms held for a short time, not confirmed yet.']];
+            if ($expiring_soon > 0 && !$bk_never_expire) { // only while tentative holds are about to lapse
                 $bk_tabs_more[] = ['expiring-soon', 'Expiring soon', 'fa-exclamation-triangle', $expiring_soon, 'Expiring soon: tentative holds that lapse within 24 hours.'];
             }
             $bk_tabs_more[] = ['checked-out', 'Checked out', 'fa-sign-out-alt', $checked_out, 'Checked out: guests who have left.'];
@@ -7851,8 +7856,12 @@ if (is_file(__DIR__ . '/includes/group-icon.php')) { require_once __DIR__ . '/in
                     <div class="form-group" style="background: #fff8e1; padding: 12px; border-radius: 8px;">
                         <p style="margin: 0; color: #7E684B; font-size: 13px;">
                             <i class="fas fa-info-circle"></i>
+                            <?php if ($bk_never_expire): ?>
+                            This will convert the booking to a tentative reservation, holding the room until you confirm it (bookings never expire). A confirmation email will be sent to the guest.
+                            <?php else: ?>
                             This will convert the booking to a tentative reservation, holding the room for
-                            <strong id="tentative_duration_display">48</strong> hours. A confirmation email will be sent to the guest.
+                            <strong id="tentative_duration_display"><?php echo htmlspecialchars(rh_hours_label(rh_tentative_duration_hours())); ?></strong>. A confirmation email will be sent to the guest.
+                            <?php endif; ?>
                         </p>
                     </div>
                 </div>

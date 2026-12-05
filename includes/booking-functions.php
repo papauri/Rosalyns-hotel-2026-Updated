@@ -318,7 +318,7 @@ function getBookingSettings(): array {
         'max_advance_days' => (int)getSetting('max_advance_booking_days', 30),
         'currency_symbol' => getSetting('currency_symbol', 'MWK'),
         'payment_policy' => getSetting('payment_policy', ''),
-        'tentative_duration_hours' => (int)getSetting('tentative_duration_hours', 48),
+        'tentative_duration_hours' => rh_tentative_duration_hours(),
         'vat_enabled' => rh_vat_enabled(),
         'vat_rate' => (float)getSetting('vat_rate', 0),
         'booking_reference_prefix' => rh_booking_reference_prefix(),

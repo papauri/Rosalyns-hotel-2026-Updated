@@ -96,7 +96,8 @@ if ($can('booking-settings.php')) {
     $sections = [
         ['maintenance', 'Frontend maintenance mode', 'maintenance offline website down'],
         ['booking-status', 'Booking system on/off', 'booking enabled disabled online booking redirect'],
-        ['hotel-details', 'Hotel details & policies', 'hotel name address phone check-in check-out time bank details policy vat'],
+        ['hotel-details', 'Hotel details & policies', 'hotel name address phone check-in check-out time bank details policy vat booking expiry expire hold lapse tentative'],
+        ['booking-expiry', 'Booking expiry (hold timers, never expire)', 'booking expiry expire expired hold lapse tentative never expire timer reminder unpaid release pending'],
         ['advance-booking', 'Advance booking window', 'advance days max booking ahead'],
         ['tentative', 'Tentative bookings', 'tentative hold provisional expiry'],
         ['booking-references', 'Booking reference prefix', 'reference prefix booking number'],

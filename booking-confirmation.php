@@ -306,9 +306,14 @@ try {
                             <ol class="conf-steps">
                                 <?php if ($is_tentative): ?>
                                     <li><strong>Tentative booking email sent</strong> to <?php echo htmlspecialchars($booking['guest_email']); ?> — please check your inbox.</li>
+                                    <?php if (!empty($booking['tentative_expires_at'])): ?>
                                     <li><strong>Room is on hold</strong> until <?php echo date('M j, Y \a\t g:i A', strtotime($booking['tentative_expires_at'])); ?>.</li>
-                                    <li>You'll receive a <strong>reminder email</strong> <?php echo (int)getSetting('tentative_reminder_hours', 24); ?> hours before expiration.</li>
+                                    <li>You'll receive a <strong>reminder email</strong> <?php echo htmlspecialchars(rh_hours_label(rh_tentative_reminder_hours())); ?> before expiration.</li>
                                     <li><strong>Contact us</strong> before expiration to convert this to a confirmed reservation.</li>
+                                    <?php else: /* bookings never expire: no expiry time, no reminder promised */ ?>
+                                    <li><strong>Room is on hold</strong>: it is held until we confirm it with you.</li>
+                                    <li><strong>Contact us</strong> when you are ready to convert this to a confirmed reservation.</li>
+                                    <?php endif; ?>
                                     <li>Once confirmed, payment of <strong><?php echo $currency_symbol . number_format($group_owed_total, 0); ?></strong> is collected at check-in.</li>
                                 <?php else: ?>
                                     <li><strong>Confirmation email sent</strong> to <?php echo htmlspecialchars($booking['guest_email']); ?> — please check your inbox.</li>

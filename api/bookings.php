@@ -286,9 +286,8 @@ try {
     $tentativeExpiresAt = null;
     
     if ($bookingType === 'tentative') {
-        // Get tentative duration from settings (default 48 hours)
-        $tentativeDurationHours = (int)getSetting('tentative_duration_hours', 48);
-        $tentativeExpiresAt = date('Y-m-d H:i:s', strtotime("+{$tentativeDurationHours} hours"));
+        // Hold length from Hotel Settings > Booking expiry (default 48 hours); null while bookings never expire.
+        $tentativeExpiresAt = rh_new_hold_expires_at();
     }
     
     // Start transaction. The room types to lock (this one plus joined-room types sharing its rooms) are read
@@ -556,7 +555,17 @@ try {
         ];
         
         // Add tentative booking specific information
-        if ($bookingType === 'tentative' && $tentativeExpiresAt) {
+        if ($bookingType === 'tentative' && $tentativeExpiresAt === null) {
+            $response['next_steps'] = [
+                'booking_status' => 'Your room has been placed on hold. It is held until we confirm it with you.',
+                'email_notification' => $emailResult['success']
+                    ? 'A tentative booking confirmation email has been sent to ' . $booking['guest_email']
+                    : 'Email notification pending - System will send confirmation once email service is configured',
+                'confirmation' => 'Your booking reference is ' . $bookingReference . '. Use this reference when confirming your booking.',
+                'contact' => 'To confirm your booking, please contact us at ' . getSetting('email_reservations') . ' or call us.',
+                'payment' => 'Payment will be required when you confirm your tentative booking.'
+            ];
+        } elseif ($bookingType === 'tentative' && $tentativeExpiresAt) {
             $response['booking']['tentative_expires_at'] = $tentativeExpiresAt;
             $response['next_steps'] = [
                 'booking_status' => 'Your room has been placed on tentative hold. You will receive a confirmation email with expiration details.',
@@ -564,7 +573,7 @@ try {
                     ? 'A tentative booking confirmation email has been sent to ' . $booking['guest_email']
                     : 'Email notification pending - System will send confirmation once email service is configured',
                 'expiration' => 'This tentative booking will expire on ' . date('F j, Y \a\t g:i A', strtotime($tentativeExpiresAt)) . '. Please confirm your booking before this time.',
-                'reminder' => 'You will receive a reminder email 24 hours before expiration.',
+                'reminder' => 'You will receive a reminder email ' . rh_hours_label(rh_tentative_reminder_hours()) . ' before expiration.',
                 'confirmation' => 'Your booking reference is ' . $bookingReference . '. Use this reference when confirming your booking.',
                 'contact' => 'To confirm your booking, please contact us at ' . getSetting('email_reservations') . ' or call us.',
                 'payment' => 'Payment will be required when you confirm your tentative booking.'

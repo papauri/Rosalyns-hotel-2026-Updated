@@ -2399,7 +2399,9 @@ function buildBookingEmailVariables(array $booking, ?array $room = null, array $
         'number_of_guests' => (string)($booking['number_of_guests'] ?? ''),
         'adult_guests' => (string)($booking['adult_guests'] ?? max(1, ((int)($booking['number_of_guests'] ?? 1)) - (int)($booking['child_guests'] ?? 0))),
         'child_guests' => (string)($booking['child_guests'] ?? 0),
-        'tentative_expires_at_formatted' => !empty($booking['tentative_expires_at']) ? date('F j, Y g:i A', strtotime((string)$booking['tentative_expires_at'])) : '',
+        // A live hold without a time (bookings never expire) says so in plain words instead of an empty "Hold Expires".
+        'tentative_expires_at_formatted' => !empty($booking['tentative_expires_at']) ? date('F j, Y g:i A', strtotime((string)$booking['tentative_expires_at']))
+            : ((string)($booking['status'] ?? '') === 'tentative' ? RH_HOLD_NO_EXPIRY_TEXT : ''),
         'tentative_status' => ucfirst((string)($booking['status'] ?? '')),
         // The % only means something for a percent rule; a fixed-amount booking has no % to print.
         'child_price_multiplier' => (($booking['child_charge_mode'] ?? 'percent') === 'fixed') ? '' : (string)($booking['child_price_multiplier'] ?? getSetting('booking_child_price_multiplier', getSetting('child_guest_price_multiplier', 50))),
@@ -5349,17 +5351,21 @@ function sendTentativeBookingConfirmedEmail(array $booking)
         }
 
         // Get tentative settings
-        $tentative_duration_hours = (int)getSetting('tentative_duration_hours', 48);
-        $expires_at = new DateTime($booking['tentative_expires_at']);
-        $hours_until_expiry = (new DateTime())->diff($expires_at)->h + ((new DateTime())->diff($expires_at)->days * 24);
+        // Booking expiry timers (Hotel Settings > Booking expiry). A hold without a time (bookings never expire)
+        // promises no expiry and no reminder. {{tentative_duration_hours}} stays a plain number for owner templates.
+        $tentative_duration_hours = rh_tentative_duration_hours();
+        $holdHasExpiry = !empty($booking['tentative_expires_at']);
+        $expires_at = $holdHasExpiry ? new DateTime((string)$booking['tentative_expires_at']) : null;
+        $hours_until_expiry = $expires_at ? (new DateTime())->diff($expires_at)->h + ((new DateTime())->diff($expires_at)->days * 24) : 0;
+        $reminderLabel = rh_hours_label(rh_tentative_reminder_hours());
 
         // Generate WhatsApp link
         $whatsapp_link = generateWhatsAppLink($booking, $room);
 
         $templateVars = buildBookingEmailVariables($booking, $room, [
-            'tentative_duration_hours' => (string)$tentative_duration_hours,
-            'tentative_expires_at_formatted' => $expires_at->format('F j, Y g:i A'),
-            'hours_until_expiry' => (string)$hours_until_expiry,
+            'tentative_duration_hours' => $holdHasExpiry ? (string)$tentative_duration_hours : '',
+            'tentative_expires_at_formatted' => $expires_at ? $expires_at->format('F j, Y g:i A') : RH_HOLD_NO_EXPIRY_TEXT,
+            'hours_until_expiry' => $expires_at ? (string)$hours_until_expiry : '',
             'whatsapp_link' => $whatsapp_link,
         ]);
         $renderedTemplate = renderBookingEmailTemplate('tentative_booking_created', $templateVars);
@@ -5381,9 +5387,11 @@ function sendTentativeBookingConfirmedEmail(array $booking)
         <div style="background: #fff3cd; padding: 15px; border-left: 4px solid #ffc107; border-radius: 5px; margin: 20px 0;">
             <h3 style="color: #856404; margin-top: 0;;text-align:left;">⏰ Tentative Hold Period</h3>
             <p style="color: #856404; margin: 0;">
-                <strong>Your room is reserved until:</strong><br>
+                ' . ($expires_at
+                    ? '<strong>Your room is reserved until:</strong><br>
                 ' . $expires_at->format('F j, Y') . ' at ' . $expires_at->format('g:i A') . '<br><br>
-                You will receive a reminder email 24 hours before expiration.
+                You will receive a reminder email ' . $reminderLabel . ' before expiration.'
+                    : '<strong>Your room is reserved:</strong><br>' . RH_HOLD_NO_EXPIRY_TEXT . '.') . '
             </p>
         </div>
 
@@ -5408,9 +5416,12 @@ function sendTentativeBookingConfirmedEmail(array $booking)
         <div style="background: #d4edda; padding: 15px; border-left: 4px solid #28a745; border-radius: 5px; margin: 20px 0;">
             <h3 style="color: #155724; margin-top: 0;;text-align:left;">What Happens Next?</h3>
             <p style="color: #155724; margin: 0;">
-                <strong>1.</strong> You will receive a reminder 24 hours before expiration<br>
+                ' . ($expires_at
+                    ? '<strong>1.</strong> You will receive a reminder ' . $reminderLabel . ' before expiration<br>
                 <strong>2.</strong> Confirm your booking anytime before expiration via WhatsApp<br>
-                <strong>3.</strong> No penalty if you decide not to book
+                <strong>3.</strong> No penalty if you decide not to book'
+                    : '<strong>1.</strong> Confirm your booking with us via WhatsApp when you are ready<br>
+                <strong>2.</strong> No penalty if you decide not to book') . '
             </p>
         </div>
 
@@ -5474,7 +5485,11 @@ function sendTentativeBookingReminderEmail(array $booking)
             throw new Exception("Room not found");
         }
 
-        $expires_at = new DateTime($booking['tentative_expires_at']);
+        // A hold without a time (bookings never expire) has nothing to be reminded about.
+        if (empty($booking['tentative_expires_at'])) {
+            return ['success' => false, 'message' => 'This hold has no expiry time, so no reminder is sent.'];
+        }
+        $expires_at = new DateTime((string)$booking['tentative_expires_at']);
 
         $templateVars = buildBookingEmailVariables($booking, $room, [
             'tentative_expires_at_formatted' => $expires_at->format('F j, Y g:i A'),
@@ -5494,7 +5509,7 @@ function sendTentativeBookingReminderEmail(array $booking)
         $htmlBody = '
         <h1 style="color: #dc3545; text-align: center;">⏰ Your Tentative Booking Expires Soon</h1>
         <p>Dear ' . htmlspecialchars($booking['guest_name']) . ',</p>
-        <p>This is a friendly reminder that your tentative booking at <strong>' . htmlspecialchars($email_site_name) . '</strong> will expire in 24 hours.</p>
+        <p>This is a friendly reminder that your tentative booking at <strong>' . htmlspecialchars($email_site_name) . '</strong> will expire in ' . rh_hours_label(rh_tentative_reminder_hours()) . '.</p>
 
         <div style="background: #f8d7da; padding: 15px; border-left: 4px solid #dc3545; border-radius: 5px; margin: 20px 0;">
             <h3 style="color: #721c24; margin-top: 0;;text-align:left;">Expiration Details</h3>
@@ -6026,10 +6041,10 @@ function sendAdminBookingExpiredNotification(array $booking, string $booking_typ
             $reason = 'Tentative booking expired (not confirmed within time limit)';
             $type_label = 'Tentative';
         } elseif ($booking_type === 'unpaid_confirmed') {
-            $reason = 'Confirmed booking released: no payment received by the pay-by deadline (' . (int)getSetting('unpaid_confirmed_release_hours', 0) . ' hours after booking)';
+            $reason = 'Confirmed booking released: no payment received by the pay-by deadline (' . rh_hours_label(max(1, rh_expiry_hours_value(getSetting('unpaid_confirmed_release_hours', null), 0, 0, 2160))) . ' after booking)';
             $type_label = 'Confirmed (unpaid)';
         } else {
-            $reason = 'Pending booking expired (no payment or confirmation within ' . (int)getSetting('pending_expiry_hours', 48) . ' hours)';
+            $reason = 'Pending booking expired (no payment or confirmation within ' . rh_hours_label(max(1, rh_expiry_hours_value(getSetting('pending_expiry_hours', null), 48, 0, 720))) . ')';
             $type_label = 'Pending';
         }
 

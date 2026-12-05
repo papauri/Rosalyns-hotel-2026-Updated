@@ -435,7 +435,16 @@ $editableTemplates = ['payment_reminder_1', 'payment_reminder_2', 'payment_remin
 
             <h3>Jobs</h3>
             <div class="ae-grid">
-                <?php foreach ($jobs as $jobName => $job):
+                <?php
+                // Bookings never expire (Hotel Settings > Booking expiry): the expiry jobs do nothing, so they show as off
+                // and are left out of jobs_shown[] (their stored switch is kept for when expiry comes back).
+                $aeNeverExpire = rh_bookings_never_expire($pdo);
+                $aeExpiryJobs = ['tentative_hold_reminder', 'tentative_expired_notice', 'pending_expired_notice', 'unpaid_confirmed_reminder', 'unpaid_confirmed_release'];
+                foreach ($jobs as $jobName => $job):
+                    if ($aeNeverExpire && in_array($jobName, $aeExpiryJobs, true)): ?>
+                    <label class="ae-check"><input type="checkbox" disabled>
+                        <span><?php echo $esc($job['label']); ?><br><small class="help-text">Off: bookings never expire (<a href="booking-settings.php#booking-expiry">Hotel Settings, Booking expiry</a>).</small></span></label>
+                    <?php continue; endif;
                     $jobLocked = !$canTimedReports && in_array($jobName, $timedReportJobs, true);
                     $jobLockNote = $timedNote;
                     if (!$canCompanyEmails && in_array($jobName, $companyJobs, true)) {
