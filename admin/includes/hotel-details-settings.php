@@ -38,7 +38,7 @@ if (!function_exists('rh_hotel_details_fields')) {
                 'check_out_time'                 => ['label' => 'Check-out by', 'type' => 'time12', 'default' => '11:00 AM'],
                 'cancellation_notice_days'       => ['label' => 'Guest self-cancel notice (days before arrival, 0 = any time)', 'type' => 'int', 'min' => 0, 'max' => 60, 'default' => '0'],
                 'booking_time_buffer_minutes'    => ['label' => 'Booking time buffer (minutes)', 'type' => 'int', 'min' => 0, 'max' => 720, 'default' => '60'],
-                'booking_child_price_multiplier' => ['label' => 'Child price (% of the adult rate)', 'type' => 'int', 'min' => 0, 'max' => 100, 'default' => '50', 'mirror' => 'child_guest_price_multiplier'],
+                'booking_child_price_multiplier' => ['label' => 'Default child % for new room types', 'type' => 'int', 'min' => 0, 'max' => 100, 'default' => '50', 'mirror' => 'child_guest_price_multiplier', 'help' => 'Not the child price itself: that is set on each room type (and on a room where it differs) on the Rooms page. This % fills in a room type saved with its child % box left empty; changing it does not change room types that already have their own %.'],
             ],
             // Booking expiry (owner 2026-12-06): every hold timer per hotel in days + hours, and one switch that stops
             // every lapse. Read through rh_tentative_duration_hours(), rh_tentative_reminder_hours(), rh_pending_expiry_hours(),
@@ -463,7 +463,7 @@ if (!function_exists('rh_hotel_details_fields')) {
         // One plain line under each sub-heading (owner 2026-11-25: sections properly labelled).
         $intros = [
             'Hotel identity & contact' => 'Web address, postal address, phone numbers and the map shown on the website and documents.',
-            'Stay policies'            => 'Check-in and check-out times, the booking time buffer, the guest self-cancel notice and the child price.',
+            'Stay policies'            => 'Check-in and check-out times, the booking time buffer, the guest self-cancel notice and the default child % for new room types.',
             'Booking expiry'           => 'How long tentative holds and unpaid bookings are kept before they lapse, set for this hotel in days and hours. Or switch expiry off so no booking ever lapses.',
             'Payments & documents'     => 'Bank details printed on invoices, payment notes and footers, and who gets the End of Day report.',
             'Restaurant & stock'       => 'Restaurant receipt wording, the service charge and the stock count alert levels.',
