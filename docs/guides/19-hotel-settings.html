@@ -254,13 +254,23 @@
     <tbody>
       <tr><td><strong>Check-in from</strong></td><td>A time such as <code>2:00 PM</code> or <code>14:00</code>. Default 2:00 PM.</td><td>The check-in time shown to guests and in emails.</td></tr>
       <tr><td><strong>Check-out by</strong></td><td>A time such as <code>11:00 AM</code> or <code>11:00</code>. Default 11:00 AM.</td><td>The check-out time shown to guests and in emails.</td></tr>
-      <tr><td><strong>Tentative hold reminder (hours before it lapses)</strong></td><td>Whole number 1 to 168. Default 24.</td><td>How long before a tentative hold runs out the guest is reminded.</td></tr>
-      <tr><td><strong>Unpaid pending bookings lapse after (hours since booked, 0 = never)</strong></td><td>Whole number 0 to 720. Default 48.</td><td>A pending booking with no payment and no confirmation is marked Expired this many hours after it was booked, and its room is released. The next page anyone opens does it, nobody has to click. 0 turns it off. A booking with any payment never lapses this way.</td></tr>
-      <tr><td><strong>Confirmed bookings with no payment are released after (hours since booked, 0 = never)</strong></td><td>Whole number 0 to 2160. Default 0 (off).</td><td>When above 0, a confirmed booking that still has no payment is released after this many hours (see Automated Emails).</td></tr>
-      <tr><td><strong>Remind the guest to pay (hours before that release, 0 = no reminder)</strong></td><td>Whole number 0 to 720. Default 24.</td><td>How long before that release the guest gets a payment reminder email. Only used when the release above is on.</td></tr>
       <tr><td><strong>Guest self-cancel notice (days before arrival, 0 = any time)</strong></td><td>Whole number 0 to 60. Default 0.</td><td>How many days before arrival a guest may still cancel online. 0 means any time.</td></tr>
       <tr><td><strong>Booking time buffer (minutes)</strong></td><td>Whole number 0 to 720. Default 60.</td><td>The minimum notice, in minutes, used on the Conference and Gym booking forms when a same-day time is chosen.</td></tr>
-      <tr><td><strong>Child price (% of the adult rate)</strong></td><td>Whole number 0 to 100. Default 50.</td><td>The price charged for a child, as a percentage of the adult rate.</td></tr>
+      <tr><td><strong>Child price (% of the adult rate)</strong></td><td>Whole number 0 to 100. Default 50.</td><td>A default only. The child price used is the one set on each room type (and on a room where it differs) on the Rooms page. This value fills in a room type that is saved with its child % box left empty; changing it does not change room types that already have their own %.</td></tr>
+    </tbody>
+  </table>
+
+  <h3 data-module="bookings">Group: Booking expiry</h3>
+  <p>Each hotel sets its own timers here, in days and hours. Lowering a timer that acts on open bookings asks you to confirm first. A reminder must be shorter than the time it reminds about, or nothing is saved.</p>
+  <table>
+    <thead><tr><th>Field</th><th>Allowed values</th><th>What it affects</th></tr></thead>
+    <tbody>
+      <tr><td><strong>Bookings never expire</strong></td><td>Off (default) or On.</td><td>On: no booking lapses. Tentative holds and unpaid bookings stay until staff confirm or cancel them, and nobody sees an expiry time, countdown or reminder. The timers below are hidden but kept. The Expired tab, expiry cards, countdowns and Extend buttons are hidden; old expired bookings stay under All and search and can still be reactivated. Off: the timers apply again and open holds get a fresh hold period from that moment.</td></tr>
+      <tr><td><strong>Tentative hold lasts</strong></td><td>1 hour to 30 days. Default 2 days (48 hours).</td><td>How long a new tentative hold keeps the room. Holds made earlier keep their own expiry time (use Extend on the Tentative bookings page).</td></tr>
+      <tr><td><strong>Tentative hold reminder</strong></td><td>1 hour to 7 days. Default 1 day (24 hours).</td><td>How long before a tentative hold runs out the guest is reminded. Must be shorter than the hold.</td></tr>
+      <tr><td><strong>Unpaid pending bookings lapse after</strong></td><td>0 to 30 days. Default 2 days (48 hours). 0 = never.</td><td>A pending booking with no payment and no confirmation is marked Expired this long after it was booked (or reactivated), and its room is released. The next page anyone opens does it. Acts at once on open bookings. A booking with any payment never lapses this way.</td></tr>
+      <tr><td><strong>Confirmed bookings with no payment are released after</strong></td><td>0 to 90 days. Default 0 (off).</td><td>When above 0, a confirmed booking that still has no payment is released this long after it was booked (see Automated Emails). Acts at once on open bookings.</td></tr>
+      <tr><td><strong>Remind the guest to pay</strong></td><td>0 to 30 days. Default 1 day (24 hours). 0 = no reminder.</td><td>How long before that release the guest gets a payment reminder email. Must be shorter than the release. Only used when the release is on.</td></tr>
     </tbody>
   </table>
 

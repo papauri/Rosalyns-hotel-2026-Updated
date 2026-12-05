@@ -6550,7 +6550,7 @@ if (is_file(__DIR__ . '/includes/group-icon.php')) { require_once __DIR__ . '/in
                 title: 'Make booking tentative',
                 message: 'Convert this pending booking to a tentative reservation?',
                 details: [
-                    'The room will be held for 48 hours.',
+                    'The room will be ' + <?php echo json_encode(rh_bookings_never_expire() ? 'held until you confirm it' : ('held for ' . rh_hours_label(rh_tentative_duration_hours())), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?> + '.',
                     'A confirmation email will be sent to the guest.'
                 ],
                 confirmText: 'Make Tentative',
@@ -6623,7 +6623,7 @@ if (is_file(__DIR__ . '/includes/group-icon.php')) { require_once __DIR__ . '/in
                 title: 'Move booking to tentative',
                 message: 'Convert this confirmed booking to tentative?',
                 details: [
-                    'The booking will be placed on hold for 48 hours.',
+                    'The booking will be ' + <?php echo json_encode(rh_bookings_never_expire() ? 'held until you confirm it' : ('held for ' . rh_hours_label(rh_tentative_duration_hours())), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?> + '.',
                     'An email will be sent to the guest.'
                 ],
                 confirmText: 'Move to Tentative',

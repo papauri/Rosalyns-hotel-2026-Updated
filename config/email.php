@@ -5356,7 +5356,8 @@ function sendTentativeBookingConfirmedEmail(array $booking)
         $tentative_duration_hours = rh_tentative_duration_hours();
         $holdHasExpiry = !empty($booking['tentative_expires_at']);
         $expires_at = $holdHasExpiry ? new DateTime((string)$booking['tentative_expires_at']) : null;
-        $hours_until_expiry = $expires_at ? (new DateTime())->diff($expires_at)->h + ((new DateTime())->diff($expires_at)->days * 24) : 0;
+        // Whole hours left, rounded up (a 48-hour hold made a second ago reads 48, not 47); never below 0.
+        $hours_until_expiry = $expires_at ? max(0, (int)ceil(($expires_at->getTimestamp() - time()) / 3600)) : 0;
         $reminderLabel = rh_hours_label(rh_tentative_reminder_hours());
 
         // Generate WhatsApp link

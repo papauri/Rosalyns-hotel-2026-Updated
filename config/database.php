@@ -314,13 +314,13 @@ function rh_unpaid_release_hours(): int
     if (rh_bookings_never_expire()) {
         return 0;
     }
-    return max(0, min(2160, (int)getSetting('unpaid_confirmed_release_hours', 0)));
+    return rh_expiry_hours_value(getSetting('unpaid_confirmed_release_hours', null), 0, 0, 2160);
 }
 
-/** Reminder lead time in hours (0 = no reminder step). */
+/** Reminder lead time in hours (0 = no reminder step). A blank stored value reads as the default 24, as the form shows. */
 function rh_unpaid_reminder_hours(): int
 {
-    return max(0, min(720, (int)getSetting('unpaid_confirmed_reminder_hours', 24)));
+    return rh_expiry_hours_value(getSetting('unpaid_confirmed_reminder_hours', null), 24, 0, 720);
 }
 
 /*
