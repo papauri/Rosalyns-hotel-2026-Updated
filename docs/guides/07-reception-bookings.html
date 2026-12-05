@@ -98,7 +98,7 @@
     <li><strong>Saved filters.</strong> Click <strong>Saved filters</strong> &rarr; <strong>Save current filters</strong>, type a <strong>Name</strong> (for example <em>Unpaid arrivals this week</em>) and click <strong>Save</strong>. It keeps the filters, tab and sort on screen. Click a saved name to open it. Click the bin icon (<em>Delete</em>) to remove one. You see only your own sets. A name you already used replaces that set.</li>
     <li><strong>Tabs:</strong> <strong>All</strong>, <strong>Current</strong>, <strong>Arriving today</strong>, <strong>Leaving today</strong>, <strong>Checked in</strong>, <strong>Pending</strong>, <strong>Unpaid</strong>, <strong>Expired</strong>, <strong>Online</strong> and <strong>Front desk</strong>. Hover over a tab to read what it holds. <strong>Current</strong> is every booking still in play: pending, tentative, confirmed and checked in. <strong>Checked in</strong> is the guests in the house now. <strong>Expired</strong> is unpaid bookings that lapsed before they were confirmed. <strong>Online</strong> is bookings the guest made on the website or through a booking link. <strong>Front desk</strong> is every other booking (Online plus Front desk is the same as All). The <strong>More</strong> menu has <strong>Tentative</strong>, <strong>Expiring soon</strong> (holds that lapse within 24 hours, shown only when there are some), <strong>Checked out</strong>, <strong>Cancelled</strong>, <strong>No-show</strong>, <strong>Groups</strong> and <strong>Deleted</strong> (shown when there are deleted bookings).</li>
     <li><strong>List | Calendar</strong> switch. <strong>Calendar</strong> shows the Room Timeline inside the Bookings page. It follows the same filters. The list is the default.</li>
-    <li><strong>Export CSV</strong> downloads the list with your filters, your sort and the <strong>Balance due</strong> column. <strong>Tentative</strong> opens the tentative holds page, and <strong>New Booking</strong> starts a booking.</li>
+    <li><strong>Export CSV</strong> downloads the list with your filters, your sort and the <strong>Balance due</strong> column. the tentative holds are listed with the <strong>Status</strong> filter set to <strong>Tentative</strong> (there is no separate Tentative button any more), and <strong>New Booking</strong> starts a booking. <strong>Export CSV</strong> and <strong>New Booking</strong> sit at the top right of the page.</li>
     <li>Red banner <strong>Missed Check-ins!</strong>: confirmed or pending bookings whose check-in date has passed without a check-in. Amber banner <strong>Overdue Checkouts!</strong>: checked-in guests past their check-out date, or due today and still in after the check-out time (marked <em>Late checkout</em> on the row). Each has a <strong>View Details</strong> button.</li>
     <li>The table: Ref, Guest Name, Room, Check In, Check Out, Nights, Guests, Total, <strong>Balance due</strong>, Status, Payment, Created and Actions. The list shows 10 bookings per page, with Prev and Next buttons.</li>
     <li><strong>Balance due</strong> is what the guest still has to pay on that booking now. Cancelled and no-show bookings show it only when money is still owed. A group shows its whole balance under the total when it does not fit in the column.</li>
@@ -191,14 +191,24 @@
     <li>It was not a tentative hold. An expired tentative hold cannot be reactivated. You see <em>"[reference] was a tentative hold. Expired holds are not reactivated: make a new booking."</em> Make a new booking instead.</li>
     <li>The check-in date is today or later.</li>
     <li>Nothing was paid on the booking.</li>
-    <li>The guest has not booked the same stay again.</li>
-    <li>The rooms are still free.</li>
+  </ul>
+  <p>The room does not have to be free for the button to show. The system then looks for a room for each night:</p>
+  <ul>
+    <li><strong>Its old room is still free:</strong> the booking keeps that room. The window says <em>"Same room 12 kept"</em>.</li>
+    <li><strong>Its old room is taken now:</strong> the booking is given another free room of the same type. The window says <em>"Room 12 is taken now: room 14 given instead"</em>.</li>
+    <li><strong>It had no room:</strong> it is given a free room of its type. The window says <em>"Room 14 given"</em>.</li>
+    <li><strong>The room type is full for those dates:</strong> the booking cannot come back. The window says <em>"Cannot come back: no [room type] free for [dates]"</em>.</li>
+    <li><strong>The room type has space but no single room is free for every night:</strong> the booking comes back without a room. The window says so, and you assign one as usual.</li>
   </ul>
   <ol class="steps">
-    <li>Click <strong>Reactivate</strong>. The <strong>Reactivate booking</strong> window checks the room and today's price, then shows the old total and the new total.</li>
-    <li>Read the figures. The booking is priced again at <strong>today's rate</strong>, not the old one. Click <strong>Confirm reactivation</strong>, or <strong>Close</strong> to change nothing.</li>
+    <li>Click <strong>Reactivate</strong>. The <strong>Reactivate booking</strong> window checks the rooms and today's price, then lists <strong>every</strong> expired room of the group. Each room has its reference, room type and dates.</li>
+    <li>Read each line. It says either <strong>Comes back</strong> with the room and the old and new price, or <strong>Cannot come back: [reason]</strong> in red. The reasons are: no room of its type is free for those dates (when a group needs more rooms of a type than are free, the window shows which rooms fit and which do not); a payment is recorded on it; the check-in date has passed; it was a tentative hold; the guest has booked the same stay again (the other reference is named); a package is no longer available; the child rule is broken; or no joined pair of rooms is free for those dates.</li>
+    <li>Read the top line. <em>"All N rooms can come back"</em> means you can go on. <em>"X of N rooms cannot come back: free rooms or move those guests, then review again."</em> means you cannot.</li>
+    <li>If every room comes back, click <strong>Confirm reactivation</strong>, or <strong>Close</strong> to change nothing.</li>
   </ol>
-  <p>The booking goes back to <strong>Pending</strong> with the same reference and history. The group no-show or expiry charge is voided. Its room, or joined pair, is given back. A single room that was taken in the meantime is left unassigned: assign one as usual. A group comes back whole. The pending hold time starts again from now. <strong>No email is sent to the guest.</strong></p>
+  <p>If any room cannot come back, <strong>Confirm reactivation</strong> stays off and the window says why underneath. Nothing changes. Free the rooms, or move those guests to other rooms, then click <strong>Reactivate</strong> again to see the review once more.</p>
+  <p>A group comes back whole or not at all. When every room can come back, the booking goes back to <strong>Pending</strong> with the same reference and history, priced at <strong>today's rate</strong>, not the old one. The group no-show or expiry charge is voided. The pending hold time starts again from now. <strong>No email is sent to the guest.</strong></p>
+  <div class="note"><p>If <strong>Confirm reactivation</strong> is greyed out, read the red <strong>Cannot come back</strong> lines. Every line that says it cannot come back must be sorted before the group can come back.</p></div>
   <p>Times on this page (Created, Updated, the timeline) are shown in your own device's time zone. If they look wrong, check the clock and time zone on your phone or computer.</p>
 
   <h3 id="guest-history">Guest history: completed stays, other bookings and received</h3>
@@ -666,7 +676,8 @@
   <div class="warn"><p>A booking cannot be deleted while the guest is checked in, or while money is on it (payments or folio charges). Refund or void the payments and void the charges first. This keeps the accounts complete: money is never left attached to a booking nobody can see. The same goes for a room order that is part-paid: you see the same plain message as for a cancel, and nothing is deleted. Settle or refund that order in <strong>Orders &amp; Tabs</strong> first. Food the kitchen has already started does not block a delete: it stays on the guest's bill, and food not yet started is cancelled.</p></div>
 
   <h2 id="tentative">Tentative bookings</h2>
-  <p>A tentative booking holds a room without payment for a set time. The length is a hotel setting (48 hours unless changed). Open <strong>Tentative</strong> from the Bookings page toolbar (<code>/admin/tentative-bookings.php</code>).</p>
+  <p>A tentative booking holds a room without payment for a set time. The length is a hotel setting (48 hours unless changed). On the Bookings page, set the <strong>Status</strong> filter to <strong>Tentative</strong> to list the holds. There is no Tentative button on the Bookings toolbar any more.</p>
+  <p>To work on the holds themselves, open the <strong>Tentative Bookings</strong> page: on the <strong>Quotations</strong> page, click the <strong>Tentative</strong> button. That page has:</p>
   <ul>
     <li>Tabs: <strong>All Active</strong>, <strong>Expiring Soon</strong>, <strong>Reminder Overdue</strong>. Below is <strong>Active Tentative Holds</strong> (Reference, Guest, Room, Dates, Expires, Reminder, Actions) and <strong>Recently Expired Holds</strong>. The hold's total has the small <strong>i</strong> next to it (see <a href="#total-info">How a booking total is worked out</a>).</li>
   </ul>
@@ -740,6 +751,7 @@
 
   <h2 id="groups">How to work with a group of rooms</h2>
   <p>A group is several rooms booked together under one lead booking. Each room keeps its own dates, guest name, payments, balance and cancellation terms. Money is never moved by making or changing a group, except when you choose to move credit or part of a group payment (see <em>Moving credit</em> below).</p>
+  <p>Every room in a group shows a small <strong>people icon</strong> beside its reference, wherever the booking appears: the Bookings list, the booking's page, the calendar and Room Timeline, the dashboard, search, payments, invoices, receipts, credit notes, housekeeping and room service. Point at the icon to see how many rooms the group has and which booking is the lead (on the lead room it says <em>"Group lead: N rooms"</em>).</p>
   <h3>Make a group</h3>
   <ol class="steps">
     <li>Open <strong>Front Desk</strong> &rarr; <strong>Bookings</strong>. Tick the rooms (on a phone, tick them one by one).</li>
@@ -764,6 +776,7 @@
     <li><strong>A warning such as "1 entry not counted"</strong> shows when a payment on one of the rooms is still Pending or Partial. That money has not been received, so it is not in Paid, Owed or the totals. Open the room's payment and choose <strong>Money received</strong> or <strong>Cancel this entry</strong>. See <a href="13-finance-payments.html#edit">How to edit a payment</a>.</li>
     <li>An entry that is not counted is greyed and marked <strong>Not counted</strong> in the list. The booking's History marks it the same way.</li>
   </ul>
+  <p>On a group room's <strong>Payment details</strong>, the line <strong>This room owes</strong> shows what this room still owes. A <strong>Group payment</strong> panel shows the whole amount, the date it was paid, the date it was entered, who entered it, and the split per room with each receipt. A <strong>Group position</strong> panel shows the rooms counted, money received, refunds paid out, money moved to a credit note, what is paid after refunds, what is billed for all rooms and what is still left to pay. Entries that are not counted are greyed and left out of every total.</p>
   <p>To take a group payment safely, follow <a href="13-finance-payments.html#safe-payments">Recording payments safely</a>. Check the group total before and after: each room's own page shows only its own balance.</p>
   <h3>Moving credit and part of a group payment</h3>
   <ol class="steps">

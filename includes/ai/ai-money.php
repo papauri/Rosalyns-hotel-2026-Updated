@@ -507,6 +507,49 @@ function rh_ai_room_payments(PDO $db, int $bookingId, int $cap = 10): ?array
     return ['count' => count($all), 'rows' => $rows];
 }
 
+/**
+ * Payment entries still "to be confirmed" on room bookings (sync 2026-12-06): pending or partial rows, not refunds, not
+ * deleted - the rule of the Payments filter "Pending or partial (to be confirmed)" (admin/includes/finance-filters.php).
+ * They are not money received and are never in Paid (booking-history "Not counted", group-payments-list.php). Staff open
+ * each one and choose "Money received" or "Cancel this entry"; new payments are always recorded as received.
+ * null = could not be read. @return array{count:int, amount:float, rows:list<array>}|null
+ */
+function rh_ai_tbc_payments(PDO $db, array $bookingIds, int $cap = 5): ?array
+{
+    $ids = array_values(array_unique(array_filter(array_map('intval', $bookingIds), static fn($i) => $i > 0)));
+    if (!$ids) {
+        return ['count' => 0, 'amount' => 0.0, 'rows' => []];
+    }
+    try {
+        $st = $db->prepare("SELECT booking_reference, payment_date, payment_method, total_amount, created_at FROM payments
+                            WHERE booking_type = 'room' AND booking_id IN (" . implode(',', array_fill(0, count($ids), '?')) . ") AND deleted_at IS NULL
+                              AND COALESCE(payment_type, '') <> 'refund' AND payment_status IN ('pending', 'partial') ORDER BY payment_date, id");
+        $st->execute($ids);
+        $all = $st->fetchAll(PDO::FETCH_ASSOC);
+    } catch (Throwable $e) {
+        return null;
+    }
+    $sum = 0.0;
+    foreach ($all as $p) {
+        $sum = round($sum + (float)$p['total_amount'], 2);
+    }
+    $rows = array_map(static fn($p) => ['reference' => (string)$p['booking_reference'], 'date' => substr((string)$p['payment_date'], 0, 10),
+        'entered' => substr((string)$p['created_at'], 0, 10), 'method' => str_replace('_', ' ', (string)$p['payment_method']),
+        'amount' => rh_ai_money((float)$p['total_amount'])], array_slice($all, 0, max(1, $cap)));
+    return ['count' => count($all), 'amount' => $sum, 'rows' => $rows];
+}
+
+/** The plain words for entries to be confirmed ('' when there are none). $cur: currency label. */
+function rh_ai_tbc_text(?array $t, string $cur): string
+{
+    if ($t === null || (int)$t['count'] <= 0) {
+        return '';
+    }
+    $n = (int)$t['count'];
+    return ($n === 1 ? '1 payment entry is' : $n . ' payment entries are') . ' still **to be confirmed** (' . rh_ai_fmt_cur($cur, (float)$t['amount']) . ', marked pending or partial): '
+        . 'that is not money received and is not counted in Paid. Open ' . ($n === 1 ? 'it' : 'each one') . ' on Payments and choose **Money received** (when the money came) or **Cancel this entry** (when it never came or was entered again).';
+}
+
 /** The room booking a money line is about: focus / on screen ('' asked), a reference, or one clear name. 0 = none. */
 function rh_ai_money_booking(PDO $db, array $user, int $conv, string $who, array $focus, int $pageBooking): int
 {
@@ -763,6 +806,11 @@ function rh_ai_money_booking_text(PDO $db, array $res, string $ask, int $id): st
             . ($cOwes > BALANCE_TOLERANCE ? '; ' . $f($cOwes) . ' is billed to the company (company pays later, not the guest\'s debt)' : '; nothing is left on the company account')
             . '. Paid so far ' . $f($paid) . ' of ' . $f($total) . '.';
         $head = $ask === 'last' ? $head . "\n" . $split : $split; // "last payment" keeps its answer first
+    }
+    // Entries to be confirmed (sync 2026-12-06): a pending / partial entry is never money received, said beside the answer
+    $tbc = $id > 0 ? rh_ai_tbc_text(rh_ai_tbc_payments($db, [$id]), $cur) : '';
+    if ($tbc !== '') {
+        $head .= "\n\n" . $tbc;
     }
     $rate = rh_ai_booked_rate_text($res); // the rate it was booked at × nights, never today's price (owner 2026-11-09)
     return $head . "\n\n" . rh_ai_booking_line($res) . ($rate !== '' ? "\n" . $rate : '') . ($lastLine !== '' ? "\n" . $lastLine : '') . "\n\nThe booking's own bill, the same figures as the booking screen.";

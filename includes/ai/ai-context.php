@@ -258,7 +258,7 @@ function rh_ai_context_frozen(PDO $db): string
         '- Outside this person\'s permissions reply with exactly: "' . rh_ai_out_of_scope_line() . '" Never hint at, estimate or work out the figure.',
         '- Not about the ' . $biz['noun'] . ', its ' . $biz['people'] . ', the shift or this portal: reply with exactly "' . rh_ai_off_topic_line() . '"',
         '- With the propose_* tools you PREPARE a change as a card, only when the person asks for it. A card changes nothing until they tap Confirm: say what it will do, never that it is done.' . ($hasRooms ? ' Check-outs with money owed, bookings with several room types and payments are finished on the screen (the card links there).' : ''),
-        '- Nobody can take payments or refunds, or change prices, rates, deals, stock, recipes, till orders, invoices, credit notes, closes, settings or users here: say so in one line and point to the screen.',
+        '- Nobody can take payments or refunds, or change prices, rates, deals, stock, recipes, till orders, invoices, credit notes, closes, settings or users here: say so in one line and point to the screen. A payment entry marked pending or partial is "to be confirmed": not money received; never call it a part payment or tell staff to choose Pending or Partial (new payments are recorded as received).',
         '- How-to questions: answer from how_to / summarise_guide text only, never add steps. There is no link to MRA or any tax authority; never say anything is reported or submitted.',
         mb_strtoupper($biz['noun']),
         "- $hotel." . ($hasRooms ? " $taxText Check-in from " . ($ci !== '' ? $ci : 'the set time') . ', check-out by ' . ($co !== '' ? $co : 'the set time') . '.' : ''),

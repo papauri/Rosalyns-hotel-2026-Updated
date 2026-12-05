@@ -486,7 +486,35 @@ function rh_ai_t_staff_activity(PDO $db, array $user, array $a): array
         } catch (Throwable $e) {
         }
         $p = $people[$hit];
-        return ['from' => $from, 'to' => $to, 'staff_name' => $names[$hit]['name'], 'role' => $roleLabel($names[$hit]['role']), 'active' => 'yes',
+        // Sync 2026-12-06 (Liwonde 08c9687): one day asked about = that day's card on System Logs > Staff activity (busiest
+        // hour, "Mostly on" screens), from the page's own rh_sa_summary(); System Logs people only, as screen names are.
+        $card = [];
+        if ($screens && $from === $to) {
+            try {
+                rh_ai_staff_event_text('page_action', ''); // loads admin/includes/staff-activity-lib.php
+                if (function_exists('rh_sa_summary') && function_exists('rh_sa_parse_filters')) {
+                    foreach ((array)(rh_sa_summary($db, rh_sa_parse_filters(['user' => $hit, 'from' => $from, 'to' => $to]))['rows'] ?? []) as $sr) {
+                        if ((int)$sr['uid'] !== $hit || (string)$sr['day'] !== $from) {
+                            continue;
+                        }
+                        $busy = rh_sa_busiest_hour((array)$sr['hours']);
+                        if ($busy !== null) {
+                            $card['busiest_hour'] = sprintf('%02d:00-%02d:00', $busy[0], ($busy[0] + 1) % 24) . ' (' . (int)$busy[1] . ')';
+                        }
+                        $top = array_map(static fn($t) => $t[0] . ' (' . (int)$t[1] . ' save' . ((int)$t[1] === 1 ? '' : 's') . ')', (array)$sr['top_pages']);
+                        if ($top) {
+                            $card['mostly_on'] = $top;
+                        }
+                    }
+                }
+            } catch (Throwable $e) {
+                $card = [];
+            }
+            if ($card) {
+                $card['means'] = 'as on that day\'s card in System Logs > Staff activity > Each person, each day: the busiest hour of the actions counted on the card, and the screens with the most saves';
+            }
+        }
+        return ['from' => $from, 'to' => $to, 'staff_name' => $names[$hit]['name'], 'role' => $roleLabel($names[$hit]['role']), 'active' => 'yes'] + ($card ? ['day_card' => $card] : []) + [
             'actions' => $p['actions'], 'screen_saves' => $p['saves'] ?? 0, 'signed_in' => $p['signed_in'] !== '' ? substr($p['signed_in'], 0, 16) : null, 'last_seen' => substr(max($p['seen'], $p['last']), 0, 16)]
             + (($p['settings_changed'] ?? 0) > 0 ? ['settings_changed' => (int)$p['settings_changed'], 'settings_changed_means' => 'settings this person changed (not counted in actions); System Logs > Settings changes shows which, when, old and new'] : [])
             + (($p['values_changed'] ?? 0) > 0 ? ['values_changed' => (int)$p['values_changed'], 'values_changed_means' => 'prices and values this person changed (menu prices, opening count costs, delivery prices, recipe amounts; not counted in actions); System Logs > Staff activity > Price & value changes shows which, when, old and new'] : []) + [
@@ -634,7 +662,11 @@ function rh_ai_desk_staff_text(array $r, string $when): string
         $why .= $sc > 0 ? ', and changed ' . $sc . ' setting' . ($sc === 1 ? '' : 's') . ' (System Logs > Settings changes shows which)' : '';
         $vc = (int)($r['values_changed'] ?? 0);
         $why .= $vc > 0 ? ', and changed ' . $vc . ' price' . ($vc === 1 ? ' or value' : 's or values') . ' (System Logs > Staff activity > Price & value changes shows which)' : '';
+        $dc = is_array($r['day_card'] ?? null) ? $r['day_card'] : [];
+        $card = (isset($dc['busiest_hour']) ? 'Busiest hour ' . $dc['busiest_hour'] : '')
+            . (!empty($dc['mostly_on']) ? (isset($dc['busiest_hour']) ? '; mostly on ' : 'Mostly on ') . implode(', ', (array)$dc['mostly_on']) : '');
         return '**' . $r['staff_name'] . '** (' . ($r['role'] ?? '') . ') ' . $span . ': ' . $why . ', last seen ' . date('D j M, H:i', strtotime((string)$r['last_seen'])) . '.'
+            . ($card !== '' ? ' ' . $card . ' (as on their day card in System Logs > Staff activity).' : '')
             . ($lines ? rh_ai_local_lines($lines) : '');
     }
     $n = (int)($r['active_staff'] ?? 0);
@@ -937,36 +969,29 @@ function rh_ai_t_group_breakdown(PDO $db, array $user, array $a): array
     } catch (Throwable $e) {
         $chargesOk = false;
     }
-    // Whole-group payments: one payment row per room carrying the split note (admin/includes/group-payment.php). Only the
-    // note's own figures are read; any text staff typed with it is never passed on.
-    $lumps = [];
+    // Whole-group payments (sync 2026-12-06, "Group payments clarity"): the screen's own Group payments list
+    // (includes/group-payments-list.php: legs tied by uuid or the split note, counted rows only), so the split and the
+    // dates are the ones Booking Details shows (Paid on, and Entered on when later). Any text staff typed is never passed on.
+    $payments = [];
     try {
-        $st = $db->prepare("SELECT booking_reference, payment_date, payment_method, total_amount, notes FROM payments
-                            WHERE booking_type = 'room' AND deleted_at IS NULL AND COALESCE(payment_type, '') <> 'refund'
-                              AND payment_status IN ('completed', 'paid', 'refunded', 'partially_refunded') AND booking_id IN ($in) AND notes LIKE ?
-                            ORDER BY payment_date, id");
-        $st->execute(array_merge($ids, ['%Part of a whole-group payment of %']));
-        foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $p) {
-            if (!preg_match('/Part of a whole-group payment of .*? ([\d,]+(?:\.\d{1,2})?) split across (\d+) rooms\./u', (string)$p['notes'], $m)) {
+        require_once dirname(__DIR__) . '/group-payments-list.php';
+        $gpl = rh_group_payments_list($db, (int)$b['id'], $cur, $rows);
+        foreach ($gpl['rows'] as $gp) {
+            if ($gp['kind'] !== 'group' || empty($gp['counted'])) {
                 continue;
             }
-            $amt = round((float)str_replace(',', '', $m[1]), 2);
-            $key = substr((string)$p['payment_date'], 0, 10) . '|' . $p['payment_method'] . '|' . $amt . '|' . $m[2];
-            if (!isset($lumps[$key])) {
-                $lumps[$key] = ['date' => substr((string)$p['payment_date'], 0, 10), 'method' => str_replace('_', ' ', (string)$p['payment_method']), 'amount' => $amt,
-                    'rooms_in_note' => (int)$m[2], 'legs' => []];
-            }
-            $lumps[$key]['legs'][] = round((float)$p['total_amount'], 2);
+            $legs = array_map(static fn($x) => (float)$x['amount'], (array)$gp['legs']);
+            $sum = rh_ai_sum_written($legs);
+            $entered = substr((string)$gp['entered'], 0, 10);
+            $payments[] = ['date' => $gp['date'], 'method' => mb_strtolower((string)$gp['method']), 'amount' => rh_ai_money((float)$gp['amount']), 'split' => $sum['text'], 'rooms' => count($legs)]
+                + ($entered !== '' && $entered > $gp['date'] ? ['entered_on' => $entered, 'entered_days_after' => (int)round((strtotime($entered) - strtotime($gp['date'])) / 86400)] : [])
+                + ['adds_up' => $gp['note_amount'] === null || abs((float)$gp['amount'] - (float)$gp['note_amount']) <= $tol];
         }
     } catch (Throwable $e) {
-        $lumps = [];
+        $payments = [];
     }
-    $payments = [];
-    foreach ($lumps as $l) {
-        $sum = rh_ai_sum_written($l['legs']);
-        $payments[] = ['date' => $l['date'], 'method' => $l['method'], 'amount' => $l['amount'], 'split' => $sum['text'], 'rooms' => count($l['legs']),
-            'adds_up' => abs($sum['total'] - $l['amount']) <= $tol && count($l['legs']) === $l['rooms_in_note']];
-    }
+    // Entries to be confirmed on any room of the group (pending / partial): never money received, never in paid
+    $tbc = function_exists('rh_ai_tbc_payments') ? rh_ai_tbc_payments($db, $ids) : null;
 
     $outRows = [];
     $stands = [];
@@ -1078,6 +1103,11 @@ function rh_ai_t_group_breakdown(PDO $db, array $user, array $a): array
         . 'refunds_paid_out = money paid back in cash, bank or mobile money; moved_to_guest_credit is guest credit on a credit note, not a refund.';
     if ($payments) {
         $out['whole_group_payments'] = $payments;
+        $out['whole_group_payments_mean'] = 'One row per whole-group payment as Booking Details > Group payments lists it: date = the day it was paid, entered_on = the day it was put on the system (only when later), split = each room\'s share.';
+    }
+    if ($tbc !== null && $tbc['count'] > 0) {
+        $out['payments_to_be_confirmed'] = ['count' => $tbc['count'], 'amount' => rh_ai_money($tbc['amount']), 'entries' => $tbc['rows'],
+            'means' => 'Entries marked pending or partial on rooms of this group: "to be confirmed", NOT money received and in no total (greyed "Not counted" on the screen). Never call them part payments. Staff open each on Payments and choose Money received or Cancel this entry.'];
     }
     $out['stands_out'] = $stands ?: 'nothing stands out in the money or stay steps';
     $out['room_list'] = $outRows;
@@ -1113,6 +1143,22 @@ function rh_ai_desk_group_text(array $r): string
             . ' · ' . $x['booked_rate'] . ' · billed ' . $m($x['billed']) . ', paid ' . $m($x['paid']) . ', owes ' . $m($x['owed']);
     }
     $text = implode("\n", $lines) . rh_ai_local_lines($rooms);
+    // Whole-group payments as Booking Details > Group payments lists them (sync 2026-12-06): paid on, entered on when later, the split
+    $gp = [];
+    foreach (is_array($r['whole_group_payments'] ?? null) ? $r['whole_group_payments'] : [] as $p) {
+        if (is_array($p)) {
+            $gp[] = date('D j M Y', (int)strtotime((string)$p['date'])) . ' · ' . $m($p['amount']) . ((string)$p['method'] !== '' ? ' (' . $p['method'] . ')' : '')
+                . (isset($p['entered_on']) ? ' · entered ' . date('D j M Y', (int)strtotime((string)$p['entered_on'])) . ' (' . (int)$p['entered_days_after'] . ' day' . ((int)$p['entered_days_after'] === 1 ? '' : 's') . ' later)' : '')
+                . ' · split ' . $p['split'];
+        }
+    }
+    if ($gp) {
+        $text .= "\n\n**Whole-group payments**" . rh_ai_local_lines($gp);
+    }
+    $tb = is_array($r['payments_to_be_confirmed'] ?? null) ? $r['payments_to_be_confirmed'] : null;
+    if ($tb !== null && function_exists('rh_ai_tbc_text')) {
+        $text .= "\n\n" . rh_ai_tbc_text(['count' => (int)$tb['count'], 'amount' => (float)$tb['amount']], $cur);
+    }
     $so = $r['stands_out'] ?? [];
     if (is_array($so) && $so) {
         $items = [];
@@ -2457,6 +2503,28 @@ function rh_ai_desk_howto_key(string $l): ?string
     if (preg_match('/\b(?:how many|how much|number of|count of|total of)\b/u', $l)) {
         return null; // a figure question stays with the lookups
     }
+    // About this system + Report a problem (sync 2026-12-06): the system's version and supplier, how to report a fault in
+    // the system. A room fault ("report a problem with room 12", "the aircon is broken") is Maintenance, never this.
+    $sysObj = '(?:system|software|app|pms|programme|program|platform)';
+    $roomish = '/\b(?:rooms?|aircon|air con|a\/c|tap|toilet|shower|light|bulb|leak\w*|guests?|bookings?|maintenance|housekeeping|invoices?|menu|recipes?|orders?|reports?\s+(?:for|on|of))\b/u';
+    if (!preg_match($roomish, $l)) {
+        if (preg_match('/\bversion\b/u', $l)
+            && preg_match('/^(?:what|which|whats|what\'s|tell me|show me|where|is this|are we|am i|system version|software version|version number)\b/u', $l)
+            && preg_match('/\b(?:this|we|i|' . $sysObj . '|installed|running|number|current)\b/u', $l)
+            && !preg_match('/\b(?:email|template|pdf|guides?|file|document|php|browser|chrome|windows|phone)\b/u', $l)) {
+            return 'system_version';
+        }
+        if (preg_match('/^(?:who|which company|what company)\b/u', $l)
+            && preg_match('/\b(?:supports?|supplied|supplies|supplier|made|built|developed|maintains|looks after|provides?|owns|wrote|do (?:i|we) (?:call|contact|email|ring))\b/u', $l)
+            && preg_match('/\b(?:' . $sysObj . '|support|this hotel system)\b/u', $l)) {
+            return 'system_version';
+        }
+        if (preg_match('/^(?:how (?:do|can|should|would) (?:i|we) |how to |where (?:do|can|should) (?:i|we) |can (?:i|we) |who (?:do|can|should) (?:i|we) |is there a way to )?(?:report|send|log|raise|flag|submit)(?: in)? (?:a |the |an )?(?:problem|fault|bug|issue|error)s?(?: (?:with|in|on|about) (?:the |this )?(?:' . $sysObj . '|site|screen|page|assistant))?(?: to (?:support|the supplier|promanaged(?: it)?|the developers?|it|you))?(?: to)?$/u', $l)
+            || preg_match('/^(?:how (?:do|can) (?:i|we) |where (?:do|can) (?:i|we) )?(?:contact|reach|email|get hold of|find) (?:the )?(?:system |technical |it )?support(?: (?:email|contact|address))?$/u', $l)
+            || preg_match('/^(?:what is |what\'s |whats )?(?:the )?(?:system |technical |it )?support (?:email|contact|address)$/u', $l)) {
+            return 'report_problem';
+        }
+    }
     // The guest booking page (G-A c1a858a, G-C e604f09, c270eb9)
     if (preg_match('/\bchecking price\b/u', $l)) {
         return 'checking_price';
@@ -2629,7 +2697,7 @@ function rh_ai_desk_pointer_reply(PDO $db, array $user, int $conv, array $pi, ar
         }
         $text = $pre . 'Each payment and its date are on **Booking details**: click the "i" next to **Paid** (in the top strip or the payment panel; tap it on a phone). '
             . 'It lists every payment and refund on the booking: the date, deposit / part / full payment, method, receipt, the time it was recorded and the amount. '
-            . 'A refund shows on the day it was paid out, money moved to guest credit is labelled, and pending payments are shown but not counted, so the list adds up to Paid.';
+            . 'A refund shows on the day it was paid out, money moved to guest credit is labelled, and entries still to be confirmed (marked pending or partial) are shown as "Not counted": they are not money received, so the list adds up to Paid.';
         $out = ['text' => $text, 'links' => [$id > 0 ? ['label' => 'Open the booking', 'url' => 'booking-details.php?id=' . $id] : ['label' => 'Open on Bookings', 'url' => 'bookings.php']],
             'chips' => $id > 0 ? ['How much is their booking?'] : []];
         if ($who !== '' && $id > 0) {
@@ -2680,7 +2748,7 @@ function rh_ai_desk_pointer_reply(PDO $db, array $user, int $conv, array $pi, ar
         }
         return ['text' => 'They should match now. The Dashboard **Takings today** and **Taken this week** use the End of Day **"Cash collected"** rule: money collected (payments paid or completed) less refunds paid out that day, plus till sales where the till is in use. '
             . 'Money moved onto a credit note is guest credit, not a refund, so it is not taken off; a payment made with a credit note is not added either.'
-            . "\n\nThe **This week's movements** card shows money moved to guest credit on its own line, and its Net taken is the same figure as Taken this week. If one day still looks different, compare the same day on both screens: a refund still awaiting approval or a payment still pending is not counted until it is paid out or paid.",
+            . "\n\nThe **This week's movements** card shows money moved to guest credit on its own line, and its Net taken is the same figure as Taken this week. If one day still looks different, compare the same day on both screens: a refund still awaiting approval or a payment entry still to be confirmed (marked pending or partial) is not counted until it is paid out or marked Money received.",
             'links' => [['label' => 'Open the Dashboard', 'url' => 'dashboard.php']], 'chips' => []];
     }
     if ($key === 'tone') {
@@ -2832,11 +2900,15 @@ function rh_ai_desk_howto_reply(PDO $db, array $user, string $key): ?array
             }
             $ready = function_exists('rh_reactivated_at_present') && rh_reactivated_at_present($db);
             $mine = rh_ai_has_perm($uid, 'reactivate_booking');
-            // The rules of includes/booking-reactivate.php rh_reactivate_row_error(); the permission label as on screen
-            // (admin/includes/permissions.php 'reactivate_booking'). Later-review fix 2026-12-01.
-            return $out('Yes, with **Reactivate** on the expired booking\'s page (permission "Reactivate Expired Booking": administrators and managers by default), when check-in is today or later, nothing was paid, the guest has not booked the same again and its rooms are still free. '
+            // The rules of includes/booking-reactivate.php rh_reactivate_row_error() + rh_reactivate_plan() / _summary(); the
+            // permission label as on screen (admin/includes/permissions.php 'reactivate_booking'). Later-review fix 2026-12-01;
+            // sync 2026-12-06 (Liwonde 63f55af): a free room of the same type is given, the review lists every room of a group.
+            return $out('Yes, with **Reactivate** on the expired booking\'s page (permission "Reactivate Expired Booking": administrators and managers by default), when check-in is today or later, nothing was paid, the guest has not booked the same again and its room type still has rooms free for those dates. '
                 . 'An expired **tentative hold** cannot be reactivated: make a new booking instead. '
-                . 'It goes back to **pending** with the same reference, priced again at **today\'s** rate (the old and new totals are shown first); the group no-show / expiry charge is voided; its room or joined pair is given back (a single room already taken is left unassigned: assign one as usual); a group comes back whole. The pending hold time restarts from then, and no email is sent.'
+                . 'It goes back to **pending** with the same reference, priced again at **today\'s** rate (the old and new totals are shown first); the group no-show / expiry charge is voided. '
+                . 'It keeps its old room (or joined pair) when that is free; otherwise it is given another free room of the same type (for example "Room 9 is taken now: room 14 given instead"), and a booking that had no room gets one. Only when no single room is free for every night does it come back without a room: assign one as usual. '
+                . 'The review lists every expired room of the group with "Comes back" (old and new price) or "Cannot come back" and the reason (no room of that type free for those dates, a payment recorded, check-in passed, a tentative hold, the guest booked again, a package gone, the child limit, no joined pair free). '
+                . 'If any room cannot come back, Confirm stays off and nothing changes: a group comes back whole or not at all. Free rooms or move those guests, then review again. The pending hold time restarts from then, and no email is sent.'
                 . (!$ready ? "\n\nThe button is not on this system yet: it shows once its database update (migration 093) has been run." : (!$mine ? "\n\nYou do not have that permission, so the button is not shown to you." : '')));
         case 'online_tab':
         case 'current_tab':
@@ -2893,6 +2965,41 @@ function rh_ai_desk_howto_reply(PDO $db, array $user, string $key): ?array
                 return null;
             }
             return $out('Guests book on the website in five steps: dates, guests, room, their details, then Review. The server checks the price at each step, and Review shows the exact total that will be saved; a problem sends the guest back to the step it belongs to with everything kept. Pressing **Book** saves without reloading, and the total is checked once more at that moment.');
+        case 'system_version':
+        case 'report_problem':
+            // About this system + Report a problem (sync 2026-12-06; staff guide faq.html #faq-version): the version and
+            // supplier from includes/system-info.php (the footer's own source); the Report a problem link only when
+            // rh_lx_can_report() shows it to this person (the footer / phone menu rule), else the support email.
+            if (!rh_ai_desk_may($user, [])) {
+                return null;
+            }
+            $root = dirname(__DIR__);
+            if (!function_exists('rh_system_info')) {
+                require_once $root . '/system-info.php';
+            }
+            if (!function_exists('rh_lx_can_report') && is_file($root . '/licence.php')) {
+                require_once $root . '/licence.php'; // loads licence-extras.php (no network: the stored answer only)
+            }
+            $info = rh_system_info();
+            $ver = trim((string)$info['version']);
+            $email = trim((string)$info['support_email']);
+            if ($key === 'system_version') {
+                $rel = rh_system_released_words($info);
+                $lic = $can('licence.php') !== null;
+                return $out('This is version **' . $ver . '**' . ($rel !== '' ? ' (released ' . $rel . ')' : '') . ', supplied and supported by **' . rh_system_support_words($info) . '**. '
+                    . 'The footer at the bottom of every staff page shows the same: "System by ' . $info['name'] . '" and the version number'
+                    . ($lic ? '; the **Licence** page shows it too, in **About this system**' : '') . '. When you ask for help, give the version number.',
+                    $lic ? $open('Open Licence', 'licence.php') : []);
+            }
+            $mayReport = function_exists('rh_lx_can_report') && rh_lx_can_report((string)($user['role'] ?? ''));
+            if ($mayReport) {
+                return $out('Click **Report a problem** in the footer at the bottom of any staff page (on a phone it is in the menu under your name). Write the subject and what happened, then send: '
+                    . 'the system adds the page you came from, your browser, your user name, the system version and recent script errors. You see "Sent. Reference #N.": write the number down. '
+                    . 'If sending fails, the message names the support email: email that instead. You can send 5 reports an hour.', $open('Report a problem', 'report-problem.php'));
+            }
+            return $out(($email !== '' ? 'Email **' . $email . '** (' . $info['name'] . ', who supply and support this system)' : 'Contact **' . rh_system_support_words($info) . '**, who supply and support this system,')
+                . ' with what happened, the page you were on and the version number (**' . $ver . '**, in the footer). '
+                . 'The **Report a problem** link shows in the footer only when it has been switched on for you.');
         case 'guest_price_changed':
             if (!rh_ai_desk_may($user, [])) {
                 return null;

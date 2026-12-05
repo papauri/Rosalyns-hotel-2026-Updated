@@ -1009,6 +1009,13 @@ function rh_ai_t_get_booking(PDO $db, array $user, array $a): array
             'credit_balance' => $credit, 'status' => (string)$b['status'], 'payment_status' => (string)($b['payment_status'] ?? '')], ['currency' => rh_ai_currency()]);
         $out['payment_status'] = (string)$ps['label'];
     }
+    // Payment entries to be confirmed (sync 2026-12-06): pending / partial entries are not money received and not in paid
+    $tbc = function_exists('rh_ai_tbc_payments') ? rh_ai_tbc_payments($db, [(int)$b['id']], 3) : null;
+    if ($tbc !== null && $tbc['count'] > 0) {
+        $out['payments_to_be_confirmed'] = ['count' => $tbc['count'], 'amount' => rh_ai_money($tbc['amount']), 'entries' => $tbc['rows'],
+            'means' => 'Entries marked pending or partial: "to be confirmed", NOT money received and not counted in money.paid. Never call them part payments '
+                . 'and never tell staff to choose Pending or Partial (new payments are always recorded as received). Staff open each entry on Payments and choose Money received or Cancel this entry.'];
+    }
     // Part of a group (sync 2026-11-20): one cheap count here; the room-by-room breakdown is the group_breakdown lookup.
     try {
         $st = $db->prepare("SELECT g.booking_reference, (SELECT COUNT(*) FROM bookings m WHERE (m.id = g.id OR m.primary_booking_id = g.id) AND m.deleted_at IS NULL)

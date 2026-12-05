@@ -875,6 +875,7 @@ if (getenv('AI_TEST_ATTN_NOTE_ONLY')) { goto rh_ai_test_attn_note; } // only the
 if (getenv('AI_TEST_MONEY_1121_ONLY')) { goto rh_ai_test_money_1121; } // only the 2026-11-21 money faults (unpaid by name, booking ids, the group total)
 if (getenv('AI_TEST_SYNC_ONLY')) { goto rh_ai_test_sync_1113; } // only the 2026-11-13 sync checks (stay permissions, company split, guest history, refund day)
 if (getenv('AI_TEST_SYNC_1201_ONLY')) { goto rh_ai_test_sync_1201; } // only the 2026-12-01 sync checks (price & value changes, package_ack, how-to pointers)
+if (getenv('AI_TEST_SYNC_1206_ONLY')) { goto rh_ai_test_sync_1206; } // only the 2026-12-06 sync checks (reactivate, to be confirmed, group payments, version, report a problem)
 if (getenv('AI_TEST_LATER_1201_ONLY')) { goto rh_ai_test_later_1201; } // only the 2026-12-01 later items (expired wording, Milk, payments, pre-arrival days, credit notes, menu prices, online today, super admin)
 
 // ════ Tools: read only, no forbidden tool ════
@@ -4902,7 +4903,7 @@ if (!$chatReady || !rh_ai_memory_ready($pdo)) {
         $pt5 = $chatD('how do I see further dates with the keyboard on the calendar', 0);
         $mayTk = rh_ai_desk_may($admD, ['dashboard_takings'], ['finance']);
         check($pt1['route'] === 'local' && $pt2['route'] === ($mayTk ? 'local' : 'declined') && $pt3['route'] === 'local' && $pt4['route'] === 'local' && $pt5['route'] === 'local' && !$GLOBALS['ai2_calls']
-            && strpos($pt1['reply'], 'the "i" next to **Paid**') !== false && strpos($pt1['reply'], 'pending payments are shown but not counted') !== false
+            && strpos($pt1['reply'], 'the "i" next to **Paid**') !== false && strpos($pt1['reply'], 'to be confirmed (marked pending or partial) are shown as "Not counted"') !== false
             && (!$mayTk || (strpos($pt2['reply'], '"Cash collected"') !== false && strpos($pt2['reply'], 'guest credit, not a refund') !== false))
             && strpos($pt3['reply'], implode(', ', array_values(rh_ai_ts_tones()))) !== false && strpos($pt3['reply'], 'stays polite') !== false && empty($pt3['cards'])
             && strpos($pt4['reply'], 'Booking alerts and guest reminders') !== false && strpos($pt4['reply'], 'Payment reminders before arrival') !== false && strpos($pt4['reply'], 'Arrivals to chase:') === false
@@ -6780,6 +6781,11 @@ if (function_exists('rh_ai_t_staff_activity') && function_exists('rh_ai_local_li
             && ($saWhat[0] ?? '') === 'Saved on Stock Receipt (save receipt)' && strpos((string)($saWhat[1] ?? ''), 'Checked a guest in') === 0 && (int)($saActs[1]['times'] ?? 0) === 20
             && ($saWhat[2] ?? '') === 'Signed in' && strpos($saJ, 'page_action') === false && strpos($saJ, 'ZZSECRET') === false && strpos($saJ, 'page=') === false,
             'staff activity: screen saves read in System Logs words, 20 repeats fold into one entry with a count (the sign-in is not pushed out), screen_saves counted apart, no raw code or row details reach the model', $saJ);
+        // Sync 2026-12-06: one day = that day's card (busiest hour, "Mostly on"), from the System Logs page's own summary
+        $saDc = is_array($saR['day_card'] ?? null) ? $saR['day_card'] : [];
+        check(strpos((string)($saDc['busiest_hour'] ?? ''), '09:00-10:00 (') === 0 && strpos((string)($saDc['mostly_on'][0] ?? ''), '(20 saves)') !== false && count((array)($saDc['mostly_on'] ?? [])) === 2
+            && strpos($saTxt, 'Busiest hour 09:00-10:00') !== false && strpos($saTxt, 'mostly on ') !== false && strpos(json_encode($saDc), 'page=') === false,
+            'staff activity, one day: the busiest hour and the "Mostly on" screens of that day\'s card (System Logs words, no raw page codes)', json_encode([$saDc, $saTxt]));
         // Without System Logs (User Management only) the screen names stay hidden, as on the System Logs screen
         $saR2 = rh_ai_t_staff_activity($pdo, ['id' => $saId, 'role' => 'receptionist'], ['staff' => 'Aitestsa Qzv', 'from' => $saDay, 'to' => $saDay]);
         $saJ2 = json_encode($saR2);
@@ -8527,6 +8533,145 @@ try {
     bad('Later items 2026-12-02 guide checks threw', get_class($e) . ': ' . $e->getMessage() . ' @' . $e->getLine());
 }
 if (getenv('AI_TEST_LATER_1201_ONLY')) {
+    echo "$pass passed, $fail failed" . ($skip ? ", $skip skipped" : '') . "\n";
+    exit($fail ? 1 : 0);
+}
+
+// ── Sync 2026-12-06: Reactivate (free room given, the whole group), payment entries "to be confirmed" (never money
+//    received, never "part payment"), group payments from the screen's own list, About this system + Report a problem.
+//    Run alone: AI_TEST_SYNC_1206_ONLY=1 php scripts/tests/ai_assistant_test.php ──
+rh_ai_test_sync_1206:
+echo "\n-- Sync 2026-12-06 --\n";
+try {
+    require_once $root . '/includes/licence-extras.php';
+    require_once $root . '/includes/system-info.php';
+    $hk6 = static fn(string $q): ?string => rh_ai_desk_howto_key(mb_strtolower(trim($q, " \t\n\r\0\x0B,.!?")));
+    $verQ = ['What version is this?', 'Which version am I on', 'what version of the system are we on', 'system version', 'Who supports this system?', 'who made this software', 'who do I call for support with the system'];
+    $repQ = ['How do I report a problem?', 'how can I report a fault with the system', 'report a problem', 'where do I report a bug', 'who do I report a problem to', 'how do I contact support', 'what is the support email'];
+    $notQ = ['report a problem with room 12', 'the aircon is broken, how do I report it', 'how do I run the sales report', 'who made this booking', 'what version of the menu is live', 'how many problems were reported', 'report the leak in room 4'];
+    $verK = array_map($hk6, $verQ);
+    $repK = array_map($hk6, $repQ);
+    $notK = array_map($hk6, $notQ);
+    check(count(array_filter($verK, static fn($k) => $k === 'system_version')) === count($verQ) && count(array_filter($repK, static fn($k) => $k === 'report_problem')) === count($repQ)
+        && !array_intersect(['system_version', 'report_problem'], array_map('strval', $notK)),
+        'version / supplier and report-a-problem questions get their own answers; a room fault, the sales report, "who made this booking" and a figure question never do', json_encode([$verK, $repK, $notK]));
+    check(rh_lx_report_allowed(['enabled' => true, 'who' => 'all'], 'receptionist', 10) && !rh_lx_report_allowed(['enabled' => true, 'who' => 'managers'], 'receptionist', 10)
+        && rh_lx_report_allowed(['enabled' => true, 'who' => 'managers'], 'manager', 75) && !rh_lx_report_allowed(['enabled' => false, 'who' => 'all'], 'admin', 100) && !rh_lx_report_allowed(null, 'admin', 100),
+        'Report a problem: shown only when switched on, to everyone or to managers and administrators (the footer rule the answer follows)');
+    $tb6 = rh_ai_tbc_text(['count' => 2, 'amount' => 75000.0, 'rows' => []], 'MWK');
+    check(rh_ai_tbc_text(null, 'MWK') === '' && rh_ai_tbc_text(['count' => 0, 'amount' => 0.0, 'rows' => []], 'MWK') === ''
+        && strpos($tb6, '2 payment entries are still **to be confirmed**') !== false && strpos($tb6, 'not money received') !== false && strpos($tb6, 'Money received') !== false
+        && strpos($tb6, 'Cancel this entry') !== false && stripos($tb6, 'part payment') === false && !preg_match('/\b(?:choose|pick|select) (?:\*\*)?(?:pending|partial)/i', $tb6),
+        'to be confirmed line: said only when there is one, "not money received", the two Payments choices; never "part payment", never "choose Pending/Partial"', $tb6);
+} catch (Throwable $e) {
+    bad('Sync 2026-12-06 pure checks threw', get_class($e) . ': ' . $e->getMessage() . ' @' . $e->getLine());
+}
+try {
+    if (stripos((string)DB_NAME, 'rosalyn') !== false) {
+        skip('Sync 2026-12-06 database checks: Rosalyn\'s is LIVE, they run at the test hotel only');
+    } elseif (!$chatReady || !rh_ai_memory_ready($pdo)) {
+        skip('Sync 2026-12-06 database checks: the Assistant migrations are not run here');
+    } else {
+        $modsPrev6 = $GLOBALS['__rh_ai_module_override'] ?? null;
+        $trPrev6 = $GLOBALS['__rh_ai_transport'] ?? null;
+        $pdo->beginTransaction();
+        try {
+            $adm6 = ait_temp_user($pdo, 'admin', 'Aitest-S1206-' . bin2hex(random_bytes(4)));
+            rh_ai_save_settings(['ai_enabled' => '1', 'ai_paused_reason' => '', 'ai_paused_kind' => '', 'ai_provider' => 'google', 'ai_cloud_enabled' => '1', 'ai_user_daily_token_cap' => '50000000', 'ai_monthly_budget_usd' => '1000',
+                'ai_rate_limit_per_10min' => '5000', 'ai_turn_token_cap' => '60000', 'ai_swarm_models' => '0', 'ai_actions_enabled' => '1', 'ai_router_enabled' => '0'], $pdo);
+            $pdo->exec("INSERT INTO enabled_modules (module_key, module_name, description, is_enabled, sort_order) VALUES ('ai_assistant', 'Assistant', '', 1, 90) ON DUPLICATE KEY UPDATE is_enabled = 1");
+            rh_ai_store_key('google', 'AIzaFAKEKEYFORTESTSONLY0123456789abcd', (int)$adm6['id'], $pdo); // allow-secret
+            $pdo->exec("UPDATE ai_models SET is_selected = 0, role = NULL WHERE is_selected = 1");
+            $mi6 = $pdo->prepare("INSERT INTO ai_models (provider, model_id, label, capability_rank, source, is_selected, role, price_in_per_mtok, price_out_per_mtok) VALUES ('google', ?, ?, ?, 'catalog', 1, ?, ?, ?)
+                                  ON DUPLICATE KEY UPDATE is_selected = 1, role = VALUES(role)");
+            $mi6->execute(['gemini-3.8-flash', 'Gemini 3.8 Flash', 92, 'primary', 0.75, 3.75]);
+            $mi6->execute(['gemini-3.5-flash-lite', 'Gemini 3.5 Flash-Lite', 86, 'fast', 0.30, 2.50]);
+            rh_ai_set_transport(static function ($method, $url, $headers, $body, $timeout) {
+                $GLOBALS['ai2_calls'][] = ['url' => $url];
+                return ['http' => 200, 'body' => json_encode(rh_ai_fake_body(ai2_prov($url), ['text' => 'MODEL ANSWER', 'usage' => ['in' => 100, 'out' => 20]], ''))];
+            });
+            $GLOBALS['__rh_ai_module_override'] = array_merge(array_fill_keys(['bookings', 'housekeeping', 'pos', 'stock', 'conference', 'gym', 'finance', 'website_cms', 'station_kds', 'station_bds', 'station_cds', 'station_room_service', 'restaurant_page', 'events'], false),
+                array_fill_keys(['bookings', 'housekeeping', 'pos', 'stock', 'conference', 'gym', 'finance', 'restaurant_page', 'events'], true));
+            $ask6 = static function (string $msg, array $who) use ($pdo): array {
+                $pdo->exec('DELETE FROM ai_tool_cache');
+                $GLOBALS['ai2_calls'] = [];
+                $r = rh_ai_turn($pdo, $who, ['conversation_id' => 0, 'message' => $msg, 'page' => 'dashboard.php']);
+                return ['route' => (string)($r['route'] ?? ''), 'text' => (string)($r['reply'] ?? ''), 'calls' => count($GLOBALS['ai2_calls'] ?? []), 'error' => (string)($r['error'] ?? '')];
+            };
+            // Reactivate: a free room of the same type is given; the review lists every room of the group; all or nothing
+            $r6 = $ask6('How do I reactivate an expired booking?', $adm6);
+            check($r6['route'] === 'local' && $r6['calls'] === 0 && strpos($r6['text'], 'Reactivate Expired Booking') !== false && strpos($r6['text'], 'given instead') !== false
+                && strpos($r6['text'], 'Cannot come back') !== false && strpos($r6['text'], 'whole or not at all') !== false && strpos($r6['text'], 'rooms are still free') === false,
+                'reactivate: another free room of the same type is given, every room of the group is listed, a group comes back whole or not at all (locally)', json_encode($r6));
+            // Version / supplier and Report a problem, locally, from includes/system-info.php
+            $sys6 = rh_system_info();
+            $v6 = $ask6('What version is this?', $adm6);
+            check($v6['route'] === 'local' && $v6['calls'] === 0 && $v6['error'] === '' && strpos($v6['text'], 'version **' . $sys6['version'] . '**') !== false && strpos($v6['text'], $sys6['name']) !== false
+                && ($sys6['support_email'] === '' || strpos($v6['text'], $sys6['support_email']) !== false),
+                '"what version is this": the version and the supplier with its support email, locally (no model call)', json_encode($v6));
+            $mayRep6 = rh_lx_can_report('admin');
+            $p6 = $ask6('How do I report a problem?', $adm6);
+            check($p6['route'] === 'local' && $p6['calls'] === 0 && $p6['error'] === ''
+                && ($mayRep6 ? strpos($p6['text'], 'Report a problem') !== false && strpos($p6['text'], 'Reference #N') !== false
+                    : (strpos($p6['text'], 'Email **' . $sys6['support_email'] . '**') !== false || $sys6['support_email'] === '') && strpos($p6['text'], 'switched on for you') !== false),
+                '"how do I report a problem": the footer link when it is switched on for this person, else the support email, locally', json_encode([$mayRep6, $p6]));
+            $n6 = $ask6('report a problem with room 12', $adm6);
+            check(strpos($n6['text'], 'support email') === false && strpos($n6['text'], 'Reference #N') === false && strpos($n6['text'], 'supplied and supported') === false,
+                '"report a problem with room 12" is not answered as a system fault report', json_encode($n6));
+            // To be confirmed: a pending entry is not money received (the booking money answer, get_booking, the group breakdown)
+            $bk6 = $pdo->prepare("INSERT INTO bookings (booking_reference, room_id, guest_name, guest_email, guest_phone, check_in_date, check_out_date, number_of_nights, number_of_guests, adult_guests, child_guests,
+                                  total_amount, total_with_vat, amount_paid, amount_due, status, created_at) VALUES (?, (SELECT MIN(id) FROM rooms), ?, 'ait6@example.invalid', '+265 991 000 126', DATE_ADD(CURDATE(), INTERVAL 310 DAY), DATE_ADD(CURDATE(), INTERVAL 312 DAY), 2, 1, 1, 0, 200000, 200000, 0, 200000, 'confirmed', NOW())");
+            $ref6a = 'AIT6A' . random_int(100000, 999999);
+            $ref6b = 'AIT6B' . random_int(100000, 999999);
+            $bk6->execute([$ref6a, 'Aitest Tbclead']);
+            $id6a = (int)$pdo->lastInsertId();
+            $bk6->execute([$ref6b, 'Aitest Tbcmember']);
+            $id6b = (int)$pdo->lastInsertId();
+            $pay6 = $pdo->prepare("INSERT INTO payments (payment_reference, booking_type, booking_id, booking_reference, payment_date, payment_amount, total_amount, payment_method, payment_status, recorded_by)
+                                   VALUES (?, 'room', ?, ?, ?, ?, ?, 'cash', ?, ?)");
+            $pay6->execute(['AIT6P1' . random_int(10000, 99999), $id6b, $ref6b, date('Y-m-d', strtotime('-3 days')), 40000, 40000, 'pending', (int)$adm6['id']]);
+            $pay6->execute(['AIT6P2' . random_int(10000, 99999), $id6b, $ref6b, date('Y-m-d', strtotime('-1 days')), 25000, 25000, 'completed', (int)$adm6['id']]);
+            $t6 = rh_ai_tbc_payments($pdo, [$id6b]);
+            $m6 = rh_ai_money_booking_text($pdo, ['money' => ['total' => 200000.0, 'paid' => 25000.0, 'balance_due' => 175000.0], 'currency' => 'MWK', 'guest_name' => 'X', 'reference' => $ref6b], 'last', $id6b);
+            $gk6 = rh_ai_t_get_booking($pdo, $adm6, ['booking_id' => $id6b]);
+            check(is_array($t6) && (int)$t6['count'] === 1 && abs((float)$t6['amount'] - 40000.0) <= BALANCE_TOLERANCE
+                && strpos($m6, '1 payment entry is still **to be confirmed**') !== false && stripos($m6, 'part payment') === false
+                && (int)($gk6['payments_to_be_confirmed']['count'] ?? 0) === 1 && strpos((string)($gk6['payments_to_be_confirmed']['means'] ?? ''), 'NOT money received') !== false,
+                'a pending payment entry: counted as "to be confirmed" (only that one), never money received or a part payment, in the money answer and get_booking', json_encode([$t6, $m6, $gk6['payments_to_be_confirmed'] ?? null]));
+            $pdo->prepare('UPDATE bookings SET primary_booking_id = ? WHERE id = ?')->execute([$id6a, $id6b]);
+            $gb6 = rh_ai_t_group_breakdown($pdo, $adm6, ['booking_id' => $id6a]);
+            $gt6 = rh_ai_desk_group_text($gb6);
+            require_once $root . '/includes/group-payments-list.php';
+            $gl6 = rh_group_payments_list($pdo, $id6a, 'MWK');
+            $gl6Open = array_sum(array_map(static fn($x) => (float)$x['amount'], (array)$gl6['uncounted_open']));
+            check(empty($gb6['error']) && (int)($gb6['payments_to_be_confirmed']['count'] ?? 0) === 1 && strpos($gt6, 'to be confirmed') !== false && stripos($gt6, 'part payment') === false
+                && count((array)$gl6['uncounted_open']) === 1 && abs($gl6Open - 40000.0) <= BALANCE_TOLERANCE,
+                'group breakdown: a pending entry on any room of the group is "to be confirmed", not money received; the same entry and amount the screen\'s Group payments list greys as Not counted', json_encode([$gb6['payments_to_be_confirmed'] ?? null, $gb6['error'] ?? null, $gt6, $gl6['uncounted_open']]));
+            $w6 = $ask6('Who supports this system?', $adm6);
+            $e6 = $ask6('what is the support email', $adm6);
+            check($w6['route'] === 'local' && $w6['calls'] === 0 && strpos($w6['text'], 'supplied and supported by') !== false && $e6['route'] === 'local' && $e6['calls'] === 0
+                && ($sys6['support_email'] === '' || strpos($e6['text'], $sys6['support_email']) !== false || strpos($e6['text'], 'Report a problem') !== false),
+                '"who supports this system" / "what is the support email": answered locally, never caught by an earlier gate', json_encode([$w6, $e6]));
+        } finally {
+            $pdo->rollBack();
+            rh_ai_vault_forget();
+            rh_ai_vault_people_reset();
+            if (function_exists('clearSettingsCache')) {
+                clearSettingsCache();
+            }
+            rh_ai_settings($pdo, true);
+            $GLOBALS['__rh_ai_module_override'] = $modsPrev6;
+            if ($modsPrev6 === null) {
+                unset($GLOBALS['__rh_ai_module_override']);
+            }
+            rh_ai_set_transport($trPrev6 ?: $queueTransport);
+            $GLOBALS['ai2_calls'] = [];
+        }
+    }
+} catch (Throwable $e) {
+    bad('Sync 2026-12-06 database checks threw', get_class($e) . ': ' . $e->getMessage() . ' @' . $e->getLine());
+}
+if (getenv('AI_TEST_SYNC_1206_ONLY')) {
     echo "$pass passed, $fail failed" . ($skip ? ", $skip skipped" : '') . "\n";
     exit($fail ? 1 : 0);
 }
