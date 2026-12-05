@@ -706,7 +706,7 @@ $saLines = $saP['unknown'] ? 'count unavailable'
                                     <div class="sa-card__active">
                                         <dt>Active <i class="help" data-tip="From this person's first to their last recorded action that day, in any record (sign-ins, bookings, payments, orders, screen saves). One time means everything happened in the same minute. The length under it is the time between those two actions, not hours worked.">?</i></dt>
                                         <dd><?php echo htmlspecialchars(rh_sa_active_text((string)$saRow['first_seen'], (string)$saRow['last_seen'])); ?></dd>
-                                        <?php if ($saSpan !== ''): ?><dd class="sa-card__span"><?php echo htmlspecialchars($saSpan); ?> between first and last action</dd><?php endif; ?>
+                                        <dd class="sa-card__span"><?php echo $saSpan !== '' ? htmlspecialchars($saSpan) . ' between first and last action' : 'All in the same minute'; ?></dd>
                                     </div>
                                     <div>
                                         <dt>First sign-in <i class="help" data-tip="The first time this person signed in that day. A dash when they did not sign in that day (for example still signed in from the day before).">?</i></dt>

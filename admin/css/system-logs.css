@@ -814,6 +814,32 @@
     grid-column: 1 / -1;
 }
 
+/* One line-up for every card in a row: each section has its own shared row (subgrid), so Active, By hour,
+   the figures, Mostly on and the link start at the same height in every card even when a section is
+   missing from one card (online status, Mostly on, Last save). Older browsers keep the flex column above. */
+@supports (grid-template-rows: subgrid) {
+    .sa__cards {
+        row-gap: 0;
+    }
+
+    .sa-card {
+        display: grid;
+        grid-row: span 7;
+        grid-template-rows: subgrid;
+        row-gap: 0;
+        margin-bottom: 12px;
+        align-items: start;
+    }
+
+    .sa-card > header { grid-row: 1; }
+    .sa-card > .sa-card__presence { grid-row: 2; margin-top: 0; }
+    .sa-card > .sa-card__times { grid-row: 3; }
+    .sa-card > .sa-hours { grid-row: 4; }
+    .sa-card > .sa-card__counts { grid-row: 5; align-content: start; }
+    .sa-card > .sa-card__more { grid-row: 6; align-content: start; }
+    .sa-card > .sa-card__see { grid-row: 7; margin-top: 0; }
+}
+
 .sa__legend {
     margin: 8px 16px 4px;
     border: 1px dashed var(--admin-surface-border, #d7dde6);
