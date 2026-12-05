@@ -66,6 +66,10 @@ when prompted."
   tentative_duration_hours (+ the 4 existing), helpers rh_bookings_never_expire / rh_tentative_duration_hours /
   rh_tentative_reminder_hours / rh_hours_label (config/database.php); tentative_expires_at may be NULL. Guides: 07 bookings,
   tentative, hotel settings, faq. Manager Guides: Bookings.
+- 2026-12-06 Child % field relabelled (owner PATCH; Liwonde a171fe0 / Rosalyn's b9876b0). Staff SEE: Hotel Settings > Stay policies
+  field now "Default child % for new room types" with a note: the child price is set per room type / room on the Rooms page; this
+  only fills a room type saved with an empty child % box. Guide 19 row already updated. Assistant: say the same if asked where
+  the child price is set (key booking_child_price_multiplier unchanged).
 
 ## Done 2026-12-03 (2) (owner: "Write them now and fix the small gaps"; commits "POS barcode scanning" + "Barcode scanning gaps + Selling by barcode guides" in both repos)
 
